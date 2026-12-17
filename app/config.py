@@ -12,7 +12,7 @@ NBA_TIMEOUT_S = 30
 NBA_MIN_INTERVAL_S = 1.0          # at most ~1 request / second
 NBA_RETRIES = 3
 NBA_REFRESH_HOURS = 24
-DK_REFRESH_MINUTES = 10
+DK_REFRESH_MINUTES = 10           # min gap between Odds API pulls (each pull ~5 credits per game)
 DK_REGION = "dkusoh"              # Ohio
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
