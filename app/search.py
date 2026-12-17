@@ -1,0 +1,207 @@
+"""Parlay search: combine candidate legs and rank by closeness to the user's targets.
+
+CLI:  python -m app.search --mismatch pnr --odds 500 --legs 3 [--l5 4 --l10 7 --l20 0.6] [--same-game]
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from itertools import combinations
+from math import comb
+
+import numpy as np
+
+from app.config import N_RESULTS, TOP_K, W_HIT, W_LEGS, W_ODDS
+from app.legs import ALL_MARKETS, build_legs
+from app.mismatches import ORDER, Context
+
+MAX_COMBOS_PER_SIZE = 300_000   # above this, shrink the leg pool for that size (prune)
+MIN_LEGS, MAX_LEGS = 2, 7
+
+
+# ---------------------------------------------------------------- odds math
+def american_to_decimal(a: float) -> float:
+    if a == 0:
+        raise ValueError("American odds cannot be 0")
+    return 1 + a / 100 if a > 0 else 1 + 100 / abs(a)
+
+
+def decimal_to_american(d: float) -> int:
+    if d <= 1:
+        raise ValueError("decimal odds must be > 1")
+    return round((d - 1) * 100) if d >= 2 else round(-100 / (d - 1))
+
+
+def hit_targets(target_hit: dict) -> dict[str, float]:
+    """{'l5': 4, 'l10': 7, 'l20': 0.60} -> fractions {'l5': .8, 'l10': .7, 'l20': .6}.
+    l5/l10 are counts (x/5, x/10); l20 is a fraction, or a percent if > 1."""
+    out = {}
+    for key, n in (("l5", 5), ("l10", 10), ("l20", 20)):
+        v = target_hit.get(key)
+        if v is None:
+            continue
+        v = float(v)
+        out[key] = v / 100 if key == "l20" and v > 1 else (v / n if key != "l20" else v)
+    return out
+
+
+def leg_shortfall(leg: dict, targets: dict[str, float]) -> float:
+    """Mean over L5/L10/L20 of max(0, target - leg rate). Missing rate counts as 0."""
+    if not targets:
+        return 0.0
+    return sum(max(0.0, t - (leg.get(k) or 0.0)) for k, t in targets.items()) / len(targets)
+
+
+def closeness(distance: float) -> int:
+    """0-100, 100 = perfect match on every target."""
+    return round(100 * math.exp(-distance))
+
+
+def distance(ln_d: float, n: int, mean_shortfall: float, ln_target: float, target_legs: int) -> float:
+    return W_ODDS * abs(ln_d - ln_target) + W_LEGS * abs(n - target_legs) + W_HIT * mean_shortfall
+
+
+# ---------------------------------------------------------------- search
+def _valid_mask(idx: np.ndarray, player: np.ndarray, game: np.ndarray, same_game: bool) -> np.ndarray:
+    """idx: (m, n) leg indices. One leg per player; optionally all legs from one game."""
+    p = np.sort(player[idx], axis=1)
+    ok = (p[:, 1:] != p[:, :-1]).all(axis=1)
+    if same_game:
+        g = game[idx]
+        ok &= (g == g[:, :1]).all(axis=1)
+    return ok
+
+
+def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: dict,
+           same_game_only: bool = False, n_results: int = N_RESULTS) -> list[dict]:
+    if len(legs) < MIN_LEGS:
+        return []
+    targets = hit_targets(target_hit)
+    ln_target = math.log(american_to_decimal(target_odds))
+
+    ln_d = np.array([math.log(american_to_decimal(l["over_odds"])) for l in legs])
+    short = np.array([leg_shortfall(l, targets) for l in legs])
+    mscore = np.array([l["mismatch_score"] for l in legs])
+    pids = {pid: i for i, pid in enumerate(sorted({l["player_id"] for l in legs}))}
+    player = np.array([pids[l["player_id"]] for l in legs])
+    gids = {g: i for i, g in enumerate(sorted({l["game_id"] for l in legs}))}
+    game = np.array([gids[l["game_id"]] for l in legs])
+
+    # Pool order for pruning: legs with small hit shortfall and high mismatch first.
+    order = np.lexsort((-mscore, short))
+
+    # Largest parlay that can exist: distinct players overall, or within the best single game.
+    if same_game_only:
+        feasible = max(len(set(player[game == g])) for g in set(game.tolist()))
+    else:
+        feasible = len(set(player.tolist()))
+    sizes = sorted({max(MIN_LEGS, min(MAX_LEGS, s)) for s in (target_legs - 1, target_legs, target_legs + 1)})
+    sizes = [n for n in sizes if n <= feasible]
+    if not sizes and feasible >= MIN_LEGS:
+        # Target sizes impossible: fall back to the sizes closest to target that can be built.
+        sizes = list(range(max(MIN_LEGS, feasible - 1), feasible + 1))
+    best: list[tuple] = []  # (D, -avg_mismatch, idx tuple)
+    for n in sizes:
+        k = len(legs)
+        while k > n and comb(k, n) > MAX_COMBOS_PER_SIZE:
+            k -= 1
+        if k < n:
+            continue
+        pool = order[:k]
+        idx = np.fromiter((i for c in combinations(pool, n) for i in c), dtype=np.int32).reshape(-1, n)
+        idx = idx[_valid_mask(idx, player, game, same_game_only)]
+        if not len(idx):
+            continue
+        D = (W_ODDS * np.abs(ln_d[idx].sum(1) - ln_target)
+             + W_LEGS * abs(n - target_legs)
+             + W_HIT * short[idx].mean(1))
+        avg_m = mscore[idx].mean(1)
+        take = np.lexsort((-avg_m, D))[: n_results]
+        best += [(float(D[t]), -float(avg_m[t]), tuple(idx[t])) for t in take]
+
+    best.sort()
+    out = []
+    for D, neg_m, idx in best[:n_results]:
+        chosen = [legs[i] for i in idx]
+        dec = float(np.exp(ln_d[list(idx)].sum()))
+        avg_hit = {k: float(np.mean([l.get(k) or 0.0 for l in chosen])) for k in ("l5", "l10", "l20")}
+        out.append({
+            "legs": chosen,
+            "n_legs": len(chosen),
+            "decimal_odds": round(dec, 3),
+            "american_odds": decimal_to_american(dec),
+            "odds_note": "approx.: product of single-leg prices; DK's same-game price can differ",
+            "distance": round(D, 4),
+            "closeness": closeness(D),
+            "avg_mismatch": round(-neg_m, 4),
+            "misses": {
+                "odds": {"actual": decimal_to_american(dec), "target": int(target_odds),
+                         "log_gap": round(math.log(dec) - ln_target, 3)},
+                "legs": {"actual": len(chosen), "target": target_legs},
+                "hit": {k: {"actual": round(avg_hit[k], 3), "target": round(targets[k], 3)}
+                        for k in targets},
+            },
+        })
+    return out
+
+
+def build(req: dict, ctx: Context | None = None) -> dict:
+    """Full pipeline for /api/build. req keys as in the brief section 7."""
+    ctx = ctx or Context()
+    legs, diag = build_legs(ctx, req["mismatch"], req.get("game_ids") or None,
+                            req.get("markets") or ALL_MARKETS, k=TOP_K)
+    if req.get("same_game_only") and legs:
+        # pre-filter: only games that can supply at least 2 distinct players
+        from collections import defaultdict
+        players = defaultdict(set)
+        for l in legs:
+            players[l["game_id"]].add(l["player_id"])
+        legs = [l for l in legs if len(players[l["game_id"]]) >= 2]
+    parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
+                     req.get("target_hit", {}), bool(req.get("same_game_only")))
+    message = ""
+    if not diag.get("qualifying_legs"):
+        message = "No props found for this mismatch tonight. Try another mismatch or add games."
+    elif not parlays:
+        message = ("Not enough qualifying legs to combine "
+                   f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
+                   "Try more games, more bet types, or turn off same-game only.")
+    return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message}
+
+
+# ---------------------------------------------------------------- CLI
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mismatch", choices=ORDER, required=True)
+    ap.add_argument("--odds", type=float, default=500)
+    ap.add_argument("--legs", type=int, default=3)
+    ap.add_argument("--l5", type=float, default=4)
+    ap.add_argument("--l10", type=float, default=7)
+    ap.add_argument("--l20", type=float, default=0.60)
+    ap.add_argument("--same-game", action="store_true")
+    ap.add_argument("--markets", default=",".join(ALL_MARKETS))
+    args = ap.parse_args()
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
+    res = build({"mismatch": args.mismatch, "target_odds": args.odds, "target_legs": args.legs,
+                 "target_hit": {"l5": args.l5, "l10": args.l10, "l20": args.l20},
+                 "same_game_only": args.same_game, "markets": args.markets.split(",")})
+    print(f"{res['candidate_legs']} candidate legs")
+    if res["message"]:
+        print(res["message"])
+    for i, p in enumerate(res["parlays"], 1):
+        m = p["misses"]
+        hit = "  ".join(f"{k.upper()} {v['actual']:.0%}/{v['target']:.0%}" for k, v in m["hit"].items())
+        print(f"\n#{i}  closeness {p['closeness']}  odds {p['american_odds']:+d} approx. (target {m['odds']['target']:+d})  "
+              f"legs {p['n_legs']}/{m['legs']['target']}  hit {hit}")
+        for l in p["legs"]:
+            print(f"   {l['player_name']:<22} {l['market']:>3} o{l['line']:<5} {l['over_odds']:+5d}  "
+                  f"L5 {l['l5'] or 0:.0%} L10 {l['l10'] or 0:.0%} L20 {l['l20'] or 0:.0%}  S={l['mismatch_score']:.2f}")
+            print(f"      {l['reason']}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,79 @@
+import math
+
+import pytest
+
+from app.search import (american_to_decimal, closeness, decimal_to_american, hit_targets, leg_shortfall,
+                        search)
+
+
+def test_american_to_decimal():
+    assert american_to_decimal(500) == 6.0
+    assert american_to_decimal(100) == 2.0
+    assert american_to_decimal(-200) == 1.5
+    assert american_to_decimal(-110) == pytest.approx(1.9091, abs=1e-4)
+    with pytest.raises(ValueError):
+        american_to_decimal(0)
+
+
+def test_decimal_to_american_roundtrip():
+    for a in (500, 120, 100, -110, -250):
+        assert decimal_to_american(american_to_decimal(a)) == a
+
+
+def test_hit_targets_units():
+    assert hit_targets({"l5": 4, "l10": 7, "l20": 0.6}) == {"l5": 0.8, "l10": 0.7, "l20": 0.6}
+    assert hit_targets({"l20": 65})["l20"] == 0.65
+
+
+def test_leg_shortfall():
+    t = {"l5": 0.8, "l10": 0.7, "l20": 0.6}
+    assert leg_shortfall({"l5": 1.0, "l10": 0.8, "l20": 0.7}, t) == 0.0
+    assert leg_shortfall({"l5": 0.6, "l10": 0.7, "l20": 0.3}, t) == pytest.approx((0.2 + 0 + 0.3) / 3)
+    assert leg_shortfall({"l5": None, "l10": 0.7, "l20": 0.6}, t) == pytest.approx(0.8 / 3)
+
+
+def test_closeness_scale():
+    assert closeness(0) == 100
+    assert closeness(math.log(2)) == 50
+
+
+def _leg(pid, game, odds, rate=1.0, m=0.8, market="pts"):
+    return {"player_id": pid, "game_id": game, "over_odds": odds, "l5": rate, "l10": rate, "l20": rate,
+            "mismatch_score": m, "market": market, "player_name": str(pid), "line": 10.5}
+
+
+def test_search_hits_exact_target_first():
+    # three +100 legs -> decimal 8.0 = +700 exactly
+    legs = [_leg(1, "a", 100), _leg(2, "a", 100), _leg(3, "b", 100), _leg(4, "b", -300)]
+    res = search(legs, target_odds=700, target_legs=3, target_hit={"l5": 4})
+    assert res[0]["american_odds"] == 700 and res[0]["n_legs"] == 3 and res[0]["closeness"] == 100
+    assert len(res) <= 5
+
+
+def test_search_one_leg_per_player_and_same_game():
+    legs = [_leg(1, "a", 100), _leg(1, "a", 100, market="pra"), _leg(2, "a", 100), _leg(3, "b", 100)]
+    for p in search(legs, 300, 2, {}):
+        assert len({l["player_id"] for l in p["legs"]}) == p["n_legs"]
+    for p in search(legs, 300, 2, {}, same_game_only=True):
+        assert len({l["game_id"] for l in p["legs"]}) == 1
+
+
+def test_search_tiebreak_prefers_higher_mismatch():
+    legs = [_leg(1, "a", 100, m=0.6), _leg(2, "a", 100, m=0.9), _leg(3, "a", 100, m=0.9)]
+    best = search(legs, 300, 2, {})[0]
+    assert {l["player_id"] for l in best["legs"]} == {2, 3}
+
+
+def test_search_falls_back_when_target_size_impossible():
+    # 6 legs requested but only 3 distinct players -> best 2-3 leg parlays, not nothing
+    legs = [_leg(1, "a", 100), _leg(1, "a", 120, market="ast"), _leg(2, "a", 100), _leg(3, "b", 100)]
+    res = search(legs, 1500, 6, {})
+    assert res and max(p["n_legs"] for p in res) == 3
+    sg = search(legs, 1500, 6, {}, same_game_only=True)
+    assert sg and all(p["n_legs"] == 2 for p in sg)
+
+
+def test_search_always_returns_something():
+    legs = [_leg(1, "a", -1000, rate=0.0), _leg(2, "b", -1000, rate=0.0)]
+    res = search(legs, 2000, 3, {"l5": 5})
+    assert len(res) == 1 and res[0]["closeness"] < 50

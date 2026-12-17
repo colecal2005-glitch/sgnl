@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NBA Parlay Builder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/web/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">◆</span>
+      <div>
+        <h1>NBA Parlay Builder</h1>
+        <div id="slate-date" class="muted small"></div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div id="freshness" class="freshness" aria-live="polite">Loading data status…</div>
+      <button id="refresh-btn" class="btn btn-ghost" type="button">
+        <span class="spinner" aria-hidden="true"></span><span class="label">Refresh</span>
+      </button>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden></div>
+
+  <main class="layout">
+    <section class="panel step-panel" aria-label="Build steps">
+      <nav class="tabs" role="tablist" id="tabs"></nav>
+      <div id="step-body" class="step-body"></div>
+      <div class="step-nav">
+        <button id="back-btn" class="btn btn-ghost" type="button">Back</button>
+        <button id="next-btn" class="btn btn-primary" type="button">Next</button>
+      </div>
+    </section>
+
+    <aside class="panel summary" aria-label="Your request">
+      <h2>Your request</h2>
+      <dl id="summary" class="summary-list"></dl>
+      <button id="summary-build" class="btn btn-primary btn-block" type="button">Review &amp; build</button>
+    </aside>
+  </main>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <div class="drawer-head">
+      <div id="drawer-title-wrap" class="drawer-title-wrap"><h2 id="drawer-title">Leg details</h2></div>
+      <button id="drawer-close" class="icon-btn" type="button" aria-label="Close details">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <script src="/web/app.js"></script>
+</body>
+</html>

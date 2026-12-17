@@ -55,6 +55,14 @@ def test_hit_rates_strictly_greater_and_windows():
     assert r["small_sample"] is True
 
 
+def test_hit_rates_stale_flag():
+    logs = pd.DataFrame({"pts": [20], "reb": [0], "ast": [0], "fg3m": [0], "min": [30.0],
+                         "game_date": ["2026-11-25"]})
+    r = hit_rates(logs, "pts", 10, today="2026-12-17")
+    assert r["days_since_last"] == 22 and r["stale"] is True
+    assert hit_rates(logs, "pts", 10, today="2026-11-28")["stale"] is False
+
+
 def test_hit_rates_pra():
     logs = pd.DataFrame({"pts": [10], "reb": [5], "ast": [5], "fg3m": [0], "min": [30.0]})
     assert hit_rates(logs, "pra", 19.5)["l5"] == 1.0

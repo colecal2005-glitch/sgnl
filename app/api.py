@@ -1,0 +1,121 @@
+"""FastAPI routes. Every handler degrades to a JSON error instead of crashing the UI."""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app import store
+from app.config import ROOT
+from app.mismatches import ORDER, Context, registry
+
+log = logging.getLogger("parlay")
+app = FastAPI(title="NBA Parlay Builder")
+WEB = ROOT / "web"
+SOURCES = ("nba", "injuries", "lineups", "odds")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    store.init_db()
+
+
+@app.exception_handler(Exception)
+async def _any_error(_req, exc: Exception):
+    log.exception("unhandled")
+    return JSONResponse(status_code=500, content={"error": f"{type(exc).__name__}: {exc}"})
+
+
+def _freshness() -> dict:
+    st = store.refresh_status()
+    return {s: st.get(s, {"source": s, "last_ok": None, "status": "never", "message": "not pulled yet"})
+            for s in SOURCES}
+
+
+# ---------------------------------------------------------------- routes
+@app.get("/api/health")
+def health() -> dict:
+    return {"sources": _freshness()}
+
+
+@app.get("/api/slate")
+def slate() -> dict:
+    ctx = Context()
+    counts = {r["game_id"]: r["n"] for r in store.query(
+        "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL GROUP BY game_id")}
+    games = [{
+        "game_id": g["game_id"], "away": g["away_abbr"], "home": g["home_abbr"],
+        "tip_utc": g["tip_utc"], "status_text": g["status_text"],
+        "n_props": counts.get(g["game_id"], 0), "has_props": counts.get(g["game_id"], 0) > 0,
+    } for g in ctx.games]
+    return {"date": ctx.date_et, "games": games, "freshness": _freshness()}
+
+
+@app.get("/api/mismatches")
+def mismatches() -> list[dict]:
+    reg = registry()
+    return [{"key": k, "label": reg[k].label, "group": reg[k].group, "markets": sorted(reg[k].markets),
+             "player_side": reg[k].player_side, "defense_side": reg[k].defense_side,
+             "data_source": reg[k].data_source} for k in ORDER]
+
+
+class TargetHit(BaseModel):
+    l5: float | None = 4
+    l10: float | None = 7
+    l20: float | None = 0.60
+
+
+class BuildReq(BaseModel):
+    game_ids: list[str] = Field(default_factory=list)
+    same_game_only: bool = False
+    markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
+        default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])
+    target_odds: float = 500
+    target_legs: int = Field(3, ge=2, le=6)
+    target_hit: TargetHit = Field(default_factory=TargetHit)
+    mismatch: Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]
+
+
+@app.post("/api/build")
+def build(req: BuildReq) -> dict:
+    from app.search import build as run_build
+
+    if req.target_odds == 0 or -100 < req.target_odds < 100:
+        raise HTTPException(400, "target_odds must be American odds (e.g. +500 or -150)")
+    t0 = time.perf_counter()
+    payload = req.model_dump()
+    res = run_build(payload)
+    res["elapsed_s"] = round(time.perf_counter() - t0, 2)
+    res["request"] = payload
+    res["freshness"] = _freshness()
+    return res
+
+
+@app.get("/api/leg")
+def leg(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line: float,
+        mismatch: Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]) -> dict:
+    from app.evidence import leg_evidence
+
+    return leg_evidence(Context(), player_id, market, line, mismatch)
+
+
+@app.post("/api/refresh")
+def refresh(force: bool = False) -> dict:
+    from app.refresh import refresh_all
+
+    return {"results": refresh_all(force=force), "freshness": _freshness()}
+
+
+# ---------------------------------------------------------------- static UI
+@app.get("/")
+def index():
+    return FileResponse(WEB / "index.html")
+
+
+if WEB.exists():
+    app.mount("/web", StaticFiles(directory=WEB), name="web")

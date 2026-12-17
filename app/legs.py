@@ -57,7 +57,7 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             diag["dropped_no_mismatch"] += 1
             continue
         logs = ctx.player_logs(p["player_id"])
-        hr = hit_rates(logs, p["market"], p["line"])
+        hr = hit_rates(logs, p["market"], p["line"], today=ctx.date_et)
         if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < MIN_AVG_MINUTES_L10:
             diag["dropped_minutes_or_out"] += 1
             continue

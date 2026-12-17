@@ -76,8 +76,9 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
                         f"{f['hit_rate']:.0%} vs {t['hit_rate']:.0%}."),
             "small_sample": f["small_sample"] or t["small_sample"],
         }
+    names = ctx.players.set_index("player_id")["name"]
     return {
-        "player_id": int(player_id), "team": team, "opp": opp, "market": market, "line": line,
+        "player_id": int(player_id), "player_name": names.get(int(player_id)), "team": team, "opp": opp, "market": market, "line": line,
         "mismatch": mismatch, "mismatch_label": scorer.label,
         "tonight_def_pct": dpct.get(opp),
         "game_log": game_log_rows(logs, market, line),

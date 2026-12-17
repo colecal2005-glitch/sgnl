@@ -21,6 +21,7 @@ BROWSER_UA = (
 
 # --- hit rates / filters ---
 MIN_AVG_MINUTES_L10 = 15
+STALE_DAYS = 7                    # flag legs whose player hasn't played in more than this many days
 SMALL_SAMPLE_GAMES = {5: 5, 10: 10, 20: 20}
 
 # --- mismatch scoring ---
