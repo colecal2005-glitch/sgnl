@@ -13,7 +13,7 @@ from math import comb
 import numpy as np
 
 from app.config import N_RESULTS, TOP_K, W_HIT, W_LEGS, W_ODDS
-from app.legs import ALL_MARKETS, build_legs
+from app.legs import ALL_MARKETS, build_legs_multi
 from app.mismatches import ORDER, Context
 
 MAX_COMBOS_PER_SIZE = 300_000   # above this, shrink the leg pool for that size (prune)
@@ -146,11 +146,23 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
     return out
 
 
+def requested_mismatches(req: dict) -> list[str]:
+    """Accept `mismatches: [...]` (new) and/or legacy `mismatch: "pnr"`."""
+    keys = list(req.get("mismatches") or [])
+    if req.get("mismatch"):
+        keys = [req["mismatch"], *keys]
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        raise ValueError("pick at least one mismatch")
+    return keys
+
+
 def build(req: dict, ctx: Context | None = None) -> dict:
-    """Full pipeline for /api/build. req keys as in the brief section 7."""
+    """Full pipeline for /api/build. req keys as in the brief section 7, plus `mismatches: [...]`."""
     ctx = ctx or Context()
-    legs, diag = build_legs(ctx, req["mismatch"], req.get("game_ids") or None,
-                            req.get("markets") or ALL_MARKETS, k=TOP_K)
+    keys = requested_mismatches(req)
+    legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
+                                  req.get("markets") or ALL_MARKETS, k=TOP_K)
     if req.get("same_game_only") and legs:
         # pre-filter: only games that can supply at least 2 distinct players
         from collections import defaultdict
@@ -162,7 +174,9 @@ def build(req: dict, ctx: Context | None = None) -> dict:
                      req.get("target_hit", {}), bool(req.get("same_game_only")))
     message = ""
     if not diag.get("qualifying_legs"):
-        message = "No props found for this mismatch tonight. Try another mismatch or add games."
+        message = ("No props found for this mismatch tonight. Try another mismatch or add games."
+                   if len(keys) == 1 else
+                   "No props found for any of these mismatches tonight. Add mismatches or games.")
     elif not parlays:
         message = ("Not enough qualifying legs to combine "
                    f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
@@ -173,7 +187,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
 # ---------------------------------------------------------------- CLI
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mismatch", choices=ORDER, required=True)
+    ap.add_argument("--mismatch", required=True,
+                    help=f"one or more, comma-separated: {','.join(ORDER)}")
     ap.add_argument("--odds", type=float, default=500)
     ap.add_argument("--legs", type=int, default=3)
     ap.add_argument("--l5", type=float, default=4)
@@ -186,7 +201,11 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except AttributeError:
         pass
-    res = build({"mismatch": args.mismatch, "target_odds": args.odds, "target_legs": args.legs,
+    keys = [k.strip() for k in args.mismatch.split(",") if k.strip()]
+    bad = [k for k in keys if k not in ORDER]
+    if bad:
+        ap.error(f"unknown mismatch {', '.join(bad)}; choose from {', '.join(ORDER)}")
+    res = build({"mismatches": keys, "target_odds": args.odds, "target_legs": args.legs,
                  "target_hit": {"l5": args.l5, "l10": args.l10, "l20": args.l20},
                  "same_game_only": args.same_game, "markets": args.markets.split(",")})
     print(f"{res['candidate_legs']} candidate legs")
@@ -200,7 +219,8 @@ def main() -> None:
         for l in p["legs"]:
             print(f"   {l['player_name']:<22} {l['market']:>3} o{l['line']:<5} {l['over_odds']:+5d}  "
                   f"L5 {l['l5'] or 0:.0%} L10 {l['l10'] or 0:.0%} L20 {l['l20'] or 0:.0%}  S={l['mismatch_score']:.2f}")
-            print(f"      {l['reason']}")
+            for j in l.get("mismatches") or [{"key": l["mismatch"], "reason": l["reason"]}]:
+                print(f"      [{j['key']}] {j['reason']}")
 
 
 if __name__ == "__main__":

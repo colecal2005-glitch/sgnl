@@ -345,3 +345,11 @@ table.data tr:last-child td { border-bottom: 0; }
   .sides { grid-template-columns: minmax(0, 1fr); }
   .cbar-row { grid-template-columns: 70px minmax(0, 1fr) 58px; }
 }
+
+/* --- multi-mismatch --- */
+.mm-card.focused { box-shadow: 0 0 0 1px var(--accent) inset; }
+.why-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.why-list li { line-height: 1.45; }
+.badge.mm-tag { font-size: 11px; padding: 1px 6px; margin-right: 2px; background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-text); }
+.mm-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.mm-switch .chip.on { background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-text); }

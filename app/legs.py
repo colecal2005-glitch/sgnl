@@ -80,6 +80,44 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
     return legs[:k], diag
 
 
+def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | None = None,
+                     markets: list[str] | None = None, k: int = TOP_K) -> tuple[list[dict], dict]:
+    """Union of legs across several mismatches. A prop qualifies if ANY selected mismatch justifies it.
+
+    A prop justified by more than one keeps its best-scoring mismatch as the primary
+    (mismatch / mismatch_score / reason) and lists every qualifying one in `mismatches`.
+    """
+    mismatches = list(dict.fromkeys(mismatches))  # dedupe, keep order
+    merged: dict[str, dict] = {}
+    per: dict[str, dict] = {}
+    for key in mismatches:
+        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000)
+        per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"]}
+        s = get(key)
+        for leg in legs:
+            just = {"key": key, "label": s.label, "group": s.group, "score": leg["mismatch_score"],
+                    "player_pct": leg["player_pct"], "defense_pct": leg["defense_pct"], "reason": leg["reason"]}
+            cur = merged.get(leg["prop_id"])
+            if cur is None:
+                merged[leg["prop_id"]] = {**leg, "mismatches": [just]}
+            else:
+                cur["mismatches"].append(just)
+                if leg["mismatch_score"] > cur["mismatch_score"]:
+                    merged[leg["prop_id"]] = {**leg, "mismatches": cur["mismatches"]}
+    out = list(merged.values())
+    for leg in out:
+        leg["mismatches"].sort(key=lambda j: -j["score"])
+    out.sort(key=lambda l: (-l["mismatch_score"], -(l["l10"] or 0)))
+    diag = {
+        "mismatches": mismatches,
+        "per_mismatch": per,
+        "props_in_games": len([p for p in store.query("SELECT game_id FROM props WHERE player_id IS NOT NULL")
+                               if not game_ids or p["game_id"] in set(game_ids)]),
+        "qualifying_legs": len(out),
+    }
+    return out[:k], diag
+
+
 def _fmt_rate(r, n):
     return "  -  " if r is None else f"{round(r * n)}/{n}" if n in (5, 10) else f"{r:.0%}"
 

@@ -64,6 +64,9 @@ def mismatches() -> list[dict]:
              "data_source": reg[k].data_source} for k in ORDER]
 
 
+MismatchKey = Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]
+
+
 class TargetHit(BaseModel):
     l5: float | None = 4
     l10: float | None = 7
@@ -78,7 +81,9 @@ class BuildReq(BaseModel):
     target_odds: float = 500
     target_legs: int = Field(3, ge=2, le=6)
     target_hit: TargetHit = Field(default_factory=TargetHit)
-    mismatch: Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]
+    # Pick one or more. `mismatch` (single) is still accepted for the brief's original contract.
+    mismatch: MismatchKey | None = None
+    mismatches: list[MismatchKey] = Field(default_factory=list)
 
 
 @app.post("/api/build")
@@ -87,6 +92,8 @@ def build(req: BuildReq) -> dict:
 
     if req.target_odds == 0 or -100 < req.target_odds < 100:
         raise HTTPException(400, "target_odds must be American odds (e.g. +500 or -150)")
+    if not req.mismatch and not req.mismatches:
+        raise HTTPException(400, "pick at least one mismatch")
     t0 = time.perf_counter()
     payload = req.model_dump()
     res = run_build(payload)

@@ -77,3 +77,12 @@ def test_search_always_returns_something():
     legs = [_leg(1, "a", -1000, rate=0.0), _leg(2, "b", -1000, rate=0.0)]
     res = search(legs, 2000, 3, {"l5": 5})
     assert len(res) == 1 and res[0]["closeness"] < 50
+
+
+def test_requested_mismatches_accepts_list_and_legacy():
+    from app.search import requested_mismatches
+    assert requested_mismatches({"mismatches": ["reb", "rim"]}) == ["reb", "rim"]
+    assert requested_mismatches({"mismatch": "pnr"}) == ["pnr"]
+    assert requested_mismatches({"mismatch": "pnr", "mismatches": ["pnr", "reb"]}) == ["pnr", "reb"]
+    with pytest.raises(ValueError):
+        requested_mismatches({})

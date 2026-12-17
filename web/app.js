@@ -39,7 +39,8 @@
     l20: 60,               // percent in the UI; sent as fraction
     mismatches: [],
     mismatchError: null,
-    mismatch: "pnr",
+    mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
+    picked: { pnr: true },    // mismatches the build will use (one or more)
     freshness: null,
     building: false,
     result: null,
@@ -176,10 +177,19 @@
     for (var i = 0; i < state.mismatches.length; i++) if (state.mismatches[i].key === state.mismatch) return state.mismatches[i];
     return null;
   }
+  function pickedMismatches() {
+    return state.mismatches.filter(function (m) { return state.picked[m.key]; });
+  }
+  function mismatchByKey(k) {
+    for (var i = 0; i < state.mismatches.length; i++) if (state.mismatches[i].key === k) return state.mismatches[i];
+    return null;
+  }
   function marketOverlap() {
-    var mm = currentMismatch();
-    if (!mm) return null;
-    return mm.markets.filter(function (k) { return state.markets[k]; });
+    var picked = pickedMismatches();
+    if (!picked.length) return null;
+    var all = {};
+    picked.forEach(function (m) { m.markets.forEach(function (k) { all[k] = true; }); });
+    return Object.keys(all).filter(function (k) { return state.markets[k]; });
   }
   function buildRequest() {
     return {
@@ -189,7 +199,7 @@
       target_odds: state.targetOdds,
       target_legs: state.legs,
       target_hit: { l5: state.l5, l10: state.l10, l20: Math.round(state.l20) / 100 },
-      mismatch: state.mismatch
+      mismatches: pickedMismatches().map(function (m) { return m.key; })
     };
   }
   function buildBlocker() {
@@ -197,8 +207,9 @@
     if (!state.games.length) return "No games on tonight's slate.";
     if (!selectedGameIds().length) return "Pick at least one game.";
     if (!selectedMarkets().length) return "Pick at least one bet type.";
+    if (state.mismatches.length && !pickedMismatches().length) return "Pick at least one mismatch.";
     var ov = marketOverlap();
-    if (ov && !ov.length) return "This mismatch doesn't cover any of your bet types.";
+    if (ov && !ov.length) return pickedMismatches().length > 1 ? "None of these mismatches cover your bet types." : "This mismatch doesn't cover any of your bet types.";
     return null;
   }
 
@@ -293,6 +304,7 @@
     return api("/api/mismatches").then(function (list) {
       state.mismatches = list || [];
       if (state.mismatches.length && !currentMismatch()) state.mismatch = state.mismatches[0].key;
+      if (!pickedMismatches().length && state.mismatches.length) state.picked[state.mismatch] = true;
     }).catch(function (err) { state.mismatchError = err.message; }).then(render);
   }
 
@@ -453,17 +465,29 @@
     }
     if (!state.mismatches.length) { wrap.appendChild(h("div", { class: "empty" }, "Loading mismatches…")); return wrap; }
     var grid = h("div", { class: "mm-grid" }, state.mismatches.map(function (m) {
-      var on = m.key === state.mismatch;
+      var on = !!state.picked[m.key];
       return h("button", {
-        type: "button", class: "toggle-card mm-card", "aria-pressed": String(on),
-        onclick: function () { state.mismatch = m.key; render(); }
+        type: "button", class: "toggle-card mm-card" + (m.key === state.mismatch ? " focused" : ""), "aria-pressed": String(on),
+        onclick: function () {
+          if (state.picked[m.key] && m.key === state.mismatch) delete state.picked[m.key];
+          else state.picked[m.key] = true;
+          state.mismatch = m.key;
+          render();
+        }
       },
         h("span", { class: "check", "aria-hidden": "true" }, "✓"),
         h("span", { class: "mm-group" }, m.group),
         h("span", { class: "mm-label" }, m.label),
         h("span", { class: "mm-markets" }, m.markets.map(marketName).join(" · ")));
     }));
-    wrap.appendChild(section("Pick one mismatch", "Every leg must qualify for this edge: player strength × opponent weakness.", grid));
+    var n = pickedMismatches().length;
+    var tools = h("div", { class: "inline-actions" },
+      h("button", { type: "button", class: "link-btn", onclick: function () { state.mismatches.forEach(function (m) { state.picked[m.key] = true; }); render(); } }, "Select all"),
+      h("button", { type: "button", class: "link-btn", onclick: function () { state.picked = {}; render(); } }, "Clear"),
+      h("span", { class: "muted small" }, n + " selected"));
+    wrap.appendChild(section("Pick one or more mismatches",
+      "Every leg must be justified by at least one of them: player strength × opponent weakness. Tap a card to select it; tap a selected card again to remove it.",
+      h("div", null, grid, tools)));
     var mm = currentMismatch();
     if (mm) {
       var ov = marketOverlap();
@@ -622,7 +646,19 @@
         h("span", null, "L20 ", h("b", null, leg.l20_n ? fmtPct(leg.l20) : "—")),
         h("span", null, "Mismatch ", h("b", null, fmtNum(leg.mismatch_score, 2))),
         leg.avg_min_l10 != null ? h("span", null, "Min L10 ", h("b", null, fmtNum(leg.avg_min_l10, 1))) : null),
-      leg.reason ? h("div", { class: "leg-why" }, h("em", null, "Why it's a mismatch: "), leg.reason) : null);
+      legWhy(leg));
+  }
+
+  function legWhy(leg) {
+    var js = leg.mismatches && leg.mismatches.length ? leg.mismatches : (leg.reason ? [{ key: leg.mismatch, reason: leg.reason }] : []);
+    if (!js.length) return null;
+    var multiPick = pickedMismatches().length > 1;
+    if (js.length === 1 && !multiPick) return h("div", { class: "leg-why" }, h("em", null, "Why it's a mismatch: "), js[0].reason);
+    return h("div", { class: "leg-why" }, h("em", null, js.length > 1 ? "Why it's a mismatch (" + js.length + "):" : "Why it's a mismatch:"),
+      h("ul", { class: "why-list" }, js.map(function (j) {
+        var m = mismatchByKey(j.key);
+        return h("li", null, h("span", { class: "badge mm-tag" }, (m && m.label) || j.label || j.key), " ", j.reason);
+      })));
   }
 
   // ------------------------------------------------------------------ summary panel
@@ -646,7 +682,10 @@
     row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
     var mm = currentMismatch();
     var ov = marketOverlap();
-    row("Mismatch", mm ? mm.label : state.mismatch, ov && !ov.length);
+    var picked = pickedMismatches();
+    row(picked.length > 1 ? "Mismatches (" + picked.length + ")" : "Mismatch",
+      picked.length ? picked.map(function (m) { return m.label; }).join(" · ") : "none selected",
+      !picked.length || (ov && !ov.length));
     var b = $("summary-build");
     if (state.step === STEPS.length - 1) {
       b.textContent = state.building ? "Building…" : state.result ? "Rebuild parlay" : "Build parlay";
@@ -658,19 +697,19 @@
   }
 
   // ------------------------------------------------------------------ drill-down drawer
-  function openDrawer(leg) {
+  function openDrawer(leg, mmKey) {
     lastFocus = document.activeElement;
     var drawer = $("drawer"), back = $("drawer-backdrop");
     drawer.hidden = false;
     back.hidden = false;
     document.body.style.overflow = "hidden";
-    renderDrawerHead(leg, null);
+    var mismatch = mmKey || leg.mismatch || state.mismatch;
+    renderDrawerHead(leg, null, mismatch);
     var body = clear($("drawer-body"));
     body.scrollTop = 0;
     body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading game log and evidence…"));
     $("drawer-close").focus();
 
-    var mismatch = leg.mismatch || state.mismatch;
     var key = [leg.player_id, leg.market, leg.line, mismatch].join("|");
     var token = ++drawerToken;
     var p = legCache[key] ? Promise.resolve(legCache[key]) :
@@ -678,12 +717,12 @@
     p.then(function (data) {
       legCache[key] = data;
       if (token !== drawerToken || drawer.hidden) return;
-      renderDrawerHead(leg, data);
+      renderDrawerHead(leg, data, mismatch);
       renderDrawerBody(leg, data);
     }).catch(function (err) {
       if (token !== drawerToken || drawer.hidden) return;
       clear(body).appendChild(h("div", { class: "empty error" }, h("strong", null, "Couldn't load this leg"), err.message,
-        h("div", { style: { marginTop: "12px" } }, h("button", { type: "button", class: "btn", onclick: function () { openDrawer(leg); } }, "Try again"))));
+        h("div", { style: { marginTop: "12px" } }, h("button", { type: "button", class: "btn", onclick: function () { openDrawer(leg, mismatch); } }, "Try again"))));
     });
   }
 
@@ -696,17 +735,30 @@
     if (lastFocus && document.body.contains(lastFocus)) lastFocus.focus();
   }
 
-  function renderDrawerHead(leg, data) {
+  function renderDrawerHead(leg, data, mmKey) {
     var wrap = clear($("drawer-title-wrap"));
     var name = leg.player_name || leg.player_name_raw || "Player";
-    var mmLabel = (data && data.mismatch_label) || (currentMismatch() || {}).label || "";
+    var mmLabel = (data && data.mismatch_label) || (mismatchByKey(mmKey) || {}).label || "";
+    var js = leg.mismatches || [];
     wrap.appendChild(h("h2", { id: "drawer-title" }, name));
     wrap.appendChild(h("div", { class: "drawer-sub" }, ((data && data.team) || leg.team_abbr) + " v " + ((data && data.opp) || leg.opp_abbr)));
     wrap.appendChild(h("div", { class: "drawer-line" },
       h("span", { class: "big" }, "Over " + leg.line + " " + marketName(leg.market)),
       h("span", { class: "badge" }, fmtOdds(leg.over_odds)),
       injuryBadge(leg.injury_status),
-      mmLabel ? h("span", { class: "badge warn" }, mmLabel) : null));
+      js.length > 1 ? null : (mmLabel ? h("span", { class: "badge warn" }, mmLabel) : null)));
+    if (js.length > 1) {
+      wrap.appendChild(h("div", { class: "mm-switch", role: "group", "aria-label": "Mismatches that justify this leg" },
+        h("span", { class: "muted small" }, "Justified by " + js.length + " mismatches:"),
+        js.map(function (j) {
+          var on = j.key === mmKey;
+          var m = mismatchByKey(j.key);
+          return h("button", {
+            type: "button", class: "chip" + (on ? " on" : ""), "aria-pressed": String(on),
+            onclick: function () { if (!on) openDrawer(leg, j.key); }
+          }, ((m && m.label) || j.key) + " · " + fmtNum(j.score, 2));
+        })));
+    }
   }
 
   function renderDrawerBody(leg, d) {
