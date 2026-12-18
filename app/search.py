@@ -12,7 +12,8 @@ from math import comb
 
 import numpy as np
 
-from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_ODDS, REC_MIN_TIER, REC_TOP_PICKS)
+from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_DIFF_PCT, REC_MIN_HIT20, REC_MIN_ODDS, REC_MIN_TIER,
+                        REC_TOP_PICKS)
 from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
 from app.mismatches import ORDER, Context
@@ -207,10 +208,27 @@ def expected_roi(l: dict) -> float:
     return p * american_to_decimal(l["over_odds"]) - 1
 
 
+def rec_score(l: dict) -> float:
+    """Ranking for Today's best picks: hit history at tonight's line, how much better he does against
+    these teams than in his other games, and the edge over the price."""
+    e = l.get("edge") or {}
+    n20, h20 = e.get("n20") or 0, e.get("hits20") or 0
+    hit = (h20 + 1) / (n20 + 2)                                  # smoothed last-20 hit rate
+    diff = max(0.0, min(0.5, e.get("matchup_diff_pct") or 0.0))  # matchup gap as share of the line
+    return hit + 0.5 * diff + leg_edge(l)
+
+
 def recommended_pool(legs: list[dict]) -> list[dict]:
     from app.edge import meets
+
+    def hit20(l):
+        e = l.get("edge") or {}
+        return (e.get("hits20") or 0) / max(e.get("n20") or 0, 1)
+
     return [l for l in legs
             if REC_MIN_ODDS <= l["over_odds"] <= REC_MAX_ODDS
+            and hit20(l) >= REC_MIN_HIT20
+            and ((l.get("edge") or {}).get("matchup_diff_pct") or 0) > REC_MIN_DIFF_PCT
             and ((l.get("edge") or {}).get("our_chance") or 0) >= REC_MIN_CHANCE
             and meets(l.get("edge_tier", "None"), REC_MIN_TIER)
             and expected_roi(l) > 0
@@ -221,11 +239,11 @@ def recommended_pool(legs: list[dict]) -> list[dict]:
 def top_picks(legs: list[dict], n: int) -> list[dict]:
     """Best single picks for 'Today's best picks': one per player, ranked by expected profit."""
     out, seen = [], set()
-    for l in sorted(recommended_pool(legs), key=lambda l: (-expected_roi(l), -leg_edge(l))):
+    for l in sorted(recommended_pool(legs), key=lambda l: (-rec_score(l), -leg_edge(l))):
         if l["player_id"] in seen:
             continue
         seen.add(l["player_id"])
-        out.append({**l, "expected_roi": round(expected_roi(l), 4)})
+        out.append({**l, "expected_roi": round(expected_roi(l), 4), "rec_score": round(rec_score(l), 4)})
         if len(out) == n:
             break
     return out
@@ -251,7 +269,7 @@ def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
         if rank_by == "safest":
             return (-(e.get("our_chance") or 0), -leg_edge(l))
         if rank_by == "recommended":
-            return (-expected_roi(l), -leg_edge(l))
+            return (-rec_score(l), -leg_edge(l))
         return (-TIER_RANK.get(l.get("edge_tier", "None"), 0), -leg_edge(l), -(e.get("our_chance") or 0))
 
     if rank_by == "safest":

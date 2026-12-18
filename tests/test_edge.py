@@ -62,3 +62,20 @@ def test_tiers_and_filter():
     assert tier_for(0.12, 10) == "Strong"
     assert tier_for(0.12, 2) == "Lean"                  # too few similar games
     assert meets("Solid", "lean") and not meets("Lean", "solid") and meets("None", "any")
+
+
+def test_no_edge_when_he_does_worse_against_these_teams():
+    # vs SIM teams he scores LESS than in other games; even a juicy price can't make it an edge
+    pts = [22, 22, 22, 18, 22, 18, 22, 18, 22, 22, 22, 22, 18, 22]
+    opps = ["X", "X", "X", "SIM", "X", "SIM", "X", "SIM", "X", "X", "X", "X", "SIM", "X"]
+    e = compute_edge(_logs(pts, opps), "pts", 17.5, 300, lambda df: df["opp_abbr"] == "SIM", "sim games")
+    assert e["matchup_diff"] < 0 and e["tier"] == "None" and "worse" in e["verdict"]
+
+
+def test_last20_hits_at_the_line_raise_our_chance():
+    base = dict(market="pts", line=19.5, over_odds=-300, similar_mask_fn=lambda df: df["opp_abbr"] == "SIM",
+                similar_label="sim games")
+    hot = [25] * 20            # always over 19.5
+    cold = [25, 18] * 10       # half the time
+    opps = ["SIM", "X"] * 10
+    assert compute_edge(_logs(hot, opps), **base)["our_chance"] > compute_edge(_logs(cold, opps), **base)["our_chance"]

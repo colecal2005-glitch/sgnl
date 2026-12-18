@@ -279,7 +279,7 @@
     if (!e) return null;
     var what = String(e.similar_label || "similar games").replace(/^games\s+/, "");
     if (!e.n_similar) return "No games " + what + " yet this season";
-    return "Cleared " + e.beats + " of " + e.n_similar + " " + what;
+    return "Beat a line this far from his average in " + e.beats + " of " + e.n_similar + " of those games";
   }
   /** A word with a "?" button that reveals its plain definition inline (keyboard + touch friendly). */
   function explainBtn(term, def) {
@@ -886,6 +886,11 @@
         tierBadge(t),
         h("div", { class: "leg-edge-text" },
           h("span", { class: "leg-edge-main" }, edgeWords(e)),
+          e && e.n20 ? h("span", { class: "leg-proof" },
+            h("b", null, "Over " + leg.line + " in " + e.hits20 + " of his last " + e.n20)) : null,
+          e && e.matchup_diff != null ? h("span", { class: "leg-proof" + (e.matchup_diff > 0 ? "" : " worse") },
+            "Averages " + fmtNum(e.avg_similar, 1) + " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") +
+            " vs " + fmtNum(e.avg_other, 1) + " otherwise (" + (e.matchup_diff > 0 ? "+" : "") + fmtNum(e.matchup_diff, 1) + ")") : null,
           e ? h("span", { class: "leg-edge-bt" }, backtestWords(e),
             e.small_sample ? h("span", { class: "badge warn" }, "small sample") : null) : null)),
       h("div", { class: "leg-stats" },

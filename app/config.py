@@ -47,14 +47,18 @@ EDGE_MARKET_GAMES = 10            # the price's implied chance counts like this 
 EDGE_MIN_SAMPLE = 4               # similar games needed before a pick can be Solid/Strong
 EDGE_SOLID_PTS = 0.04             # our chance beats the price's implied chance by >= 4 points
 EDGE_STRONG_PTS = 0.08            # ... >= 8 points
+EDGE_L20_WEIGHT = 0.5            # each of his last 20 games at tonight's exact line counts this much
+EDGE_STRONG_DIFF = 0.05           # Strong also needs: avg vs these teams beats his other games by >= 5% of the line
 DEFAULT_MIN_EDGE = "lean"         # filter: any | lean (projection over line) | solid | strong
 EDGE_TARGET_PTS = 0.08            # search prefers legs whose edge is >= this many points...
 W_EDGE = 2.0                      # ...weighted like this in the closeness distance
 
 # --- "Today's best picks" (recommended mode) ---
-REC_MIN_ODDS = -250               # no heavy favorites (little profit)...
+REC_MIN_ODDS = -400               # favorites are fine if they keep cashing (e.g. -300 that hit 19 of 20)...
 REC_MAX_ODDS = 150                # ...and no long shots
 REC_MIN_CHANCE = 0.45             # our chance of the leg hitting
+REC_MIN_HIT20 = 0.65              # gone over tonight's exact line in >= 65% of his last 20
+REC_MIN_DIFF_PCT = 0.03           # avg vs these teams must beat his other games (> this share of the line)
 REC_MIN_TIER = "solid"            # edge tier floor
 REC_TOP_PICKS = 10                # singles listed above the parlays
 

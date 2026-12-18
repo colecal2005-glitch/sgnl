@@ -155,15 +155,22 @@ def test_safest_ranks_by_our_chance_and_requires_edge():
     assert [[l["player_id"] for l in p["legs"]] for p in res] == [[1, 3], [5, 2]]   # 4 has no edge
 
 
-def test_recommended_keeps_everyday_prices_and_ranks_by_profit():
+def test_recommended_filters_and_ranks_by_hits_and_matchup_gap():
     from app.search import best_value, top_picks
-    legs = [_leg(1, "a", -110), _leg(2, "a", 600), _leg(3, "a", -400), _leg(4, "a", 120), _leg(5, "a", -150)]
-    chance = {1: .62, 2: .30, 3: .90, 4: .52, 5: .66}
-    for l in legs:
-        l["edge"]["our_chance"] = chance[l["player_id"]]
+    #            pid odds  chance hits20 diff_pct
+    spec = [(1, -110, .62, 13, .05),
+            (2, 600, .30, 15, .10),    # long shot: out
+            (3, -300, .86, 19, .12),   # the -300 that went 19/20 and does much better vs these teams: #1
+            (4, 120, .55, 9, .08),     # only 9/20 at this line: out
+            (5, -150, .66, 15, -.04),  # does WORSE vs these teams: out
+            (6, -130, .64, 16, .02)]
+    legs = []
+    for pid, odds, ch, h20, dp in spec:
+        l = _leg(pid, "a", odds)
+        l["edge"].update(our_chance=ch, hits20=h20, n20=20, matchup_diff_pct=dp)
         l["edge_tier"] = "Strong"
+        legs.append(l)
     picks = top_picks(legs, 10)
-    assert [p["player_id"] for p in picks] == [1, 4, 5]          # +600 and -400 excluded; ranked by EV
-    assert all(p["expected_roi"] > 0 for p in picks)
+    assert [p["player_id"] for p in picks] == [3, 6, 1]
     res = best_value(legs, 2, rank_by="recommended")
-    assert [l["player_id"] for l in res[0]["legs"]] == [1, 4]
+    assert [l["player_id"] for l in res[0]["legs"]] == [3, 6]

@@ -478,3 +478,8 @@ table.splits td:first-child { min-width: 150px; }
 .top-picks h3 { margin: 0 0 6px; font-family: "Space Grotesk", sans-serif; font-size: 16px; }
 .roi { font-size: 11px; color: #34D399; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .why-bet { margin: 6px 0 8px; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; }
+
+/* --- pick proof lines (hit history + matchup average gap) --- */
+.leg-proof { display: block; font-size: 13px; color: var(--text); line-height: 1.4; }
+.leg-proof b { color: #34D399; font-weight: 600; }
+.leg-proof.worse { color: #F87171; }

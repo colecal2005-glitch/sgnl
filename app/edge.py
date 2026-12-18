@@ -33,8 +33,8 @@ import math
 import numpy as np
 import pandas as pd
 
-from app.config import (BASELINE_GAMES, EDGE_MARKET_GAMES, EDGE_MIN_SAMPLE, EDGE_SHRINK_GAMES, EDGE_SOLID_PTS,
-                        EDGE_STRONG_PTS)
+from app.config import (BASELINE_GAMES, EDGE_L20_WEIGHT, EDGE_MARKET_GAMES, EDGE_MIN_SAMPLE, EDGE_SHRINK_GAMES,
+                        EDGE_SOLID_PTS, EDGE_STRONG_DIFF, EDGE_STRONG_PTS)
 from app.hitrates import STAT_COL
 
 STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast"}
@@ -78,11 +78,15 @@ def implied_prob(american: float) -> float:
     return 100 / (american + 100) if american > 0 else abs(american) / (abs(american) + 100)
 
 
-def tier_for(edge_pts: float | None, n: int) -> str:
-    """edge_pts: our chance minus the book's chance, as a fraction (0.05 = 5 percentage points)."""
+def tier_for(edge_pts: float | None, n: int, diff_pct: float | None = None) -> str:
+    """edge_pts: our chance minus the book's chance, as a fraction (0.05 = 5 percentage points).
+    diff_pct: (his average vs these teams - his average in other games) / line.
+    He must do BETTER against these teams than in his other games, or there's no edge at all."""
     if edge_pts is None or edge_pts <= 0:
         return "None"
-    if n >= EDGE_MIN_SAMPLE and edge_pts >= EDGE_STRONG_PTS:
+    if diff_pct is not None and n >= 2 and diff_pct <= 0:
+        return "None"
+    if n >= EDGE_MIN_SAMPLE and edge_pts >= EDGE_STRONG_PTS and (diff_pct is None or diff_pct >= EDGE_STRONG_DIFF):
         return "Strong"
     if n >= EDGE_MIN_SAMPLE and edge_pts >= EDGE_SOLID_PTS:
         return "Solid"
@@ -114,17 +118,34 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     beats_all = int((allg["beat"] > gap).sum())
     p_all = (beats_all + 1) / (len(allg) + 2)
     book = implied_prob(over_odds)
-    our = (beats + EDGE_SHRINK_GAMES * p_all + EDGE_MARKET_GAMES * book) / (n + EDGE_SHRINK_GAMES + EDGE_MARKET_GAMES)
+
+    # Matchup split on raw averages (what the drawer's table shows): these teams vs everyone else.
+    sim_all = df[mask]
+    oth_all = df[~mask]
+    avg_sim = float(sim_all["stat"].mean()) if len(sim_all) else None
+    avg_oth = float(oth_all["stat"].mean()) if len(oth_all) else None
+    diff = (avg_sim - avg_oth) if (avg_sim is not None and avg_oth is not None) else None
+    diff_pct = diff / max(line, 0.5) if diff is not None else None
+
+    # His last 20 games at tonight's exact line.
+    last20 = df["stat"].tail(20)
+    n20, hits20 = len(last20), int((last20 > line).sum())
+
+    w = EDGE_L20_WEIGHT
+    our = ((beats + EDGE_SHRINK_GAMES * p_all + EDGE_MARKET_GAMES * book + w * hits20)
+           / (n + EDGE_SHRINK_GAMES + EDGE_MARKET_GAMES + w * n20))
     edge_pts = our - book
-    tier = tier_for(edge_pts, n)
+    tier = tier_for(edge_pts, len(sim_all), diff_pct)
 
     # ---------- plain English, three lines (the UI shows these as-is)
     above = "above" if gap > 0 else "below"
     odds_txt = f"{int(over_odds):+d}"
-    s = [f"The line ({line:g} {stat}) is {abs(gap):.1f} {above} his {n_base}-game average ({usual_now:.1f})."]
-    if n:
-        s.append(f"In {similar_label} this season, he cleared a line that far {above} his average "
-                 f"{beats} of {n} times" + (" (small sample)." if n < EDGE_MIN_SAMPLE else "."))
+    s = [f"The line ({line:g} {stat}) is {abs(gap):.1f} {above} his {n_base}-game average ({usual_now:.1f}). "
+         f"He's gone over it in {hits20} of his last {n20}."]
+    if diff is not None and len(sim_all):
+        s.append(f"In {similar_label} he averages {avg_sim:.1f}, vs {avg_oth:.1f} in his other games "
+                 f"({diff:+.1f}), and cleared a line that far {above} his average {beats} of {n} times"
+                 + (" (small sample)." if len(sim_all) < EDGE_MIN_SAMPLE else "."))
     else:
         s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
                  f"{beats_all} of {len(allg)}.")
@@ -136,6 +157,9 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
         "Lean": "Slight edge: a small one, or built on few games.",
         "None": "No edge: the price already covers this matchup.",
     }[tier]
+    if tier == "None" and diff is not None and len(sim_all) >= 2 and diff <= 0:
+        verdict = (f"No edge: he's actually done worse in {similar_label} "
+                   f"({avg_sim:.1f} vs {avg_oth:.1f} in other games).")
 
     return {
         "tier": tier,
@@ -160,8 +184,14 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
         "small_sample": n < EDGE_MIN_SAMPLE,
         "summary": s,
         "verdict": verdict,
-        "how": ("His average is his last 10 games. Our chance blends that record with his full-season "
-                "record and the sportsbook's own price, so a few lucky games can't swing it much."),
+        "how": ("Our chance blends three things: how he's done in these matchups, how often he's gone over "
+                "this exact line lately, and the sportsbook's own price, so a few lucky games can't swing it much."),
+        "avg_similar": None if avg_sim is None else round(avg_sim, 2),
+        "avg_other": None if avg_oth is None else round(avg_oth, 2),
+        "matchup_diff": None if diff is None else round(diff, 2),
+        "matchup_diff_pct": None if diff_pct is None else round(diff_pct, 4),
+        "hits20": hits20,
+        "n20": n20,
         "similar_game_ids": list(sim["game_id"]) if "game_id" in sim else [],
     }
 
