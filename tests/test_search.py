@@ -194,3 +194,15 @@ def test_every_parlay_carries_our_estimated_chance():
     assert ch["parlay_expected_roi"] == pytest.approx(.49 * (1 + 100 / 150) ** 2 - 1, abs=1e-3)
     for p in search(legs, 200, 2, {}) + best_value(legs, 2):
         assert p["parlay_our_chance"] > 0 and "parlay_expected_roi" in p
+
+
+def test_singles_one_per_player_positive_edge_only():
+    from app.search import singles
+    legs = [_leg(1, "a", -150, edge=.05), _leg(1, "a", 200, market="pra", edge=.09), _leg(2, "a", 120, edge=-.01),
+            _leg(3, "b", -110, edge=.03)]
+    legs.append({**_leg(4, "b", 100, edge=.20), "injury_status": "Questionable"})
+    for l in legs:
+        l["edge"]["our_chance"] = .6
+    res = singles(legs)
+    assert [(l["player_id"], l["edge"]["edge_pts"]) for l in res] == [(1, .09), (3, .03)]
+    assert all("expected_roi" in l for l in res)

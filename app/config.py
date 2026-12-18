@@ -61,6 +61,7 @@ REC_MIN_HIT20 = 0.65              # gone over tonight's exact line in >= 65% of 
 REC_MIN_DIFF_PCT = 0.03           # avg vs these teams must beat his other games (> this share of the line)
 REC_MIN_TIER = "solid"            # edge tier floor
 REC_TOP_PICKS = 10                # singles listed above the parlays
+SINGLES_MAX = 30                  # 'Singles' mode: how many straight picks to list
 
 # --- search ---
 TOP_K = 40                        # candidate (player, market) groups kept; each may hold several lines

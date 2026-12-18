@@ -13,7 +13,7 @@ from math import comb
 import numpy as np
 
 from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_DIFF_PCT, REC_MIN_HIT20, REC_MIN_ODDS, REC_MIN_TIER,
-                        REC_TOP_PICKS)
+                        REC_TOP_PICKS, SINGLES_MAX)
 from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
 from app.mismatches import ORDER, Context
@@ -260,6 +260,23 @@ def top_picks(legs: list[dict], n: int) -> list[dict]:
     return out
 
 
+def singles(legs: list[dict], n: int = SINGLES_MAX) -> list[dict]:
+    """'Singles' mode: the highest-value straight bets, no parlays. Only picks that beat their price,
+    one line per player (his biggest edge), skipping stale or Questionable/Doubtful players.
+    Ranked by edge; the UI can re-sort by our chance or expected profit."""
+    pool = [l for l in legs if leg_edge(l) > 0 and not l.get("stale")
+            and l.get("injury_status") not in ("Questionable", "Doubtful")]
+    out, seen = [], set()
+    for l in sorted(pool, key=lambda l: (-leg_edge(l), -((l.get("edge") or {}).get("our_chance") or 0))):
+        if l["player_id"] in seen:
+            continue
+        seen.add(l["player_id"])
+        out.append({**l, "expected_roi": round(expected_roi(l), 4), "rec_score": round(rec_score(l), 4)})
+        if len(out) == n:
+            break
+    return out
+
+
 def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
                n_results: int = N_RESULTS, rank_by: str = "edge") -> list[dict]:
     """'Best value' mode: ignore odds/hit targets and stack the biggest edges.
@@ -360,7 +377,9 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         legs = [l for l in legs if len(players[l["game_id"]]) >= 2]
     mode = req.get("target_mode") or "targets"
     picks = []
-    if mode in ("best_value", "safest", "recommended"):
+    if mode == "singles":
+        parlays, picks = [], singles(legs)
+    elif mode in ("best_value", "safest", "recommended"):
         parlays = best_value(legs, int(req.get("target_legs", 3)), bool(req.get("same_game_only")),
                              rank_by={"safest": "safest", "recommended": "recommended"}.get(mode, "edge"))
         if mode == "recommended":
@@ -387,6 +406,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         message = ("Not enough qualifying legs to combine "
                    f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
                    "Try more games, more bet types, or turn off same-game only.")
+    if mode == "singles" and diag.get("qualifying_legs"):
+        message = "" if picks else "No single picks beat their price tonight. Lower the minimum edge or add games."
     if mode == "recommended" and legs and not parlays and not picks:
         message = ("Nothing cleared the bar for today's best picks (a Solid edge at a price between "
                    f"{REC_MIN_ODDS} and +{REC_MAX_ODDS}). Try Best value, or add mismatches or games.")

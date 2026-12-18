@@ -584,14 +584,18 @@
         chip("Today's best picks", state.mode === "recommended", function () { state.mode = "recommended"; render(); }),
         chip("Hit my targets", state.mode === "targets", function () { state.mode = "targets"; render(); }),
         chip("Best value (biggest edge)", state.mode === "best_value", function () { state.mode = "best_value"; render(); }),
-        chip("Safest (likeliest to hit)", state.mode === "safest", function () { state.mode = "safest"; render(); })),
+        chip("Safest (likeliest to hit)", state.mode === "safest", function () { state.mode = "safest"; render(); }),
+        chip("Singles (no parlays)", state.mode === "singles", function () { state.mode = "singles"; render(); })),
       h("p", { class: "edge-help" }, state.mode === "recommended"
         ? [h("b", null, "Today's best picks: "), "our recommended plays. Solid-or-better edges at everyday prices (no heavy favorites, no long shots), ranked by expected profit. You get a list of the top single picks plus parlays built from them. Just choose how many legs per parlay."]
+        : state.mode === "singles"
+        ? [h("b", null, "Singles: "), "no parlays. A straight list of the best individual bets tonight: every pick that beats its price, one line per player. Sort it by biggest edge, likeliest to hit, or expected profit."]
         : state.mode === "safest"
         ? [h("b", null, "Safest: "), "skip the odds and hit-rate targets. We take only picks that still beat their price, then stack the ones most likely to hit, likeliest first. Expect shorter odds and smaller payouts. Just choose how many legs."]
         : best
         ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. These often come at longer odds. Just choose how many legs."]
         : [h("b", null, "Hit my targets: "), "set the odds, legs and hit rates you want; we find the parlays that come closest."])));
+    if (state.mode === "singles") { appendMinEdge(wrap); return wrap; }
     if (best) {
       wrap.appendChild(section("Legs per parlay", null, h("div", { class: "stepper-grid" },
         stepper("Legs", [String(state.legs), h("small", null, " legs")],
@@ -703,7 +707,8 @@
     var btn = h("button", {
       type: "button", class: "btn btn-primary btn-lg" + (state.building ? " busy" : ""),
       disabled: !!blocker || state.building, onclick: doBuild
-    }, h("span", { class: "spinner", "aria-hidden": "true" }), state.building ? "Building…" : (state.result ? "Rebuild parlay" : "Build parlay"));
+    }, h("span", { class: "spinner", "aria-hidden": "true" }), state.building ? "Building…" :
+      state.mode === "singles" ? (state.result ? "Refresh picks" : "Find picks") : (state.result ? "Rebuild parlay" : "Build parlay"));
     wrap.appendChild(h("div", { class: "build-row" }, btn,
       blocker ? h("span", { class: "muted small" }, blocker) :
         h("span", { class: "muted small" }, "Searches every combo of qualifying overs and ranks the 5 closest to your targets.")));
@@ -718,6 +723,8 @@
     } else if (!state.result) {
       res.appendChild(h("div", { class: "empty" }, h("strong", null, "Ready when you are"),
         "Check your request on the right, then hit Build parlay."));
+    } else if (state.result.mode === "singles" && (state.result.top_picks || []).length) {
+      res.appendChild(singlesBlock(state.result));
     } else if (!state.result.parlays || !state.result.parlays.length) {
       var dg = state.result.diagnostics || {};
       var msg = state.result.message || "No parlays found.";
@@ -763,6 +770,31 @@
           h("span", { class: "roi", title: "Expected profit per $1 bet, using our chance" }, "+" + Math.round(roi * 100) + "¢ per $1"));
         return row;
       })));
+  }
+
+  // "Singles" mode: straight bets only, re-sortable in the browser
+  var SINGLES_SORTS = [
+    { key: "edge", name: "Biggest edge", val: function (p) { return (p.edge || {}).edge_pts || 0; } },
+    { key: "chance", name: "Likeliest to hit", val: function (p) { return (p.edge || {}).our_chance || 0; } },
+    { key: "roi", name: "Expected profit", val: function (p) { return p.expected_roi || 0; } }
+  ];
+  function singlesBlock(r) {
+    var sort = SINGLES_SORTS.filter(function (o) { return o.key === state.singlesSort; })[0] || SINGLES_SORTS[0];
+    var picks = r.top_picks.slice().sort(function (a, b) { return sort.val(b) - sort.val(a); });
+    return h("section", { class: "top-picks singles", "aria-label": "Single picks" },
+      h("div", { class: "results-meta" }, picks.length + " single picks from " + r.candidate_legs + " qualifying legs, one per player", elapsedNode(r, true)),
+      h("div", { class: "chips", role: "group", "aria-label": "Sort singles" }, SINGLES_SORTS.map(function (o) {
+        return chip(o.name, o.key === sort.key, function () { state.singlesSort = o.key; render(); });
+      })),
+      h("div", { class: "legs" }, picks.map(function (p, i) {
+        var row = legRow(p);
+        row.querySelector(".leg-player").insertBefore(h("span", { class: "parlay-rank" }, "#" + (i + 1) + " "), row.querySelector(".leg-player").firstChild);
+        if (p.expected_roi != null) row.querySelector(".leg-side").appendChild(
+          h("span", { class: "roi", title: "Expected profit per $1 bet, using our chance" },
+            (p.expected_roi >= 0 ? "+" : "−") + Math.abs(Math.round(p.expected_roi * 100)) + "¢ per $1"));
+        return row;
+      })),
+      h("p", { class: "muted small", style: { margin: 0 } }, "Tap any pick for its last 20 games and a plain-English walk-through of the edge."));
   }
 
   function elapsedNode(r, inline) {
@@ -949,9 +981,9 @@
     row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
     var mk = selectedMarkets();
     row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
-    row("Goal", { recommended: "Today's best picks", best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)" }[state.mode] || "Hit my targets");
+    row("Goal", { recommended: "Today's best picks", best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)", singles: "Singles (no parlays)" }[state.mode] || "Hit my targets");
     if (state.mode === "targets") row("Target odds", fmtOdds(state.targetOdds));
-    row("Legs", String(state.legs));
+    if (state.mode !== "singles") row("Legs", String(state.legs));
     if (state.mode === "targets") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
     row("Minimum edge", minEdgeOpt(state.minEdge).name);
     var mm = currentMismatch();
