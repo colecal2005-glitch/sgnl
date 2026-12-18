@@ -160,9 +160,15 @@ def fetch_today(key: str, date_et: str, client: httpx.Client | None = None) -> t
             client.close()
 
 
-def refresh_props(force: bool = False) -> dict:
-    """Pull today's DK props into the props table. Throttled to DK_REFRESH_MINUTES."""
-    last = store.last_ok("odds")
+def refresh_props(force: bool = False, date_et: str | None = None) -> dict:
+    """Pull DK props for one slate date (default today) into the props table.
+
+    Throttled per date to DK_REFRESH_MINUTES. Only that date's props are replaced, so today's and
+    tomorrow's slates can both be cached. Requests for games with no lines posted cost 0 credits.
+    """
+    date_et = date_et or datetime.now(ET).date().isoformat()
+    src = f"odds@{date_et}"
+    last = store.last_ok(src)
     if not force and last and datetime.now(timezone.utc) - last < timedelta(minutes=DK_REFRESH_MINUTES):
         return {"ok": True, "message": f"cached (pulled {last.isoformat()})", "skipped": True}
     key = api_key()
@@ -172,11 +178,11 @@ def refresh_props(force: bool = False) -> dict:
         return {"ok": False, "message": msg}
     from app.names import player_index
 
-    date_et = datetime.now(ET).date().isoformat()
     try:
         raw, credits = fetch_today(key, date_et)
     except (OddsError, httpx.HTTPError) as e:
         store.mark_refresh("odds", False, str(e))
+        store.mark_refresh(src, False, str(e))
         return {"ok": False, "message": str(e)}
 
     games = store.query("SELECT game_id, home_abbr, away_abbr FROM games WHERE game_date=?", (date_et,))
@@ -188,16 +194,20 @@ def refresh_props(force: bool = False) -> dict:
         return cache[abbr]
 
     matched, unmatched = attach_players(raw, games, idx)
-    store.replace_rows("props", matched)
+    gids = [g["game_id"] for g in games]
+    if gids:
+        store.replace_rows("props", matched, f"game_id IN ({','.join('?' * len(gids))})", tuple(gids))
     if unmatched:
         with store.db() as con:
             con.executemany("INSERT INTO unmatched_props VALUES (?,?,?,?)",
                             [(u["player_name_raw"], u["event_id"], u["market"], store.now_iso()) for u in unmatched])
     players_total = {p["player_name_raw"] for p in matched} | {u["player_name_raw"] for u in unmatched}
     players_ok = {p["player_name_raw"] for p in matched}
-    msg = (f"{len(matched)} props from {credits.get('events')} games; "
+    posted = len({p["game_id"] for p in matched})
+    msg = (f"{date_et[5:]}: {len(matched)} props, {posted} of {credits.get('events')} games have lines; "
            f"players matched {len(players_ok)}/{len(players_total)}; "
            f"credits left {credits.get('remaining')}")
     store.mark_refresh("odds", True, msg)
+    store.mark_refresh(src, True, msg)
     return {"ok": True, "message": msg, "unmatched": sorted({u["player_name_raw"] for u in unmatched}),
             "match_rate": (len(players_ok) / len(players_total)) if players_total else None}

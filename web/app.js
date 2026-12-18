@@ -73,6 +73,8 @@
     l10: 7,
     l20: 60,               // percent in the UI; sent as fraction
     minEdge: "lean",       // any | lean | solid | strong
+    date: null,            // slate date YYYY-MM-DD; null = today (server decides)
+    dates: [],             // [{date, label: Today|Tomorrow, games, props}]
     mode: "targets",       // targets = closest to odds/legs/hit targets; best_value = biggest edges
     mismatches: [],
     mismatchError: null,
@@ -246,7 +248,8 @@
       target_hit: { l5: state.l5, l10: state.l10, l20: Math.round(state.l20) / 100 },
       mismatches: pickedMismatches().map(function (m) { return m.key; }),
       min_edge: state.minEdge,
-      target_mode: state.mode
+      target_mode: state.mode,
+      date: state.date || state.slateDate
     };
   }
 
@@ -346,8 +349,8 @@
     btn.classList.add("busy");
     btn.disabled = true;
     btn.querySelector(".label").textContent = "Refreshing…";
-    showNotice("Pulling fresh stats, injuries, lineups and DK lines. This can take a minute…");
-    api("/api/refresh", { method: "POST" }).then(function (res) {
+    showNotice("Pulling fresh stats, injuries, lineups and DK lines for " + dateLabel() + ". This can take a minute…");
+    api("/api/refresh" + dateQuery("?"), { method: "POST" }).then(function (res) {
       if (res.freshness) { state.freshness = res.freshness; renderFreshness(); }
       var items = SOURCES.map(function (src) {
         var r = (res.results || {})[src.key];
@@ -357,6 +360,7 @@
       });
       var anyFail = Object.keys(res.results || {}).some(function (k) { return !res.results[k].ok; });
       showNotice([h("strong", null, anyFail ? "Refresh finished with problems" : "Refresh complete"), h("ul", null, items)], anyFail);
+      loadDates();
       return loadSlate(true);
     }).catch(function (err) {
       showNotice([h("strong", null, "Refresh failed: "), err.message], true);
@@ -379,7 +383,7 @@
     state.slateLoading = true;
     state.slateError = null;
     render();
-    return api("/api/slate").then(function (res) {
+    return api("/api/slate" + dateQuery("?")).then(function (res) {
       var prev = state.selected, prevIds = state.games.map(function (g) { return g.game_id; });
       state.games = res.games || [];
       state.slateDate = res.date || null;
@@ -392,6 +396,49 @@
       state.slateError = err.message;
       loadHealth();
     }).then(function () { state.slateLoading = false; render(); });
+  }
+
+  function dateQuery(prefix) { return state.date ? prefix + "date=" + encodeURIComponent(state.date) : ""; }
+  function dateLabel() {
+    var d = state.dates.filter(function (x) { return x.date === (state.date || state.slateDate); })[0];
+    return d ? d.label.toLowerCase() + "'s slate" : "this slate";
+  }
+
+  function loadDates() {
+    return api("/api/dates").then(function (res) {
+      state.dates = res.dates || [];
+      renderDateSwitch();
+    }).catch(function () { /* switch just stays hidden */ });
+  }
+
+  function renderDateSwitch() {
+    var box = clear($("date-switch"));
+    var cur = state.date || state.slateDate;
+    state.dates.forEach(function (d) {
+      var on = d.date === cur;
+      var note = !d.games ? "not loaded" : (d.props ? d.games + " games" : d.games + " games · no DK lines yet");
+      box.appendChild(h("button", {
+        type: "button", class: "date-chip" + (on ? " on" : ""), "aria-pressed": String(on),
+        title: d.date + ": " + note,
+        onclick: function () { if (!on) switchDate(d); }
+      }, h("b", null, d.label), h("span", null, note)));
+    });
+  }
+
+  function switchDate(d) {
+    state.date = d.date;
+    state.result = null;
+    state.buildError = null;
+    legCache = {};
+    renderDateSwitch();
+    if (!d.games) {
+      showNotice([h("strong", null, d.label + "'s slate isn't loaded yet. "),
+        "Hit Refresh to pull its games, injury report, lineups and DK lines (lines usually go up the morning of game day)."]);
+    } else if (!d.props) {
+      showNotice([h("strong", null, "No DK lines cached for " + d.label.toLowerCase() + " yet. "),
+        "Hit Refresh to check; it costs nothing while DraftKings hasn't posted them."]);
+    }
+    return loadSlate(false);
   }
 
   function loadMismatches() {
@@ -410,6 +457,7 @@
     renderSummary();
     var d = $("slate-date");
     d.textContent = state.slateDate ? "Slate for " + fmtGameDate(state.slateDate) : "";
+    renderDateSwitch();
   }
 
   function setStep(i) {
@@ -900,6 +948,7 @@
     var token = ++drawerToken;
     var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
     if (leg.over_odds != null) q.odds = leg.over_odds;
+    if (state.date || state.slateDate) q.date = state.date || state.slateDate;
     var p = legCache[key] ? Promise.resolve(legCache[key]) : api("/api/leg?" + new URLSearchParams(q).toString());
     p.then(function (data) {
       legCache[key] = data;
@@ -1280,6 +1329,7 @@
     });
     render();
     loadSlate(false);
+    loadDates();
     loadMismatches();
   }
 

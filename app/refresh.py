@@ -9,14 +9,25 @@ import traceback
 from app import store
 
 
-def refresh_all(force: bool = False) -> dict[str, dict]:
+def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]:
+    """Refresh everything for a slate date (default today).
+
+    NBA season stats/logs are shared across dates (daily cache). For a future date we also pull that
+    date's schedule; injuries, lineups and DK lines are stored per date.
+    """
+    import datetime as dt
+
     from app.data import draftkings, injuries, nba
 
     store.init_db()
-    steps = (("nba", lambda: nba.refresh_nba(force=force)),
-             ("injuries", injuries.refresh_injuries),
-             ("lineups", injuries.refresh_lineups),
-             ("odds", lambda: draftkings.refresh_props(force=force)))
+    today = nba.today_et()
+    day = dt.date.fromisoformat(date) if date else today
+    steps = [("nba", lambda: nba.refresh_nba(force=force))]
+    if day != today:
+        steps.append(("games", lambda: nba.refresh_games(day)))
+    steps += [("injuries", lambda: injuries.refresh_injuries(day)),
+              ("lineups", lambda: injuries.refresh_lineups(day)),
+              ("odds", lambda: draftkings.refresh_props(force=force, date_et=day.isoformat()))]
     out: dict[str, dict] = {}
     for name, fn in steps:
         try:
@@ -39,13 +50,14 @@ def table_counts() -> dict[str, int]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--force", action="store_true", help="ignore the 24h NBA cache window")
+    ap.add_argument("--date", help="slate date YYYY-MM-DD (default today, US/Eastern)")
     args = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except AttributeError:
         pass
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    res = refresh_all(force=args.force)
+    res = refresh_all(force=args.force, date=args.date)
     print("STATUS")
     for src, r in res.items():
         print(f"  {src:9} {'ok' if r['ok'] else 'FAILED':7} {r['message']}")

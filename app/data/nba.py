@@ -112,6 +112,16 @@ def _pull_games(day: dt.date) -> int:
     return store.replace_rows("games", rows, "game_date=?", (day.isoformat(),))
 
 
+def refresh_games(day: dt.date) -> dict:
+    """Pull just the schedule for one date (e.g. tomorrow). Cheap: one scoreboard call."""
+    store.init_db()
+    try:
+        n = _pull_games(day)
+        return {"ok": True, "message": f"{day}: {n} games"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"games for {day}: {type(exc).__name__}: {exc}"}
+
+
 def games_today(day: dt.date | None = None) -> list[dict]:
     day = day or today_et()
     return store.query("SELECT * FROM games WHERE game_date=? ORDER BY tip_utc, game_id",

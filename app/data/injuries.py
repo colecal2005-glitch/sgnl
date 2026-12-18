@@ -181,9 +181,10 @@ def parse_injury_pdf(path: Path) -> tuple[list[dict], list[str]]:
     return rows, problems
 
 
-def refresh_injuries() -> dict:
+def refresh_injuries(day: dt.date | None = None) -> dict:
+    """Latest report's rows for `day` (default today). Reports cover today AND tomorrow."""
     store.init_db()
-    day = today_et()
+    day = day or today_et()
     try:
         with client() as c:
             url = find_latest_report(c)
@@ -198,7 +199,7 @@ def refresh_injuries() -> dict:
         out, unmatched = [], []
         for r in rows:
             if r["game_date"] != today_str or not r["player"]:
-                continue  # skip tomorrow's games and "NOT YET SUBMITTED" rows
+                continue  # other dates' games and "NOT YET SUBMITTED" rows
             abbr = team_abbr(r["team"])
             team_idx = player_index([abbr]) if abbr else {}
             pid = match_player(r["player"], team_idx) or match_player(r["player"], idx)
@@ -211,9 +212,9 @@ def refresh_injuries() -> dict:
                 "player": r["player"], "player_id": pid,
                 "status": r["status"], "reason": r["reason"], "report_url": url,
             })
-        store.replace_rows("injuries", out)
+        store.replace_rows("injuries", out, "game_date=?", (day.isoformat(),))
         matched = sum(1 for o in out if o["player_id"] is not None)
-        msg = (f"{url.rsplit('/', 1)[1]}: {len(out)} rows today, matched {matched}/{len(out)}"
+        msg = (f"{url.rsplit('/', 1)[1]}: {len(out)} rows for {day:%b %d}, matched {matched}/{len(out)}"
                + (f"; unmatched: {', '.join(unmatched)}" if unmatched else "")
                + (f"; {len(problems)} parse warnings" if problems else ""))
         store.mark_refresh("injuries", True, msg)
@@ -284,9 +285,9 @@ def _fallback_lineup(game_id: str, team_id: int, abbr: str, day: dt.date) -> lis
     } for r in starters]
 
 
-def refresh_lineups() -> dict:
+def refresh_lineups(day: dt.date | None = None) -> dict:
     store.init_db()
-    day = today_et()
+    day = day or today_et()
     games = store.query("SELECT * FROM games WHERE game_date=?", (day.isoformat(),))
     json_err = ""
     by_team: dict[str, list[dict]] = {}
@@ -315,9 +316,9 @@ def refresh_lineups() -> dict:
         if game_ids:
             store.replace_rows("lineups", rows,
                                f"game_id IN ({','.join('?' * len(game_ids))})", tuple(game_ids))
-        # drop stale lineups from previous days
-        store.replace_rows("lineups", [], "game_id NOT IN (SELECT game_id FROM games WHERE game_date=?)",
-                           (day.isoformat(),))
+        # drop stale lineups from past days (keep today's and any future slate that's loaded)
+        store.replace_rows("lineups", [], "game_id NOT IN (SELECT game_id FROM games WHERE game_date>=?)",
+                           (today_et().isoformat(),))
         ok = all(not s.startswith("Fallback(0") for s in source.values())
         msg = (", ".join(f"{a}={s}" for a, s in source.items()) or "no games today") \
             + (f" | {json_err}" if json_err else "")

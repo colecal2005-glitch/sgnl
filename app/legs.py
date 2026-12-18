@@ -68,8 +68,8 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
     allowed = set(markets or ALL_MARKETS) & scorer.markets
     props = store.query("SELECT * FROM props WHERE player_id IS NOT NULL"
                         + ("" if include_alt else " AND COALESCE(is_alt, 0) = 0"))
-    if game_ids:
-        props = [p for p in props if p["game_id"] in set(game_ids)]
+    slate = {g["game_id"] for g in ctx.games}            # only this slate date's games
+    props = [p for p in props if p["game_id"] in slate and (not game_ids or p["game_id"] in set(game_ids))]
     diag = {"props_in_games": len(props), "allowed_markets": sorted(allowed),
             "dropped_market": 0, "dropped_no_mismatch": 0, "dropped_minutes_or_out": 0, "dropped_edge": 0}
     scores = _scores(ctx, mismatch)
@@ -150,7 +150,8 @@ def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | 
         "mismatches": mismatches,
         "per_mismatch": per,
         "props_in_games": len([p for p in store.query("SELECT game_id FROM props WHERE player_id IS NOT NULL")
-                               if not game_ids or p["game_id"] in set(game_ids)]),
+                               if p["game_id"] in {g["game_id"] for g in ctx.games}
+                               and (not game_ids or p["game_id"] in set(game_ids))]),
         "qualifying_legs": len(out),
         "dropped_edge": sum(v["dropped_edge"] for v in per.values()),
         "min_edge": min_edge,

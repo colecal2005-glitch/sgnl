@@ -174,7 +174,7 @@ class Context:
 
     @cached_property
     def injuries(self) -> pd.DataFrame:
-        return store.read_df("injuries")  # refresh keeps only today's rows
+        return store.read_df("SELECT * FROM injuries WHERE game_date=?", (self.date_et,))
 
     @cached_property
     def status(self) -> dict[int, str]:
@@ -187,7 +187,10 @@ class Context:
 
     @cached_property
     def lineups(self) -> pd.DataFrame:
-        return store.read_df("lineups")
+        ids = [g["game_id"] for g in self.games]
+        if not ids:
+            return store.read_df("SELECT * FROM lineups WHERE 1=0")
+        return store.read_df(f"SELECT * FROM lineups WHERE game_id IN ({','.join('?' * len(ids))})", tuple(ids))
 
     @cached_property
     def starters(self) -> pd.DataFrame:
