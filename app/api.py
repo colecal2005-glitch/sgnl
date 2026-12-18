@@ -47,11 +47,14 @@ def health() -> dict:
 def slate() -> dict:
     ctx = Context()
     counts = {r["game_id"]: r["n"] for r in store.query(
-        "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL GROUP BY game_id")}
+        "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL AND COALESCE(is_alt,0)=0 GROUP BY game_id")}
+    alts = {r["game_id"]: r["n"] for r in store.query(
+        "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL AND is_alt=1 GROUP BY game_id")}
     games = [{
         "game_id": g["game_id"], "away": g["away_abbr"], "home": g["home_abbr"],
         "tip_utc": g["tip_utc"], "status_text": g["status_text"],
-        "n_props": counts.get(g["game_id"], 0), "has_props": counts.get(g["game_id"], 0) > 0,
+        "n_props": counts.get(g["game_id"], 0), "n_alt": alts.get(g["game_id"], 0),
+        "has_props": counts.get(g["game_id"], 0) > 0,
     } for g in ctx.games]
     return {"date": ctx.date_et, "games": games, "freshness": _freshness()}
 
@@ -76,6 +79,7 @@ class TargetHit(BaseModel):
 class BuildReq(BaseModel):
     game_ids: list[str] = Field(default_factory=list)
     same_game_only: bool = False
+    include_alt: bool = True          # allow DK alternate lines as legs
     markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
         default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])
     target_odds: float = 500

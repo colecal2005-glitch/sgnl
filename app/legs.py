@@ -36,12 +36,28 @@ def _scores(ctx: Context, key: str):
     return cache[key]
 
 
+def top_groups(legs: list[dict], k: int) -> list[dict]:
+    """Keep the legs of the first k (player, market) groups, in the order given.
+    With alt lines a group holds several lines; without them this is just legs[:k]."""
+    keep, out = set(), []
+    for l in legs:
+        g = (l["player_id"], l["market"])
+        if g not in keep:
+            if len(keep) >= k:
+                continue
+            keep.add(g)
+        out.append(l)
+    return out
+
+
 def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
-               markets: list[str] | None = None, k: int = TOP_K) -> tuple[list[dict], dict]:
+               markets: list[str] | None = None, k: int = TOP_K,
+               include_alt: bool = True) -> tuple[list[dict], dict]:
     """Return (legs sorted by mismatch score desc, diagnostics)."""
     scorer = get(mismatch)
     allowed = set(markets or ALL_MARKETS) & scorer.markets
-    props = store.query("SELECT * FROM props WHERE player_id IS NOT NULL")
+    props = store.query("SELECT * FROM props WHERE player_id IS NOT NULL"
+                        + ("" if include_alt else " AND COALESCE(is_alt, 0) = 0"))
     if game_ids:
         props = [p for p in props if p["game_id"] in set(game_ids)]
     diag = {"props_in_games": len(props), "allowed_markets": sorted(allowed),
@@ -75,13 +91,15 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             "injury_status": ctx.status.get(int(p["player_id"])),
             **hr,
         })
-    legs.sort(key=lambda l: (-l["mismatch_score"], -(l["l10"] or 0)))
+    legs.sort(key=lambda l: (-l["mismatch_score"], l["player_id"], l["market"], l["line"]))
     diag["qualifying_legs"] = len(legs)
-    return legs[:k], diag
+    diag["qualifying_alt_legs"] = sum(1 for l in legs if l.get("is_alt"))
+    return top_groups(legs, k), diag
 
 
 def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | None = None,
-                     markets: list[str] | None = None, k: int = TOP_K) -> tuple[list[dict], dict]:
+                     markets: list[str] | None = None, k: int = TOP_K,
+                     include_alt: bool = True) -> tuple[list[dict], dict]:
     """Union of legs across several mismatches. A prop qualifies if ANY selected mismatch justifies it.
 
     A prop justified by more than one keeps its best-scoring mismatch as the primary
@@ -91,7 +109,7 @@ def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | 
     merged: dict[str, dict] = {}
     per: dict[str, dict] = {}
     for key in mismatches:
-        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000)
+        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt)
         per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"]}
         s = get(key)
         for leg in legs:
@@ -107,15 +125,17 @@ def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | 
     out = list(merged.values())
     for leg in out:
         leg["mismatches"].sort(key=lambda j: -j["score"])
-    out.sort(key=lambda l: (-l["mismatch_score"], -(l["l10"] or 0)))
+    out.sort(key=lambda l: (-l["mismatch_score"], l["player_id"], l["market"], l["line"]))
     diag = {
         "mismatches": mismatches,
         "per_mismatch": per,
         "props_in_games": len([p for p in store.query("SELECT game_id FROM props WHERE player_id IS NOT NULL")
                                if not game_ids or p["game_id"] in set(game_ids)]),
         "qualifying_legs": len(out),
+        "qualifying_alt_legs": sum(1 for l in out if l.get("is_alt")),
+        "include_alt": include_alt,
     }
-    return out[:k], diag
+    return top_groups(out, k), diag
 
 
 def _fmt_rate(r, n):
@@ -135,7 +155,7 @@ def main() -> None:
     print(f"Slate {ctx.date_et}: " + ", ".join(f"{g['away_abbr']}@{g['home_abbr']}" for g in ctx.games))
     for key in [args.mismatch] if args.mismatch else ORDER:
         s = get(key)
-        legs, diag = build_legs(ctx, key)
+        legs, diag = build_legs(ctx, key, include_alt=False)
         print(f"\n=== {s.label}  [{key}]  markets: {', '.join(sorted(s.markets))}")
         print(f"    {diag['qualifying_legs']} qualifying legs "
               f"(dropped: {diag['dropped_no_mismatch']} no mismatch, {diag['dropped_minutes_or_out']} minutes/out)")

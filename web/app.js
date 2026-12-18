@@ -31,6 +31,7 @@
     slateLoading: true,
     selected: {},          // game_id -> bool
     sameGame: false,
+    includeAlt: true,         // allow DK alternate lines as legs
     markets: { pts: true, reb: true, ast: true, "3pm": true, pra: true },
     targetOdds: 500,
     legs: 3,
@@ -195,6 +196,7 @@
     return {
       game_ids: selectedGameIds(),
       same_game_only: state.sameGame,
+      include_alt: state.includeAlt,
       markets: selectedMarkets(),
       target_odds: state.targetOdds,
       target_legs: state.legs,
@@ -395,7 +397,7 @@
           h("span", { class: "matchup" }, g.away + " @ " + g.home),
           h("span", { class: "muted small tabular" }, status || (tip ? "Tip " + tip : "Tip time TBD")),
           h("span", null, g.has_props
-            ? h("span", { class: "muted small tabular" }, g.n_props + " DK props")
+            ? h("span", { class: "muted small tabular" }, g.n_props + " DK props" + (g.n_alt ? " · " + g.n_alt + " alt lines" : ""))
             : h("span", { class: "badge warn" }, "no DK props")));
       })),
       h("div", { class: "inline-actions" },
@@ -411,6 +413,15 @@
         return chip(m.name, state.markets[m.key], function () { state.markets[m.key] = !state.markets[m.key]; render(); });
       }))));
     if (!selectedMarkets().length) wrap.appendChild(h("div", { class: "warning" }, "Pick at least one bet type."));
+    var anyAlt = state.games.some(function (g) { return g.n_alt > 0; });
+    wrap.appendChild(section("Lines",
+      "Alt lines are DraftKings' alternate ladders (e.g. Over 24.5 at −194 or Over 34.5 at +331 instead of the main 27.5). " +
+      "They let the search trade odds for hit rate. Hit rates are always measured against the line you'd actually bet.",
+      h("div", { class: "chips" },
+        chip("Main lines only", !state.includeAlt, function () { state.includeAlt = false; render(); }),
+        chip("Include alt lines", state.includeAlt, function () { state.includeAlt = true; render(); }))));
+    if (state.includeAlt && state.games.length && !anyAlt)
+      wrap.appendChild(h("p", { class: "muted small" }, "No alt lines cached for tonight yet. Hit Refresh to pull them."));
     return wrap;
   }
 
@@ -626,7 +637,7 @@
     var open = function () { openDrawer(leg); };
     return h("div", {
       class: "leg", role: "button", tabindex: "0",
-      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + ". Open details",
+      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") + ". Open details",
       onclick: open,
       onkeydown: function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }
     },
@@ -639,6 +650,7 @@
         h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)))),
       h("div", { class: "leg-side" },
         h("span", { class: "leg-odds" }, fmtOdds(leg.over_odds)),
+        leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line (Over only)" }, "Alt line") : null,
         h("span", { class: "leg-open", "aria-hidden": "true" }, "Details ›")),
       h("div", { class: "leg-stats" },
         h("span", null, "L5 ", h("b", null, hitCount(leg.l5, leg.l5_n))),
@@ -675,6 +687,7 @@
       .map(function (g) { return g.away + " @ " + g.home; }).join(", ");
     row("Games", gamesText, !ids.length);
     row("Legs from", state.sameGame ? "Same game only" : "Any selected game");
+    row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
     var mk = selectedMarkets();
     row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
     row("Target odds", fmtOdds(state.targetOdds));
@@ -745,6 +758,7 @@
     wrap.appendChild(h("div", { class: "drawer-line" },
       h("span", { class: "big" }, "Over " + leg.line + " " + marketName(leg.market)),
       h("span", { class: "badge" }, fmtOdds(leg.over_odds)),
+      leg.is_alt ? h("span", { class: "badge alt" }, "Alt line") : null,
       injuryBadge(leg.injury_status),
       js.length > 1 ? null : (mmLabel ? h("span", { class: "badge warn" }, mmLabel) : null)));
     if (js.length > 1) {

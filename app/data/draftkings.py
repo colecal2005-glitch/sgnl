@@ -21,7 +21,7 @@ import httpx
 from nba_api.stats.static import teams as nba_teams
 
 from app import store
-from app.config import DK_REFRESH_MINUTES, ROOT
+from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN, DK_REFRESH_MINUTES, INCLUDE_ALT_LINES, ROOT
 
 BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
 MARKETS = {
@@ -31,6 +31,8 @@ MARKETS = {
     "player_threes": "3pm",
     "player_points_rebounds_assists": "pra",
 }
+# Alternate-line ladders: Over-only, many lines per player. Same normalized market, is_alt=1.
+ALT_MARKETS = {f"{k}_alternate": v for k, v in MARKETS.items()}
 ET = ZoneInfo("America/New_York")
 
 # Odds API team names that differ from nba_api's full_name.
@@ -68,27 +70,37 @@ def et_date(iso_utc: str) -> str:
 
 
 def normalize_event(ev: dict, fetched_at: str) -> list[dict]:
-    """Pair Over/Under outcomes per (player, market, line). Pure function: no DB, no names."""
+    """Pair Over/Under outcomes per (player, market, line). Pure function: no DB, no names.
+
+    Alt-ladder rows get is_alt=1; an alt line equal to a main line is dropped (main wins: it has
+    the Under too), and alt overs outside ALT_ODDS_MIN..ALT_ODDS_MAX are dropped as unusable.
+    """
     out: dict[tuple, dict] = {}
     for bk in ev.get("bookmakers", []):
         if bk.get("key") != "draftkings":
             continue
         for m in bk.get("markets", []):
-            mk = MARKETS.get(m.get("key"))
+            key = m.get("key")
+            is_alt = key in ALT_MARKETS
+            mk = ALT_MARKETS.get(key) if is_alt else MARKETS.get(key)
             if not mk:
                 continue
             for o in m.get("outcomes", []):
                 name, point = o.get("description"), o.get("point")
                 if not name or point is None or o.get("name") not in ("Over", "Under"):
                     continue
-                row = out.setdefault((name, mk, float(point)), {
+                row = out.setdefault((name, mk, float(point), is_alt), {
                     "event_id": ev["id"], "player_name_raw": name, "market": mk,
-                    "line": float(point), "over_odds": None, "under_odds": None,
+                    "line": float(point), "over_odds": None, "under_odds": None, "is_alt": int(is_alt),
                     "home_abbr": team_abbr(ev["home_team"]), "away_abbr": team_abbr(ev["away_team"]),
                     "fetched_at": fetched_at,
                 })
                 row["over_odds" if o["name"] == "Over" else "under_odds"] = int(o["price"])
-    return [r for r in out.values() if r["over_odds"] is not None]  # v1 is overs only
+    rows = [r for r in out.values() if r["over_odds"] is not None]  # v1 is overs only
+    main = {(r["player_name_raw"], r["market"], r["line"]) for r in rows if not r["is_alt"]}
+    return [r for r in rows if not r["is_alt"] or (
+        (r["player_name_raw"], r["market"], r["line"]) not in main
+        and ALT_ODDS_MIN <= r["over_odds"] <= ALT_ODDS_MAX)]
 
 
 def attach_players(props: list[dict], games: list[dict], index_for_team) -> tuple[list[dict], list[dict]]:
@@ -112,7 +124,8 @@ def attach_players(props: list[dict], games: list[dict], index_for_team) -> tupl
         p["player_id"] = pid
         p["team_abbr"] = team
         p["opp_abbr"] = (away if team == home else home) if team else None
-        p["prop_id"] = f"{p['game_id'] or p['event_id']}:{pid or p['player_name_raw']}:{p['market']}:{p['line']}"
+        p["prop_id"] = (f"{p['game_id'] or p['event_id']}:{pid or p['player_name_raw']}:{p['market']}:{p['line']}"
+                        + (":alt" if p.get("is_alt") else ""))
         (matched if pid and p["game_id"] else unmatched).append(p)
     return matched, unmatched
 
@@ -134,7 +147,7 @@ def fetch_today(key: str, date_et: str, client: httpx.Client | None = None) -> t
         for e in events:
             rr = client.get(f"{BASE}/events/{e['id']}/odds", params={
                 "apiKey": key, "bookmakers": "draftkings", "oddsFormat": "american",
-                "markets": ",".join(MARKETS)})
+                "markets": ",".join([*MARKETS, *(ALT_MARKETS if INCLUDE_ALT_LINES else [])])})
             if rr.status_code == 429:
                 raise OddsError("Odds API quota or rate limit hit (429)")
             rr.raise_for_status()

@@ -12,12 +12,17 @@ NBA_TIMEOUT_S = 30
 NBA_MIN_INTERVAL_S = 1.0          # at most ~1 request / second
 NBA_RETRIES = 3
 NBA_REFRESH_HOURS = 24
-DK_REFRESH_MINUTES = 10           # min gap between Odds API pulls (each pull ~5 credits per game)
+DK_REFRESH_MINUTES = 10           # min gap between Odds API pulls (~5 credits per game, ~10 with alt lines)
 DK_REGION = "dkusoh"              # Ohio
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+
+# --- alternate lines (DK alt ladders via The Odds API; doubles credits per refresh) ---
+INCLUDE_ALT_LINES = True          # fetch alt ladders on refresh (user can still turn them off per build)
+ALT_ODDS_MIN = -400               # drop alt overs priced shorter than this (near-certain, adds nothing)
+ALT_ODDS_MAX = 400                # ...or longer than this (lottery tickets)
 
 # --- hit rates / filters ---
 MIN_AVG_MINUTES_L10 = 15
@@ -36,7 +41,7 @@ USAGE_STAR_USG = 0.25
 USAGE_MIN_GAMES_WITHOUT = 3
 
 # --- search ---
-TOP_K = 40
+TOP_K = 40                        # candidate (player, market) groups kept; each may hold several lines
 W_ODDS = 1.0
 W_LEGS = 0.5
 W_HIT = 2.0

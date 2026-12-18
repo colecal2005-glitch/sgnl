@@ -353,3 +353,7 @@ table.data tr:last-child td { border-bottom: 0; }
 .badge.mm-tag { font-size: 11px; padding: 1px 6px; margin-right: 2px; background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-text); }
 .mm-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .mm-switch .chip.on { background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-text); }
+
+/* --- alt lines --- */
+.badge.alt { color: #93C5FD; border-color: #1E3A5F; background: #0F1B2D; }
+.leg-side .badge.alt { margin-top: 2px; font-size: 11px; }

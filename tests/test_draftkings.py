@@ -49,3 +49,35 @@ def test_attach_players_resolves_team_and_opponent():
     m = {p["player_id"]: p for p in matched}
     assert (m[1]["team_abbr"], m[1]["opp_abbr"], m[1]["game_id"]) == ("IND", "POR", "g1")
     assert (m[2]["team_abbr"], m[2]["opp_abbr"]) == ("POR", "IND")
+
+
+ALT_EVENT = {
+    "id": "ev2", "home_team": "Philadelphia 76ers", "away_team": "Dallas Mavericks",
+    "bookmakers": [{"key": "draftkings", "markets": [
+        {"key": "player_points", "outcomes": [
+            {"name": "Over", "description": "Cooper Flagg", "price": -103, "point": 27.5},
+            {"name": "Under", "description": "Cooper Flagg", "price": -125, "point": 27.5}]},
+        {"key": "player_points_alternate", "outcomes": [
+            {"name": "Over", "description": "Cooper Flagg", "price": -1080, "point": 17.5},  # too short
+            {"name": "Over", "description": "Cooper Flagg", "price": -194, "point": 24.5},
+            {"name": "Over", "description": "Cooper Flagg", "price": -108, "point": 27.5},   # dup of main
+            {"name": "Over", "description": "Cooper Flagg", "price": 331, "point": 34.5},
+            {"name": "Over", "description": "Cooper Flagg", "price": 800, "point": 39.5}]},  # too long
+    ]}],
+}
+
+
+def test_normalize_alt_ladder():
+    rows = normalize_event(ALT_EVENT, "t")
+    by_line = {(r["line"], r["is_alt"]): r for r in rows}
+    assert set(by_line) == {(27.5, 0), (24.5, 1), (34.5, 1)}
+    assert by_line[(27.5, 0)]["over_odds"] == -103 and by_line[(27.5, 0)]["under_odds"] == -125
+    assert by_line[(24.5, 1)]["under_odds"] is None and by_line[(24.5, 1)]["market"] == "pts"
+
+
+def test_alt_prop_ids_distinct():
+    rows = normalize_event(ALT_EVENT, "t")
+    games = [{"game_id": "g", "home_abbr": "PHI", "away_abbr": "DAL"}]
+    matched, _ = attach_players(rows, games, lambda a: {"cooper flagg": 7} if a == "DAL" else {})
+    ids = [m["prop_id"] for m in matched]
+    assert len(ids) == len(set(ids)) == 3 and sum(i.endswith(":alt") for i in ids) == 2

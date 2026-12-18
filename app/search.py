@@ -73,6 +73,32 @@ def _valid_mask(idx: np.ndarray, player: np.ndarray, game: np.ndarray, same_game
     return ok
 
 
+def pool_order(legs: list[dict], ln_d: np.ndarray, short: np.ndarray, mscore: np.ndarray,
+               ln_target: float, target_legs: int) -> np.ndarray:
+    """Order legs for pruning so the pool stays diverse across players.
+
+    Each player's options (markets, main + alt lines) are ranked by how well that single leg fits:
+    odds near the per-leg share of the target (ln target / legs) and small hit-rate shortfall.
+    Then players are interleaved round-robin (players with the best mismatch score first), so when
+    the pool must be cut, every player keeps their best-fitting line before anyone gets a second.
+    """
+    ideal = ln_target / max(target_legs, 1)
+    fit = W_ODDS * np.abs(ln_d - ideal) + W_HIT * short
+    by_player: dict = {}
+    for i, l in enumerate(legs):
+        by_player.setdefault(l["player_id"], []).append(i)
+    for opts in by_player.values():
+        opts.sort(key=lambda i: (fit[i], -mscore[i]))
+    players = sorted(by_player, key=lambda p: -max(mscore[i] for i in by_player[p]))
+    order, r = [], 0
+    while len(order) < len(legs):
+        for p in players:
+            if r < len(by_player[p]):
+                order.append(by_player[p][r])
+        r += 1
+    return np.array(order)
+
+
 def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: dict,
            same_game_only: bool = False, n_results: int = N_RESULTS) -> list[dict]:
     if len(legs) < MIN_LEGS:
@@ -88,8 +114,7 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
     gids = {g: i for i, g in enumerate(sorted({l["game_id"] for l in legs}))}
     game = np.array([gids[l["game_id"]] for l in legs])
 
-    # Pool order for pruning: legs with small hit shortfall and high mismatch first.
-    order = np.lexsort((-mscore, short))
+    order = pool_order(legs, ln_d, short, mscore, ln_target, target_legs)
 
     # Largest parlay that can exist: distinct players overall, or within the best single game.
     if same_game_only:
@@ -162,7 +187,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     ctx = ctx or Context()
     keys = requested_mismatches(req)
     legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
-                                  req.get("markets") or ALL_MARKETS, k=TOP_K)
+                                  req.get("markets") or ALL_MARKETS, k=TOP_K,
+                                  include_alt=bool(req.get("include_alt", True)))
     if req.get("same_game_only") and legs:
         # pre-filter: only games that can supply at least 2 distinct players
         from collections import defaultdict
@@ -195,6 +221,7 @@ def main() -> None:
     ap.add_argument("--l10", type=float, default=7)
     ap.add_argument("--l20", type=float, default=0.60)
     ap.add_argument("--same-game", action="store_true")
+    ap.add_argument("--no-alt", action="store_true", help="main lines only")
     ap.add_argument("--markets", default=",".join(ALL_MARKETS))
     args = ap.parse_args()
     try:
@@ -207,7 +234,8 @@ def main() -> None:
         ap.error(f"unknown mismatch {', '.join(bad)}; choose from {', '.join(ORDER)}")
     res = build({"mismatches": keys, "target_odds": args.odds, "target_legs": args.legs,
                  "target_hit": {"l5": args.l5, "l10": args.l10, "l20": args.l20},
-                 "same_game_only": args.same_game, "markets": args.markets.split(",")})
+                 "same_game_only": args.same_game, "markets": args.markets.split(","),
+                 "include_alt": not args.no_alt})
     print(f"{res['candidate_legs']} candidate legs")
     if res["message"]:
         print(res["message"])
@@ -217,7 +245,7 @@ def main() -> None:
         print(f"\n#{i}  closeness {p['closeness']}  odds {p['american_odds']:+d} approx. (target {m['odds']['target']:+d})  "
               f"legs {p['n_legs']}/{m['legs']['target']}  hit {hit}")
         for l in p["legs"]:
-            print(f"   {l['player_name']:<22} {l['market']:>3} o{l['line']:<5} {l['over_odds']:+5d}  "
+            print(f"   {l['player_name']:<22} {l['market']:>3} o{l['line']:<5} {l['over_odds']:+5d}{' ALT' if l.get('is_alt') else '    '} "
                   f"L5 {l['l5'] or 0:.0%} L10 {l['l10'] or 0:.0%} L20 {l['l20'] or 0:.0%}  S={l['mismatch_score']:.2f}")
             for j in l.get("mismatches") or [{"key": l["mismatch"], "reason": l["reason"]}]:
                 print(f"      [{j['key']}] {j['reason']}")

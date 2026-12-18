@@ -86,3 +86,30 @@ def test_requested_mismatches_accepts_list_and_legacy():
     assert requested_mismatches({"mismatch": "pnr", "mismatches": ["pnr", "reb"]}) == ["pnr", "reb"]
     with pytest.raises(ValueError):
         requested_mismatches({})
+
+
+def test_top_groups_keeps_all_lines_of_kept_groups():
+    from app.legs import top_groups
+    legs = [{"player_id": 1, "market": "pts", "line": l} for l in (20.5, 24.5, 27.5)] + \
+           [{"player_id": 2, "market": "reb", "line": 8.5}, {"player_id": 3, "market": "pts", "line": 9.5}]
+    out = top_groups(legs, 2)
+    assert [(l["player_id"], l["line"]) for l in out] == [(1, 20.5), (1, 24.5), (1, 27.5), (2, 8.5)]
+
+
+def test_pool_order_round_robins_players():
+    import numpy as np
+    from app.search import pool_order
+    legs = [_leg(1, "a", o, m=0.9) for o in (-300, -110, 150, 300)] + [_leg(2, "a", 120, m=0.7)]
+    ln_d = np.log([american_to_decimal(l["over_odds"]) for l in legs])
+    order = pool_order(legs, ln_d, np.zeros(5), np.array([l["mismatch_score"] for l in legs]),
+                       math.log(american_to_decimal(300)), 2)
+    # player 1's best-fit line first, then player 2, before player 1's second option
+    assert [legs[i]["player_id"] for i in order[:3]] == [1, 2, 1]
+
+
+def test_search_uses_alt_line_to_hit_target():
+    # player 1 offers main -110 and alt +150; with player 2 at +100, +150 alt lands +400 exactly
+    legs = [_leg(1, "a", -110), _leg(1, "a", 150), _leg(2, "b", 100)]
+    legs[1]["is_alt"] = 1
+    best = search(legs, 400, 2, {})[0]
+    assert best["american_odds"] == 400 and any(l.get("is_alt") for l in best["legs"])

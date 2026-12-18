@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS props (
     team_abbr TEXT, opp_abbr TEXT,
     market TEXT,                      -- pts | reb | ast | 3pm | pra
     line REAL, over_odds INTEGER, under_odds INTEGER,
-    fetched_at TEXT
+    fetched_at TEXT,
+    is_alt INTEGER DEFAULT 0          -- 1 = alternate-line ladder (Over only)
 );
 CREATE TABLE IF NOT EXISTS unmatched_props (
     player_name_raw TEXT, event_id TEXT, market TEXT, logged_at TEXT
@@ -112,9 +113,16 @@ def db():
         con.close()
 
 
+MIGRATIONS = [("props", "is_alt", "INTEGER DEFAULT 0")]
+
+
 def init_db() -> None:
     with db() as con:
         con.executescript(SCHEMA)
+        for table, col, decl in MIGRATIONS:
+            cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
 def replace_rows(table: str, rows: list[dict], where: str | None = None, params: tuple = ()) -> int:
