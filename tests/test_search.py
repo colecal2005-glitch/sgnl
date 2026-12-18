@@ -219,3 +219,14 @@ def test_best_mismatches_need_a_real_backtested_difference():
             mk(3, .03, 12, 9), mk(4, .15, 8, 3),        # 3: gap too small; 4: rarely cleared it
             mk(5, .12, 12, 9), mk(6, .25, 10, 9, tier="Lean")]   # 6: edge not Solid
     assert [l["player_id"] for l in best_mismatches(legs)] == [1, 5]
+
+
+def test_usage_bump_needs_a_rotation_player_out():
+    import pandas as pd
+    from app.mismatches.size_personnel import is_rotation_player
+    base = pd.DataFrame({"MIN": [34.9, 2.1, 25.8, 21.0], "GP": [20, 4, 2, 1]}, index=[1, 2, 3, 4])
+    assert is_rotation_player(base, 1)          # starter
+    assert not is_rotation_player(base, 2)      # 2 min a night: irrelevant even at high usage
+    assert is_rotation_player(base, 3)          # starter who's played 2 games
+    assert not is_rotation_player(base, 4)      # one-game cameo
+    assert not is_rotation_player(base, 99)     # no stats at all

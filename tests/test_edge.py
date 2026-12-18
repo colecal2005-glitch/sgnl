@@ -92,3 +92,22 @@ def test_unpriced_line_still_gets_our_chance_and_fair_odds():
 
 def test_fair_american():
     assert fair_american(0.5) == -100 and fair_american(0.75) == -300 and fair_american(0.25) == 300
+
+
+def test_season_split_averages_with_and_without_the_matchup():
+    from app.edge import season_split
+    logs = _logs([30, 20, 30, 20, 26], ["F", "S", "F", "S", "F"])
+    out = season_split(logs, "pts", {"g0", "g2", "g4"})
+    assert out["avg_similar"] == pytest.approx(28.67, abs=.01) and out["avg_other"] == 20
+    assert out["n_similar"] == 3 and out["n_other"] == 2 and out["matchup_diff"] > 0
+    assert season_split(logs, "pts", set()) is None              # no matchup games last season
+    assert season_split(logs, "pra", {"g0"})["avg_similar"] == 30  # pra built from pts+reb+ast
+
+
+def test_last_season_skips_personnel_mismatches():
+    from types import SimpleNamespace
+    from app.edge import last_season_for
+    scorer = SimpleNamespace(key="usage", similar_games=lambda *a: None)
+    assert last_season_for(SimpleNamespace(), scorer, 1, "pts") is None
+
+

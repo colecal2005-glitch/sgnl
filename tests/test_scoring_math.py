@@ -53,6 +53,7 @@ def test_hit_rates_strictly_greater_and_windows():
     assert r["l5"] == pytest.approx(2 / 5)    # 20,25,19,30,20 -> 25,30
     assert r["l10_n"] == 7 and r["l10"] == pytest.approx(3 / 7)
     assert r["small_sample"] is True
+    assert r["last20"] == [20, 25, 19, 30, 20, 10, 40]   # newest first, for the row's bar strip
 
 
 def test_hit_rates_stale_flag():

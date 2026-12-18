@@ -139,7 +139,7 @@ def replace_rows(table: str, rows: list[dict], where: str | None = None, params:
 
 
 def write_df(name: str, df: pd.DataFrame) -> None:
-    assert name in STAT_TABLES, name
+    assert name in STAT_TABLES or name.removeprefix("prev_") in STAT_TABLES | {"game_logs"}, name
     with db() as con:
         df.to_sql(name, con, if_exists="replace", index=False)
 

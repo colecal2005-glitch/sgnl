@@ -20,6 +20,8 @@ from app.config import (
     NBA_REFRESH_HOURS,
     NBA_RETRIES,
     NBA_TIMEOUT_S,
+    PREV_PREFIX,
+    PREV_SEASON,
     SEASON,
     SEASON_TYPE,
 )
@@ -129,10 +131,10 @@ def games_today(day: dt.date | None = None) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- game logs
-def _pull_game_logs() -> pd.DataFrame:
+def _game_log_rows(season: str) -> tuple[pd.DataFrame, list[dict]]:
     df = _first_df(fetch(lambda: ep.PlayerGameLogs(
-        season_nullable=SEASON, season_type_nullable=SEASON_TYPE, timeout=NBA_TIMEOUT_S),
-        "PlayerGameLogs"))
+        season_nullable=season, season_type_nullable=SEASON_TYPE, timeout=NBA_TIMEOUT_S),
+        f"PlayerGameLogs {season}"))
     df = df[pd.to_numeric(df["MIN"], errors="coerce").fillna(0) > 0].copy()  # skip DNPs
     m = df["MATCHUP"].astype(str)
     df["home"] = m.str.contains(" vs. ").astype(int)
@@ -145,6 +147,11 @@ def _pull_game_logs() -> pd.DataFrame:
         "fg3m": r.FG3M, "fg3a": r.FG3A, "fga": r.FGA, "fta": r.FTA,
         "stl": r.STL, "blk": r.BLK, "tov": r.TOV,
     } for r in df.itertuples(index=False)]
+    return df, rows
+
+
+def _pull_game_logs() -> pd.DataFrame:
+    df, rows = _game_log_rows(SEASON)
     store.replace_rows("game_logs", rows)
     return df
 
@@ -187,8 +194,8 @@ def _pull_players(logs: pd.DataFrame | None, today_team_ids: list[int]) -> tuple
 
 
 # --------------------------------------------------------------------------- stat tables
-def _stat_pulls() -> dict[str, Callable[[], pd.DataFrame]]:
-    S, ST, T = SEASON, SEASON_TYPE, NBA_TIMEOUT_S
+def _stat_pulls(season: str = SEASON) -> dict[str, Callable[[], pd.DataFrame]]:
+    S, ST, T = season, SEASON_TYPE, NBA_TIMEOUT_S
     common = dict(season=S, season_type_all_star=ST, timeout=T)
 
     def synergy() -> pd.DataFrame:
@@ -238,6 +245,36 @@ def _stat_pulls() -> dict[str, Callable[[], pd.DataFrame]]:
         "hustle": lambda: _first_df(fetch(lambda: ep.LeagueHustleStatsPlayer(
             **common, per_mode_time="PerGame"), "LeagueHustleStatsPlayer")),
     }
+
+
+# --------------------------------------------------------------------------- last season
+def refresh_prev_season(force: bool = False) -> dict:
+    """Last season's game logs + team/player stat tables, stored once as prev_* (a finished season
+    never changes, so this only runs again with force or after a failure)."""
+    store.init_db()
+    if not force and store.last_ok("nba_prev"):
+        return {"ok": True, "skipped": True, "message": f"{PREV_SEASON} already cached"}
+    failed: list[str] = []
+    counts: dict[str, int] = {}
+    try:
+        _, rows = _game_log_rows(PREV_SEASON)
+        store.write_df(PREV_PREFIX + "game_logs", pd.DataFrame(rows))
+        counts["game_logs"] = len(rows)
+    except Exception as exc:  # noqa: BLE001
+        failed.append(f"game_logs: {exc}")
+    for name, pull in _stat_pulls(PREV_SEASON).items():
+        try:
+            df = pull()
+            store.write_df(PREV_PREFIX + name, df)
+            counts[name] = len(df)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(f"{name}: {str(exc)[:150]}")
+    ok = "game_logs" in counts and not failed
+    msg = f"{PREV_SEASON}: " + ", ".join(f"{k}={v}" for k, v in counts.items())
+    if failed:
+        msg += " | FAILED: " + "; ".join(failed)
+    store.mark_refresh("nba_prev", ok, msg)
+    return {"ok": ok, "skipped": False, "message": msg}
 
 
 # --------------------------------------------------------------------------- refresh

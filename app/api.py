@@ -23,6 +23,32 @@ SOURCES = ("nba", "injuries", "lineups", "odds")
 @app.on_event("startup")
 def _startup() -> None:
     store.init_db()
+    import threading
+    threading.Thread(target=_snapshot_loop, daemon=True, name="pick-snapshot").start()
+
+
+_SNAP_LOCK = __import__("threading").Lock()
+
+
+def _auto_snapshot() -> None:
+    """Log tonight's singles for the results test, once, before the first tip."""
+    if not _SNAP_LOCK.acquire(blocking=False):
+        return
+    try:
+        from app import tracker
+        r = tracker.ensure_snapshot()
+        if r:
+            log.info("results snapshot: %s", r.get("message"))
+    except Exception:  # noqa: BLE001
+        log.exception("results snapshot failed")
+    finally:
+        _SNAP_LOCK.release()
+
+
+def _snapshot_loop() -> None:
+    while True:
+        _auto_snapshot()
+        time.sleep(20 * 60)
 
 
 @app.exception_handler(Exception)
@@ -204,6 +230,61 @@ def refresh(force: bool = False, date: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- static UI
+@app.get("/api/results")
+def results(period: Literal["day", "week", "month", "all"] = "day", date: str | None = None) -> dict:
+    from app import tracker
+    return tracker.results(period, _check_date(date))
+
+
+@app.post("/api/results/refresh")
+def results_refresh() -> dict:
+    """Pull box scores and grade every logged pick that's still waiting."""
+    from app import tracker
+    return tracker.grade_all()
+
+
+@app.post("/api/results/snapshot")
+def results_snapshot(date: str | None = None) -> dict:
+    """Log a slate's singles now (replaces that slate's log if it isn't graded yet)."""
+    from app import tracker
+    return tracker.snapshot(_check_date(date))
+
+
+class BoardIn(BaseModel):
+    kind: Literal["single", "parlay"] = "single"
+    name: str | None = None
+    date: str | None = None
+    legs: list[dict] = Field(default_factory=list)
+
+
+@app.get("/api/board")
+def board_results(period: Literal["today", "day", "week", "month", "all"] = "all", date: str | None = None) -> dict:
+    from app import board
+    return board.results(period, _check_date(date))
+
+
+@app.post("/api/board")
+def board_add(body: BoardIn) -> dict:
+    """Freeze a pick or parlay onto My Board (refused once any of its games has tipped)."""
+    from app import board
+    ctx = _ctx(_check_date(body.date))
+    return board.add({"kind": body.kind, "name": body.name, "slate_date": ctx.date_et, "legs": body.legs})
+
+
+@app.get("/api/board/live")
+def board_live() -> dict:
+    """In-game numbers for every board leg still waiting; legs in final games are graded on the spot."""
+    from app import live
+    from app.data import nba
+    return live.board_live(nba.today_et().isoformat())
+
+
+@app.delete("/api/board/{entry_id}")
+def board_remove(entry_id: int) -> dict:
+    from app import board
+    return board.remove(entry_id)
+
+
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html")

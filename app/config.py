@@ -6,6 +6,8 @@ DB_PATH = ROOT / "data" / "cache.db"
 
 SEASON = "2026-27"
 SEASON_TYPE = "Regular Season"
+PREV_SEASON = "2025-26"          # last season: only for the "last season" matchup split
+PREV_PREFIX = "prev_"             # its tables are stored as prev_game_logs, prev_team_adv, ...
 
 # --- data source politeness ---
 NBA_TIMEOUT_S = 30
@@ -38,6 +40,8 @@ REBOUNDER_MIN_MIN = 24
 KEY_DEFENDER_MIN_MPG = 20
 USAGE_STAR_PTS = 15
 USAGE_STAR_USG = 0.25
+USAGE_STAR_MIN_MPG = 20           # ...and the Out teammate must be a rotation player: >= 20 min/game
+USAGE_STAR_MIN_GP = 2             #    over at least this many games (a 1-game cameo doesn't count)
 USAGE_MIN_GAMES_WITHOUT = 3
 
 # --- edge (line-relative projection + backtest, app/edge.py) ---

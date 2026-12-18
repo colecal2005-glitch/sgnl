@@ -234,5 +234,32 @@ class Context:
         return df[m].copy()
 
 
+class PrevSeasonContext(Context):
+    """Same scorers, last season's numbers: reads prev_game_logs and prev_<stat table>.
+    Only used to rank teams (defense_pcts) and split a player's logs, never to score tonight."""
+
+    prefix = "prev_"
+
+    @cached_property
+    def logs(self) -> pd.DataFrame:
+        try:
+            df = store.read_df(self.prefix + "game_logs")
+        except Exception:  # noqa: BLE001  (not fetched yet)
+            return pd.DataFrame(columns=["player_id", "game_id", "game_date", "opp_abbr"])
+        df["pra"] = df["pts"] + df["reb"] + df["ast"]
+        df["3pm"] = df["fg3m"]
+        return df.sort_values("game_date", ascending=False)
+
+    def table(self, name: str) -> pd.DataFrame:
+        if not hasattr(self, "_tables"):
+            self._tables = {}
+        if name not in self._tables:
+            df = store.read_df(self.prefix + name)
+            if name.startswith("team_"):
+                df = self.with_abbr(df)
+            self._tables[name] = df
+        return self._tables[name]
+
+
 def team_pct_dict(abbrs: pd.Series, pcts: pd.Series) -> dict[str, float]:
     return {a: float(p) for a, p in zip(abbrs, pcts) if pd.notna(p)}

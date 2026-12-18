@@ -215,7 +215,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "matchup_diff_pct": None if diff_pct is None else round(diff_pct, 4),
         "hits20": hits20,
         "n20": n20,
-        "similar_game_ids": list(sim["game_id"]) if "game_id" in sim else [],
+        "similar_game_ids": list(sim_all["game_id"]) if "game_id" in sim_all else [],
     }
 
 
@@ -253,7 +253,57 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
                                           SIMILAR_LABEL.get(scorer.key, "games against the 10 teams weakest at defending this"))
         cache[key] = (set(logs.loc[mask.reindex(logs.index).fillna(False).astype(bool), "game_id"]), label)
     ids, label = cache[key]
-    return compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book)
+    e = compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book)
+    lkey = ("_last_season", scorer.key, int(player_id), market)
+    if lkey not in ctx.__dict__:
+        ctx.__dict__[lkey] = last_season_for(ctx, scorer, int(player_id), market)
+    e["last_season"] = ctx.__dict__[lkey]
+    return e
+
+
+def season_split(logs: pd.DataFrame, market: str, similar_ids: set) -> dict | None:
+    """Raw averages in the similar games vs his other games (no line math)."""
+    if logs is None or logs.empty:
+        return None
+    col = STAT_COL[market]
+    stat = (logs["pts"] + logs["reb"] + logs["ast"]) if col not in logs.columns else logs[col]
+    stat = stat.astype(float)
+    sim = logs["game_id"].isin(similar_ids)
+    if not sim.any() or sim.all():
+        return None
+    a, b = float(stat[sim].mean()), float(stat[~sim].mean())
+    return {"avg_similar": round(a, 2), "avg_other": round(b, 2), "matchup_diff": round(a - b, 2),
+            "n_similar": int(sim.sum()), "n_other": int((~sim).sum())}
+
+
+def last_season_for(ctx, scorer, player_id: int, market: str) -> dict | None:
+    """Same mismatch split on last season's games, with the teams re-ranked on LAST season's numbers
+    (last year's 10 fastest teams, not this year's). None for personnel mismatches (who was out
+    last year says nothing about tonight) or when last season isn't cached."""
+    if scorer.similar_games is not None:
+        return None
+    from app.config import PREV_SEASON
+    from app.mismatches.base import PrevSeasonContext
+    prev = ctx.__dict__.get("_prev_ctx")
+    if prev is None:
+        prev = ctx.__dict__["_prev_ctx"] = PrevSeasonContext(ctx.date_et)
+    pcache = ctx.__dict__.setdefault("_prev_dpcts", {})
+    if scorer.key not in pcache:
+        try:
+            pcache[scorer.key] = scorer.defense_pcts(prev)
+        except Exception:  # noqa: BLE001  (last season not cached, or a table missing)
+            pcache[scorer.key] = None
+    dp = pcache[scorer.key]
+    if not dp:
+        return None
+    logs = prev.player_logs(player_id)
+    if logs.empty:
+        return None
+    mask = logs["opp_abbr"].map(dp).fillna(0) >= FRIENDLY_THIRD
+    out = season_split(logs, market, set(logs.loc[mask, "game_id"]))
+    if out:
+        out["season"] = PREV_SEASON
+    return out
 
 
 def meets(tier: str, minimum: str) -> bool:

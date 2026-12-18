@@ -22,7 +22,8 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
     store.init_db()
     today = nba.today_et()
     day = dt.date.fromisoformat(date) if date else today
-    steps = [("nba", lambda: nba.refresh_nba(force=force))]
+    steps = [("nba", lambda: nba.refresh_nba(force=force)),
+             ("nba_prev", lambda: nba.refresh_prev_season())]
     if day != today:
         steps.append(("games", lambda: nba.refresh_games(day)))
     steps += [("injuries", lambda: injuries.refresh_injuries(day)),

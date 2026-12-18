@@ -19,7 +19,7 @@ import pandas as pd
 
 from app.config import (
     KEY_DEFENDER_MIN_MPG, MIN_AVG_MINUTES_L10, QUALIFY_PCT, REBOUNDER_MIN_MIN, USAGE_MIN_GAMES_WITHOUT,
-    USAGE_STAR_PTS, USAGE_STAR_USG,
+    USAGE_STAR_MIN_GP, USAGE_STAR_MIN_MPG, USAGE_STAR_PTS, USAGE_STAR_USG,
 )
 from app.mismatches.base import (
     Context, Scorer, ScoreResult, geo_score, inverse_percentile, ordinal, pct_label, percentile, qualifies,
@@ -489,6 +489,13 @@ def score_defout(ctx: Context) -> dict[int, ScoreResult]:
 
 
 # ---------------------------------------------------------------- #7 teammate out -> usage bump
+def is_rotation_player(base: pd.DataFrame, pid: int) -> bool:
+    """Starter or real rotation player: >= USAGE_STAR_MIN_MPG minutes a game over >= USAGE_STAR_MIN_GP games."""
+    if pid not in base.index:
+        return False
+    return (_f(base.loc[pid, "MIN"]) or 0) >= USAGE_STAR_MIN_MPG and (_f(base.loc[pid, "GP"]) or 0) >= USAGE_STAR_MIN_GP
+
+
 def _usage_stars(ctx: Context, team: str) -> list[int]:
     b = _one_per_player(ctx.table("player_base")).set_index("PLAYER_ID")
     a = _one_per_player(ctx.table("player_adv")).set_index("PLAYER_ID")
@@ -497,7 +504,9 @@ def _usage_stars(ctx: Context, team: str) -> list[int]:
     for pid, st in ctx.status.items():
         if st != "Out" or pteam.get(pid) != team:
             continue
-        pts = _f(b.loc[pid, "PTS"]) if pid in b.index else None
+        if not is_rotation_player(b, pid):
+            continue          # a deep-bench player being out frees up nothing
+        pts = _f(b.loc[pid, "PTS"])
         usg = _f(a.loc[pid, "USG_PCT"]) if pid in a.index else None   # fraction, e.g. 0.28
         if (pts or 0) >= USAGE_STAR_PTS or (usg or 0) >= USAGE_STAR_USG:
             stars.append(pid)
@@ -632,8 +641,9 @@ DEFOUT = Scorer(
 USAGE = Scorer(
     key="usage", label="Teammate out -> usage bump", group="Personnel", markets={"pts", "pra", "ast"},
     score=score_usage, defense_pcts=usage_defense_pcts,
-    player_side=f"Per-36 PRA without vs with an Out teammate (>= {USAGE_STAR_PTS} ppg or >= "
-                f"{USAGE_STAR_USG:.0%} usage); < {USAGE_MIN_GAMES_WITHOUT} games without -> usage rate.",
+    player_side=f"Per-36 PRA without vs with an Out teammate who plays >= {USAGE_STAR_MIN_MPG} min/game and "
+                f"averages >= {USAGE_STAR_PTS} ppg or >= {USAGE_STAR_USG:.0%} usage; < {USAGE_MIN_GAMES_WITHOUT} "
+                "games without -> usage rate.",
     defense_side="League average (0.5). Qualifies on the player side alone.",
     data_source="Game logs this season, NBA.com advanced (USG%), official injury report.",
     similar_games=usage_similar_games,
