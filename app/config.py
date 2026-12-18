@@ -40,9 +40,26 @@ USAGE_STAR_PTS = 15
 USAGE_STAR_USG = 0.25
 USAGE_MIN_GAMES_WITHOUT = 3
 
+# --- edge (line-relative projection + backtest, app/edge.py) ---
+BASELINE_GAMES = 10               # "his usual" = average of this many recent games
+EDGE_SHRINK_GAMES = 6             # small-sample shrink: count n/(n+this) of the matchup boost
+EDGE_MARKET_GAMES = 10            # the price's implied chance counts like this many games in our estimate
+EDGE_MIN_SAMPLE = 4               # similar games needed before a pick can be Solid/Strong
+EDGE_SOLID_PTS = 0.04             # our chance beats the price's implied chance by >= 4 points
+EDGE_STRONG_PTS = 0.08            # ... >= 8 points
+DEFAULT_MIN_EDGE = "lean"         # filter: any | lean (projection over line) | solid | strong
+EDGE_TARGET_PTS = 0.08            # search prefers legs whose edge is >= this many points...
+W_EDGE = 2.0                      # ...weighted like this in the closeness distance
+
 # --- search ---
 TOP_K = 40                        # candidate (player, market) groups kept; each may hold several lines
 W_ODDS = 1.0
 W_LEGS = 0.5
 W_HIT = 2.0
 N_RESULTS = 5
+
+# --- extra mismatches (app/mismatches/extra.py) ---
+PACE_MIN_MPG_L10 = 28             # pace-up: heavy-minute players only
+ISO_MIN_POSS = 2.0
+TRANSITION_MIN_POSS = 2.5
+POSTUP_MIN_POSS = 1.5

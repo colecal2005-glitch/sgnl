@@ -12,7 +12,7 @@ from math import comb
 
 import numpy as np
 
-from app.config import N_RESULTS, TOP_K, W_HIT, W_LEGS, W_ODDS
+from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
 from app.mismatches import ORDER, Context
 
@@ -99,22 +99,29 @@ def pool_order(legs: list[dict], ln_d: np.ndarray, short: np.ndarray, mscore: np
     return np.array(order)
 
 
-def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: dict,
-           same_game_only: bool = False, n_results: int = N_RESULTS) -> list[dict]:
-    if len(legs) < MIN_LEGS:
-        return []
-    targets = hit_targets(target_hit)
-    ln_target = math.log(american_to_decimal(target_odds))
+def leg_edge(l: dict) -> float:
+    e = l.get("edge")
+    v = e.get("edge_pts") if isinstance(e, dict) else None
+    return float(v) if v is not None else 0.0
 
+
+def _best_parlay(legs: list[dict], target_odds: float, target_legs: int, targets: dict,
+                 same_game_only: bool) -> tuple | None:
+    """Single best (lowest-distance) parlay from `legs`, or None. Returns (D, -avg_edge, idx)."""
+    if len(legs) < MIN_LEGS:
+        return None
+    ln_target = math.log(american_to_decimal(target_odds))
     ln_d = np.array([math.log(american_to_decimal(l["over_odds"])) for l in legs])
     short = np.array([leg_shortfall(l, targets) for l in legs])
+    edge = np.array([leg_edge(l) for l in legs])
+    eshort = np.maximum(0.0, EDGE_TARGET_PTS - edge)
     mscore = np.array([l["mismatch_score"] for l in legs])
     pids = {pid: i for i, pid in enumerate(sorted({l["player_id"] for l in legs}))}
     player = np.array([pids[l["player_id"]] for l in legs])
     gids = {g: i for i, g in enumerate(sorted({l["game_id"] for l in legs}))}
     game = np.array([gids[l["game_id"]] for l in legs])
 
-    order = pool_order(legs, ln_d, short, mscore, ln_target, target_legs)
+    order = pool_order(legs, ln_d, short + eshort, mscore + edge, ln_target, target_legs)
 
     # Largest parlay that can exist: distinct players overall, or within the best single game.
     if same_game_only:
@@ -124,9 +131,8 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
     sizes = sorted({max(MIN_LEGS, min(MAX_LEGS, s)) for s in (target_legs - 1, target_legs, target_legs + 1)})
     sizes = [n for n in sizes if n <= feasible]
     if not sizes and feasible >= MIN_LEGS:
-        # Target sizes impossible: fall back to the sizes closest to target that can be built.
         sizes = list(range(max(MIN_LEGS, feasible - 1), feasible + 1))
-    best: list[tuple] = []  # (D, -avg_mismatch, idx tuple)
+    best = None
     for n in sizes:
         k = len(legs)
         while k > n and comb(k, n) > MAX_COMBOS_PER_SIZE:
@@ -140,17 +146,38 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
             continue
         D = (W_ODDS * np.abs(ln_d[idx].sum(1) - ln_target)
              + W_LEGS * abs(n - target_legs)
-             + W_HIT * short[idx].mean(1))
-        avg_m = mscore[idx].mean(1)
-        take = np.lexsort((-avg_m, D))[: n_results]
-        best += [(float(D[t]), -float(avg_m[t]), tuple(idx[t])) for t in take]
+             + W_HIT * short[idx].mean(1)
+             + W_EDGE * eshort[idx].mean(1))
+        avg_e = edge[idx].mean(1)
+        t = np.lexsort((-avg_e, D))[0]
+        cand = (float(D[t]), -float(avg_e[t]), tuple(int(i) for i in idx[t]))
+        if best is None or cand < best:
+            best = cand
+    return best
 
-    best.sort()
+
+def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: dict,
+           same_game_only: bool = False, n_results: int = N_RESULTS) -> list[dict]:
+    """Up to n_results parlays, each the closest to the targets among players not already used.
+
+    No repeats: once a player is in a parlay, none of his legs (any market, any line) can appear in
+    a later one, so every pick fills exactly one parlay.
+    """
+    targets = hit_targets(target_hit)
+    ln_target = math.log(american_to_decimal(target_odds))
+    remaining = list(legs)
     out = []
-    for D, neg_m, idx in best[:n_results]:
-        chosen = [legs[i] for i in idx]
-        dec = float(np.exp(ln_d[list(idx)].sum()))
+    while len(out) < n_results:
+        found = _best_parlay(remaining, target_odds, target_legs, targets, same_game_only)
+        if found is None:
+            break
+        D, neg_e, idx = found
+        chosen = [remaining[i] for i in idx]
+        used = {l["player_id"] for l in chosen}
+        remaining = [l for l in remaining if l["player_id"] not in used]
+        dec = math.prod(american_to_decimal(l["over_odds"]) for l in chosen)
         avg_hit = {k: float(np.mean([l.get(k) or 0.0 for l in chosen])) for k in ("l5", "l10", "l20")}
+        tiers = [l.get("edge_tier", "None") for l in chosen]
         out.append({
             "legs": chosen,
             "n_legs": len(chosen),
@@ -159,7 +186,9 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
             "odds_note": "approx.: product of single-leg prices; DK's same-game price can differ",
             "distance": round(D, 4),
             "closeness": closeness(D),
-            "avg_mismatch": round(-neg_m, 4),
+            "avg_mismatch": round(float(np.mean([l["mismatch_score"] for l in chosen])), 4),
+            "avg_edge_pts": round(-neg_e, 4),
+            "edge_tiers": {t: tiers.count(t) for t in ("Strong", "Solid", "Lean", "None") if t in tiers},
             "misses": {
                 "odds": {"actual": decimal_to_american(dec), "target": int(target_odds),
                          "log_gap": round(math.log(dec) - ln_target, 3)},
@@ -188,7 +217,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     keys = requested_mismatches(req)
     legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
                                   req.get("markets") or ALL_MARKETS, k=TOP_K,
-                                  include_alt=bool(req.get("include_alt", True)))
+                                  include_alt=bool(req.get("include_alt", True)),
+                                  min_edge=req.get("min_edge") or DEFAULT_MIN_EDGE)
     if req.get("same_game_only") and legs:
         # pre-filter: only games that can supply at least 2 distinct players
         from collections import defaultdict
@@ -199,7 +229,12 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
                      req.get("target_hit", {}), bool(req.get("same_game_only")))
     message = ""
-    if not diag.get("qualifying_legs"):
+    min_edge = diag.get("min_edge", "any")
+    if not diag.get("qualifying_legs") and diag.get("dropped_edge"):
+        message = (f"{diag['dropped_edge']} props fit the mismatch, but none had a "
+                   f"{'positive' if min_edge == 'lean' else min_edge} edge against tonight's price. "
+                   "Lower the minimum edge, or add mismatches or games.")
+    elif not diag.get("qualifying_legs"):
         message = ("No props found for this mismatch tonight. Try another mismatch or add games."
                    if len(keys) == 1 else
                    "No props found for any of these mismatches tonight. Add mismatches or games.")

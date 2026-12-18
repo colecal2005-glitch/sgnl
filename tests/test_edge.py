@@ -1,0 +1,64 @@
+import pandas as pd
+import pytest
+
+from app.edge import compute_edge, implied_prob, meets, tier_for, with_usual
+
+
+def _logs(points, opps=None):
+    n = len(points)
+    return pd.DataFrame({
+        "game_id": [f"g{i}" for i in range(n)],
+        "game_date": [f"2026-11-{i + 1:02d}" for i in range(n)],
+        "opp_abbr": opps or ["AAA"] * n,
+        "pts": points, "reb": [0] * n, "ast": [0] * n, "fg3m": [0] * n, "min": [30.0] * n,
+    })
+
+
+def test_implied_prob():
+    assert implied_prob(100) == pytest.approx(0.5)
+    assert implied_prob(-300) == pytest.approx(0.75)
+    assert implied_prob(300) == pytest.approx(0.25)
+
+
+def test_with_usual_uses_only_prior_games():
+    df = with_usual(_logs([10, 20, 30, 40]), "pts")
+    assert pd.isna(df["usual"].iloc[2])                  # needs 3 prior games
+    assert df["usual"].iloc[3] == pytest.approx(20.0)    # mean of the 3 games before it
+    assert df["beat"].iloc[3] == pytest.approx(20.0)
+
+
+def test_line_move_cancels_matchup_boost():
+    # He's a 20-pt scorer who scores 30 vs "similar" opponents; but the line is already 30.
+    # Usual is a steady 20; vs SIM teams he scores ~10 more. Tonight's line is 30.5 (10.5 above usual).
+    pts = [20, 20, 20, 30, 20, 30, 20, 30] + [20] * 10
+    opps = ["X", "X", "X", "SIM", "X", "SIM", "X", "SIM"] + ["X"] * 10
+    logs = _logs(pts, opps)
+    e = compute_edge(logs, "pts", 30.5, 100, lambda df: df["opp_abbr"] == "SIM", "sim")
+    assert e["gap"] > 7                                   # line ~10 above his usual
+    assert e["beats"] == 0                                # his 30s vs these teams never clear 30.5
+    assert e["projection"] < 30.5 and e["tier"] == "None"
+
+
+def test_real_boost_vs_normal_line_is_an_edge():
+    pts = [20] * 6 + [28, 20, 28, 20, 28, 20, 28, 20]
+    opps = ["X"] * 6 + ["SIM", "X"] * 4
+    e = compute_edge(_logs(pts, opps), "pts", 21.5, 110, lambda df: df["opp_abbr"] == "SIM", "sim")
+    assert e["n_similar"] == 4 and e["beats"] == 4
+    assert e["our_chance"] > e["book_chance"] and e["tier"] in ("Solid", "Strong")
+    assert any("price" in line for line in e["summary"])
+
+
+def test_steep_alt_price_needs_even_better_record():
+    pts = [25, 25, 18, 25, 25, 25, 18, 25, 25, 25, 25, 25]
+    e = compute_edge(_logs(pts), "pts", 19.5, -2000, lambda df: df["opp_abbr"] == "AAA", "all")
+    # clears ~89% of the time, but -2000 implies 95%: no edge even though the line is far below his usual
+    assert e["book_chance"] > 0.95 and e["tier"] == "None"
+
+
+def test_tiers_and_filter():
+    assert tier_for(-0.01, 10) == "None"
+    assert tier_for(0.02, 10) == "Lean"
+    assert tier_for(0.05, 10) == "Solid"
+    assert tier_for(0.12, 10) == "Strong"
+    assert tier_for(0.12, 2) == "Lean"                  # too few similar games
+    assert meets("Solid", "lean") and not meets("Lean", "solid") and meets("None", "any")

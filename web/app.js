@@ -21,6 +21,40 @@
   var STEPS = ["Slate", "Targets", "Mismatch", "Review"];
   var ODDS_PICKS = [200, 300, 500, 800, 1000];
   var SVGNS = "http://www.w3.org/2000/svg";
+  var TIERS = ["Strong", "Solid", "Lean", "None"];
+  var TIER_COLOR = { Strong: "#34D399", Solid: "#2DD4BF", Lean: "#F59E0B", None: "#6B7280" };
+  var MIN_EDGE = [
+    { key: "any", name: "Any", help: "No edge filter. Legs are picked on hit rate and matchup alone, even if the price already accounts for them." },
+    { key: "lean", name: "Has an edge", help: "Only legs where our estimate beats the chance the price implies, by any amount." },
+    { key: "solid", name: "Solid or better", help: "Only legs that beat the price by a fair margin, backed by enough past games." },
+    { key: "strong", name: "Strong only", help: "Only legs that beat the price by a wide margin. Fewer legs, so parlays may land further from your targets." }
+  ];
+  // Plain-English definitions. Used by the drawer glossary and the "?" buttons next to jargon.
+  var GLOSSARY = {
+    line: ["Line", "The number the sportsbook picks. An “over 6.5 rebounds” bet wins if he gets 7 or more."],
+    usual: ["His usual", "His average for this stat over his last 10 games. It's our stand-in for where a line would normally sit."],
+    edge: ["Edge", "Our estimated chance he goes over, minus the chance the price implies. +9 points means we think it hits 9% more often than the price assumes."],
+    backtest: ["Backtest", "Going back through his past games like tonight and checking how often he would have cleared a line set this far from his usual."],
+    price: ["Price / implied chance", "The odds (e.g. −160) turned into a percentage. −160 means you risk 160 to win 100, which only breaks even if it hits about 62% of the time."],
+    percentile: ["Percentile", "Where he ranks against everyone else. 90th percentile means better than 90% of players (or teams)."],
+    alt: ["Alt line", "A DraftKings alternate line: a lower number at shorter odds or a higher one at longer odds than the main line."],
+    sample: ["Sample size", "How many games a number is based on. Under about 5 games, results swing a lot, so treat them with care."],
+    similar: ["Games like tonight", "Past games against opponents that match tonight's on this mismatch (for example, the 10 fastest-paced teams)."]
+  };
+  var JARGON = [
+    { re: /reb%|rebound %|oreb%/i, term: "REB%", def: "Rebound percentage: the share of available missed shots a player or team grabs while on the floor." },
+    { re: /rebound chances/i, term: "Rebound chances", def: "Times per game he was close enough to a missed shot to have a real shot at the rebound." },
+    { re: /usage/i, term: "Usage", def: "The share of his team's plays that end with him shooting, getting to the line or turning it over while he's on the floor." },
+    { re: /ppp/i, term: "PPP", def: "Points per possession: how many points a team gives up each time an opponent runs this kind of play." },
+    { re: /c&s|catch-and-shoot/i, term: "Catch-and-shoot", def: "Shots taken right off a pass, without dribbling first." },
+    { re: /restricted.area|\brim\b/i, term: "Restricted area", def: "The small half-circle right under the basket: layups and dunks." },
+    { re: /ft rate|fta/i, term: "FT rate / FTA", def: "Free throw attempts. FT rate is free throws per field goal attempt: how often a team sends opponents to the line." },
+    { re: /pace/i, term: "Pace", def: "How many possessions a team uses per 48 minutes. Faster pace means more shots and more stats for everyone." },
+    { re: /poss/i, term: "Possessions", def: "One trip down the floor with the ball. Per 100 possessions puts fast and slow teams on equal footing." },
+    { re: /\/36/i, term: "Per 36", def: "A stat scaled to 36 minutes of playing time, so starters and bench players compare fairly." },
+    { re: /3pa|fga/i, term: "FGA / 3PA", def: "Field goal attempts / three-point attempts: shots taken, made or missed." },
+    { re: /assist %/i, term: "Assist %", def: "The share of teammates' baskets he assisted on while on the floor." }
+  ];
 
   // ------------------------------------------------------------------ state
   var state = {
@@ -38,6 +72,7 @@
     l5: 4,
     l10: 7,
     l20: 60,               // percent in the UI; sent as fraction
+    minEdge: "lean",       // any | lean | solid | strong
     mismatches: [],
     mismatchError: null,
     mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
@@ -163,6 +198,7 @@
   function fmtMetricValue(m) {
     var v = m.value, u = m.unit || "";
     if (v == null) return "—";
+    u = { "poss/48": "per 48 min", "/g": "per game", "/100": "per 100 poss", "/36": "per 36 min" }[u] || u;
     if (u === "%") return (Math.abs(v) <= 1.5 ? (v * 100).toFixed(1) : Number(v).toFixed(1)) + "%";
     var str = Math.abs(v) >= 10 ? Number(v).toFixed(1) : String(Math.round(v * 100) / 100);
     if (m.label && /increase|vs with/i.test(m.label) && v > 0) str = "+" + str;
@@ -201,8 +237,56 @@
       target_odds: state.targetOdds,
       target_legs: state.legs,
       target_hit: { l5: state.l5, l10: state.l10, l20: Math.round(state.l20) / 100 },
-      mismatches: pickedMismatches().map(function (m) { return m.key; })
+      mismatches: pickedMismatches().map(function (m) { return m.key; }),
+      min_edge: state.minEdge
     };
+  }
+
+  // ------------------------------------------------------------------ edge helpers
+  function minEdgeOpt(k) {
+    for (var i = 0; i < MIN_EDGE.length; i++) if (MIN_EDGE[i].key === k) return MIN_EDGE[i];
+    return MIN_EDGE[1];
+  }
+  function tierOf(x) {
+    var t = x && (x.tier || x.edge_tier);
+    return TIERS.indexOf(t) >= 0 ? t : "None";
+  }
+  function tierName(t) { return t === "None" ? "No edge" : t === "Lean" ? "Lean" : t + " edge"; }
+  function tierBadge(t, big) {
+    return h("span", { class: "tier tier-" + t.toLowerCase() + (big ? " tier-big" : ""), title: tierName(t) }, tierName(t));
+  }
+  function signedPts(frac) {
+    if (frac == null || isNaN(frac)) return "—";
+    var n = Math.round(Number(frac) * 100);
+    return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
+  }
+  function edgeWords(e) {
+    if (!e || e.edge_pts == null) return "Edge not available";
+    return "Edge " + signedPts(e.edge_pts) + " pts · we say " + fmtPct(e.our_chance) + ", price says " + fmtPct(e.book_chance);
+  }
+  function backtestWords(e) {
+    if (!e) return null;
+    if (!e.n_similar) return "No games like tonight yet this season";
+    return "Cleared " + e.beats + " of " + e.n_similar + " game" + (e.n_similar === 1 ? "" : "s") + " like tonight";
+  }
+  /** A word with a "?" button that reveals its plain definition inline (keyboard + touch friendly). */
+  function explainBtn(term, def) {
+    var d = h("span", { class: "term-def", hidden: true }, h("b", null, term + ": "), def);
+    var b = h("button", {
+      type: "button", class: "term-btn", "aria-expanded": "false", "aria-label": "What is " + term + "?",
+      onclick: function (e) {
+        e.stopPropagation();
+        var open = b.getAttribute("aria-expanded") === "true";
+        b.setAttribute("aria-expanded", String(!open));
+        d.hidden = open;
+      }
+    }, "?");
+    return [b, d];
+  }
+  function jargonFor(text) {
+    var out = [];
+    JARGON.forEach(function (j) { if (j.re.test(text || "") && out.length < 2) out.push(j); });
+    return out;
   }
   function buildBlocker() {
     if (state.slateLoading) return "Loading tonight's slate…";
@@ -464,6 +548,13 @@
         state.l20 > 0, state.l20 < 100, "last 20 hit percentage"));
     wrap.appendChild(section("Fine-tune", null, grid,
       h("p", { class: "hint" }, "None of these is a hard cutoff; results are ranked by how close they get.")));
+    var opt = minEdgeOpt(state.minEdge);
+    wrap.appendChild(section("Minimum edge",
+      "The edge compares how often he's cleared lines like this in games like tonight with the chance the sportsbook's price implies. Unlike the targets above, this is a hard filter.",
+      h("div", { class: "chips", role: "group", "aria-label": "Minimum edge" }, MIN_EDGE.map(function (o) {
+        return chip(o.name, state.minEdge === o.key, function () { state.minEdge = o.key; render(); });
+      })),
+      h("p", { class: "edge-help", "aria-live": "polite" }, h("b", null, opt.name + ": "), opt.help)));
     return wrap;
   }
 
@@ -480,7 +571,8 @@
       return h("button", {
         type: "button", class: "toggle-card mm-card" + (m.key === state.mismatch ? " focused" : ""), "aria-pressed": String(on),
         onclick: function () {
-          if (state.picked[m.key] && m.key === state.mismatch) delete state.picked[m.key];
+          // Plain toggle: tap to add, tap again to remove. The detail box follows the last card tapped.
+          if (state.picked[m.key]) delete state.picked[m.key];
           else state.picked[m.key] = true;
           state.mismatch = m.key;
           render();
@@ -489,6 +581,7 @@
         h("span", { class: "check", "aria-hidden": "true" }, "✓"),
         h("span", { class: "mm-group" }, m.group),
         h("span", { class: "mm-label" }, m.label),
+        m.plain ? h("span", { class: "mm-plain" }, m.plain) : null,
         h("span", { class: "mm-markets" }, m.markets.map(marketName).join(" · ")));
     }));
     var n = pickedMismatches().length;
@@ -497,13 +590,14 @@
       h("button", { type: "button", class: "link-btn", onclick: function () { state.picked = {}; render(); } }, "Clear"),
       h("span", { class: "muted small" }, n + " selected"));
     wrap.appendChild(section("Pick one or more mismatches",
-      "Every leg must be justified by at least one of them: player strength × opponent weakness. Tap a card to select it; tap a selected card again to remove it.",
+      "Every leg must be justified by at least one of them: player strength × opponent weakness. Tap a card to add it; tap it again to remove it.",
       h("div", null, grid, tools)));
     var mm = currentMismatch();
     if (mm) {
       var ov = marketOverlap();
       wrap.appendChild(h("div", { class: "detail-box" },
         h("h3", null, mm.label),
+        mm.plain ? h("p", { class: "detail-plain" }, mm.plain) : null,
         h("div", { class: "detail-grid" },
           h("div", null, h("h4", null, "Player side"), h("p", null, mm.player_side)),
           h("div", null, h("h4", null, "Defense side"), h("p", null, mm.defense_side)),
@@ -542,18 +636,33 @@
         "Check your request on the right, then hit Build parlay."));
     } else if (!state.result.parlays || !state.result.parlays.length) {
       var dg = state.result.diagnostics || {};
+      var msg = state.result.message || "No parlays found.";
+      var edgeMsg = /edge/i.test(msg) && state.minEdge !== "any";
+      var diag = [];
+      if (dg.props_in_games != null) {
+        diag.push(dg.props_in_games + " props in your games");
+        if (dg.dropped_market) diag.push(dg.dropped_market + " outside the mismatch's bet types");
+        if (dg.dropped_no_mismatch) diag.push(dg.dropped_no_mismatch + " didn't fit a mismatch");
+        if (dg.dropped_edge) diag.push(dg.dropped_edge + " below your minimum edge");
+        if (dg.dropped_minutes_or_out) diag.push(dg.dropped_minutes_or_out + " low minutes / out");
+      }
       res.appendChild(h("div", { class: "empty" },
-        h("strong", null, state.result.message || "No parlays found."),
-        dg.props_in_games != null ? h("div", { class: "diag" },
-          dg.props_in_games + " props in your games · " + (dg.dropped_market || 0) + " outside this mismatch's bet types · " +
-          (dg.dropped_no_mismatch || 0) + " didn't qualify · " + (dg.dropped_minutes_or_out || 0) + " low minutes / out") : null,
+        h("strong", null, msg),
+        diag.length ? h("div", { class: "diag" }, diag.join(" · ")) : null,
+        edgeMsg ? h("div", { style: { marginTop: "12px" } }, h("button", {
+          type: "button", class: "btn", onclick: function () { setStep(1); }
+        }, "Change minimum edge (now: " + minEdgeOpt(state.minEdge).name + ")")) : null,
         elapsedNode(state.result)));
     } else {
+      var dg2 = state.result.diagnostics || {};
       res.appendChild(h("div", { class: "results-meta" },
         state.result.parlays.length + " closest parlay" + (state.result.parlays.length === 1 ? "" : "s") +
-        " from " + state.result.candidate_legs + " qualifying legs", elapsedNode(state.result, true)));
+        " from " + state.result.candidate_legs + " qualifying legs" +
+        (dg2.dropped_edge ? " (" + dg2.dropped_edge + " more cut for falling short of your minimum edge)" : ""),
+        elapsedNode(state.result, true)));
+      res.appendChild(h("p", { class: "results-note" }, "Each player is used in only one parlay."));
       state.result.parlays.forEach(function (p, i) { res.appendChild(parlayCard(p, i)); });
-      res.appendChild(h("p", { class: "muted small", style: { margin: 0 } }, "Tap any leg to see its last 20 games and why it's a mismatch."));
+      res.appendChild(h("p", { class: "muted small", style: { margin: 0 } }, "Tap any leg for a plain-English walk-through of its edge, its last 20 games and why it's a mismatch."));
     }
     return wrap;
   }
@@ -610,7 +719,13 @@
       h("div", { class: "parlay-head" },
         h("span", { class: "parlay-rank" }, "#" + (idx + 1)),
         h("h3", null, p.n_legs + "-leg parlay"),
-        h("span", { class: "badge", title: "Average mismatch score across legs" }, "avg mismatch " + fmtNum(p.avg_mismatch, 2))),
+        h("div", { class: "parlay-edge" },
+          TIERS.filter(function (t) { return (p.edge_tiers || {})[t]; }).map(function (t) {
+            return h("span", { class: "tier tier-" + t.toLowerCase(), title: p.edge_tiers[t] + " leg" + (p.edge_tiers[t] === 1 ? "" : "s") + ": " + tierName(t) },
+              p.edge_tiers[t] + " " + (t === "None" ? "no edge" : t));
+          }),
+          p.avg_edge_pts != null ? h("span", { class: "avg-edge", title: "Average of each leg's edge: our chance minus the price's chance" },
+            "avg edge " + signedPts(p.avg_edge_pts) + " pts") : null)),
       h("div", { class: "tiles" },
         tile("Odds", fmtOdds(odds.actual), fmtOdds(odds.target), oddsClose,
           h("span", { class: "approx", title: p.odds_note || "Product of single-leg prices; DK's same-game price can differ" }, "approx.")),
@@ -635,9 +750,12 @@
   function legRow(leg) {
     var name = leg.player_name || leg.player_name_raw || "Player " + leg.player_id;
     var open = function () { openDrawer(leg); };
+    var e = leg.edge || null;
+    var t = tierOf(e || leg);
     return h("div", {
       class: "leg", role: "button", tabindex: "0",
-      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") + ". Open details",
+      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") +
+        ". " + tierName(t) + ". " + edgeWords(e) + ". " + (backtestWords(e) || "") + ". Open details",
       onclick: open,
       onkeydown: function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }
     },
@@ -652,11 +770,17 @@
         h("span", { class: "leg-odds" }, fmtOdds(leg.over_odds)),
         leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line (Over only)" }, "Alt line") : null,
         h("span", { class: "leg-open", "aria-hidden": "true" }, "Details ›")),
+      h("div", { class: "leg-edge tier-edge-" + t.toLowerCase(), "aria-hidden": "true" },
+        tierBadge(t),
+        h("div", { class: "leg-edge-text" },
+          h("span", { class: "leg-edge-main" }, edgeWords(e)),
+          e ? h("span", { class: "leg-edge-bt" }, backtestWords(e),
+            e.small_sample ? h("span", { class: "badge warn" }, "small sample") : null) : null)),
       h("div", { class: "leg-stats" },
-        h("span", null, "L5 ", h("b", null, hitCount(leg.l5, leg.l5_n))),
+        h("span", null, "Hit rate: L5 ", h("b", null, hitCount(leg.l5, leg.l5_n))),
         h("span", null, "L10 ", h("b", null, hitCount(leg.l10, leg.l10_n))),
         h("span", null, "L20 ", h("b", null, leg.l20_n ? fmtPct(leg.l20) : "—")),
-        h("span", null, "Mismatch ", h("b", null, fmtNum(leg.mismatch_score, 2))),
+        h("span", null, "Matchup ", h("b", null, fmtNum(leg.mismatch_score, 2))),
         leg.avg_min_l10 != null ? h("span", null, "Min L10 ", h("b", null, fmtNum(leg.avg_min_l10, 1))) : null),
       legWhy(leg));
   }
@@ -669,7 +793,8 @@
     return h("div", { class: "leg-why" }, h("em", null, js.length > 1 ? "Why it's a mismatch (" + js.length + "):" : "Why it's a mismatch:"),
       h("ul", { class: "why-list" }, js.map(function (j) {
         var m = mismatchByKey(j.key);
-        return h("li", null, h("span", { class: "badge mm-tag" }, (m && m.label) || j.label || j.key), " ", j.reason);
+        return h("li", null, h("span", { class: "badge mm-tag" }, (m && m.label) || j.label || j.key),
+          j.edge_tier ? [" ", h("span", { class: "tier tier-sm tier-" + tierOf(j).toLowerCase() }, tierName(tierOf(j)))] : null, " ", j.reason);
       })));
   }
 
@@ -693,6 +818,7 @@
     row("Target odds", fmtOdds(state.targetOdds));
     row("Legs", String(state.legs));
     row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
+    row("Minimum edge", minEdgeOpt(state.minEdge).name);
     var mm = currentMismatch();
     var ov = marketOverlap();
     var picked = pickedMismatches();
@@ -720,13 +846,14 @@
     renderDrawerHead(leg, null, mismatch);
     var body = clear($("drawer-body"));
     body.scrollTop = 0;
-    body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading game log and evidence…"));
+    body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading the edge, game log and matchup…"));
     $("drawer-close").focus();
 
-    var key = [leg.player_id, leg.market, leg.line, mismatch].join("|");
+    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch].join("|");
     var token = ++drawerToken;
-    var p = legCache[key] ? Promise.resolve(legCache[key]) :
-      api("/api/leg?" + new URLSearchParams({ player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch }).toString());
+    var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
+    if (leg.over_odds != null) q.odds = leg.over_odds;
+    var p = legCache[key] ? Promise.resolve(legCache[key]) : api("/api/leg?" + new URLSearchParams(q).toString());
     p.then(function (data) {
       legCache[key] = data;
       if (token !== drawerToken || drawer.hidden) return;
@@ -770,25 +897,154 @@
           return h("button", {
             type: "button", class: "chip" + (on ? " on" : ""), "aria-pressed": String(on),
             onclick: function () { if (!on) openDrawer(leg, j.key); }
-          }, ((m && m.label) || j.key) + " · " + fmtNum(j.score, 2));
+          }, ((m && m.label) || j.label || j.key) + (j.edge_tier ? " · " + tierName(tierOf(j)) : " · " + fmtNum(j.score, 2)));
         })));
     }
   }
 
   function renderDrawerBody(leg, d) {
     var body = clear($("drawer-body"));
-    body.appendChild(gameLogSection(leg, d));
+    body.appendChild(heroSection(leg, d));
+    body.appendChild(stepsSection(d));
     body.appendChild(whySection(d));
-    body.appendChild(edgeSection(d));
+    body.appendChild(gameLogSection(leg, d));
+    body.appendChild(splitsSection(d));
+    body.appendChild(glossarySection());
+    if (d.disclaimer) body.appendChild(h("div", { class: "disclaimer" }, d.disclaimer));
   }
 
-  // --- 1. last 20 games
+  // --- 1. hero: tier, verdict, price vs our estimate
+  function heroSection(leg, d) {
+    var e = d.edge || leg.edge;
+    var sec = h("section", { class: "d-section hero", "aria-label": "Edge verdict" });
+    if (!e || e.edge_pts == null || e.our_chance == null) {
+      sec.appendChild(h("div", { class: "hero-top" }, tierBadge("None", true)));
+      sec.appendChild(h("p", { class: "hero-verdict" },
+        (e && e.summary && e.summary.length ? e.summary[e.summary.length - 1] : "We couldn't work out an edge for this one.")));
+      return sec;
+    }
+    var t = tierOf(e);
+    var sum = e.summary || [];
+    var odds = d.over_odds != null ? d.over_odds : leg.over_odds;
+    sec.className += " hero-" + t.toLowerCase();
+    sec.appendChild(h("div", { class: "hero-top" }, tierBadge(t, true),
+      e.small_sample ? h("span", { class: "badge warn", title: "Few past games like tonight" }, "small sample") : null));
+    sec.appendChild(h("p", { class: "hero-verdict" }, sum.length ? sum[sum.length - 1] : tierName(t)));
+    sec.appendChild(h("div", { class: "chance-bars" },
+      chanceBar("The price says", "(" + fmtOdds(odds) + ")", e.book_chance, "#9AA3B2"),
+      chanceBar("We estimate", "(games like tonight + his usual + the price)", e.our_chance, TIER_COLOR[t])));
+    var pos = e.edge_pts > 0;
+    sec.appendChild(h("p", { class: "hero-edge" },
+      h("span", { class: "hero-edge-num", style: { color: TIER_COLOR[t] } }, signedPts(e.edge_pts) + " pts"),
+      h("span", null, pos
+        ? "We think this over hits " + fmtPct(e.our_chance) + " of the time. At " + fmtOdds(odds) +
+          " it only needs to hit " + fmtPct(e.book_chance) + " to break even. The difference is the edge."
+        : "The price already expects this over to hit " + fmtPct(e.book_chance) + " of the time, which is at least as often as we do.")));
+    var bt = backtestWords(e);
+    if (bt) sec.appendChild(h("p", { class: "hero-bt" }, h("b", null, "Backtest: "), bt +
+      (e.n_similar ? " (" + fmtPct(e.beat_rate) + "). Across all his games: " + e.beats_all + " of " + e.n_all + "." : ".")));
+    return sec;
+  }
+
+  function chanceBar(label, sub, frac, color) {
+    var w = frac == null ? 0 : Math.max(1, Math.min(100, frac * 100));
+    return h("div", { class: "chance-row" },
+      h("span", { class: "chance-label" }, label, h("small", null, " " + sub)),
+      h("div", { class: "chance-bar", role: "img", "aria-label": label + " " + fmtPct(frac) },
+        h("i", { style: { width: w + "%", background: color } }),
+        h("span", { class: "chance-mid", "aria-hidden": "true" })),
+      h("span", { class: "chance-val" }, fmtPct(frac)));
+  }
+
+  // --- 2. how we got there (the server's plain-English walk-through, as-is)
+  function stepsSection(d) {
+    var e = d.edge || {};
+    var sum = (e.summary || []).slice(0, -1);
+    var sec = h("section", { class: "d-section" }, h("h3", null, "How we got there"));
+    if (!sum.length) {
+      sec.appendChild(h("p", { class: "muted" }, "Not enough games to walk through this one."));
+      return sec;
+    }
+    sec.appendChild(h("ol", { class: "steps" }, sum.map(function (line) { return h("li", null, line); })));
+    return sec;
+  }
+
+  // --- 3. why this matchup
+  function whySection(d) {
+    var sc = d.score, ex = d.explain || {};
+    var sec = h("section", { class: "d-section" }, h("h3", null, "Why this matchup",
+      d.mismatch_label ? h("span", { class: "muted" }, d.mismatch_label) : null));
+    if (d.mismatch_plain) sec.appendChild(h("p", { class: "plain-big" }, d.mismatch_plain));
+    if (!sc) {
+      sec.appendChild(h("div", { class: "empty" }, "No matchup numbers for this player tonight."));
+      if (ex.data_source) sec.appendChild(h("div", { class: "source-line" }, "Where the data comes from: " + ex.data_source));
+      return sec;
+    }
+    if (sc.reason) sec.appendChild(h("div", { class: "reason-box" }, h("span", { class: "reason-kicker" }, "The numbers"), sc.reason));
+    var pp = sc.player_pct, dp = sc.defense_pct != null ? sc.defense_pct : d.tonight_def_pct;
+    sec.appendChild(h("div", { class: "sides" },
+      sideBox("What he does well", ex.player_side, sc.player_metrics, pp, false),
+      sideBox("What " + (d.opp || "the opponent") + " allows", ex.defense_side, sc.defense_metrics, dp, true)));
+    sec.appendChild(h("div", { class: "formula" },
+      h("div", { class: "formula-top" }, h("span", null, "Matchup score"),
+        h("span", { class: "eq" }, h("b", null, fmtNum(sc.score, 2)), h("small", null, " out of 1"))),
+      h("p", { class: "small", style: { margin: "4px 0 0" } },
+        (pp != null && dp != null
+          ? "He's better at this than " + fmtPct(pp) + " of players, and " + (d.opp || "the opponent") + " is friendlier to it than " +
+            fmtPct(dp) + " of teams. We combine the two so both have to be high for a high score."
+          : "Combines how good he is at this with how open the opponent is to it; both have to be high.") +
+        (sc.boost ? " Includes a +" + fmtNum(sc.boost, 2) + " boost." : "") +
+        (sc.qualifies === false ? " Not high enough to count as a mismatch on its own." : "")),
+      h("div", { class: "muted small tabular" }, "Math: √(" + fmtNum(pp, 2) + " × " + fmtNum(dp, 2) + ") = " + fmtNum(sc.score, 2))));
+    if (sc.notes && sc.notes.length) sec.appendChild(h("ul", { class: "notes" }, sc.notes.map(function (n) { return h("li", null, n); })));
+    if (ex.data_source) sec.appendChild(h("div", { class: "source-line" }, "Where the data comes from: " + ex.data_source));
+    return sec;
+  }
+
+  function sideBox(title, explain, metrics, pct, isTeam) {
+    return h("div", { class: "side" },
+      h("h4", null, title),
+      pct != null ? h("div", { class: "side-pct" }, isTeam
+        ? "Better for him than about " + Math.round(pct * 30) + " of 30 teams"
+        : "Better than " + fmtPct(pct) + " of players") : null,
+      (metrics && metrics.length) ? metrics.map(function (m) { return metricRow(m, isTeam); }) : h("div", { class: "muted small" }, "No metrics."),
+      explain ? h("p", { class: "explain" }, h("b", null, "How we measure it: "), explain) : null);
+  }
+
+  function metricRow(m, isTeam) {
+    var meta = [];
+    if (m.pct != null) {
+      if (isTeam) meta.push(h("span", null, "Better for him than about " + Math.round(m.pct * (m.of && m.of <= 30 ? m.of : 30)) + " of " + (m.of && m.of <= 30 ? m.of : 30) + " teams"));
+      else meta.push(h("span", null, "Better than " + fmtPct(m.pct) + " of players"));
+    }
+    if (m.rank != null && m.of != null) meta.push(h("span", null, "Ranked " + ordinal(m.rank) + " of " + m.of + (isTeam ? "" : " players")));
+    if (m.league_avg != null) meta.push(h("span", null, "League average: " + fmtMetricValue({ value: m.league_avg, unit: m.unit })));
+    var btns = [], defs = [];
+    jargonFor(m.label).forEach(function (j) { var x = explainBtn(j.term, j.def); btns.push(x[0]); defs.push(x[1]); });
+    return h("div", { class: "metric" },
+      h("div", { class: "metric-top" }, h("span", null, m.label, btns.length ? " " : null, btns), h("span", { class: "metric-val" }, fmtMetricValue(m))),
+      defs,
+      m.pct != null ? h("div", { class: "pbar", role: "img", "aria-label": Math.round(m.pct * 100) + "th percentile" },
+        h("i", { style: { width: Math.max(2, Math.min(100, m.pct * 100)) + "%" } })) : null,
+      meta.length ? h("div", { class: "metric-meta" }, meta) : null);
+  }
+
+  function ordinal(n) {
+    var v = n % 100;
+    if (v >= 11 && v <= 13) return n + "th";
+    return n + ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+  }
+
+  // --- 4. last 20 games
   function gameLogSection(leg, d) {
-    var games = (d.game_log || []).slice().sort(function (a, b) { return String(a.game_date).localeCompare(String(b.game_date)); });
+    var games = (d.game_log || []).slice().sort(function (a, b) { return String(a.game_date).localeCompare(String(b.game_date)); }).slice(-20);
     var line = Number(d.line != null ? d.line : leg.line);
+    var stat = d.stat_name || marketName(d.market || leg.market).toLowerCase();
     var sec = h("section", { class: "d-section" });
     var overs = games.filter(function (g) { return g.value != null && g.value > line; }).length;
-    sec.appendChild(h("h3", null, "Last " + (games.length || 20) + " games",
+    var sims = games.filter(function (g) { return g.similar; });
+    var simOver = sims.filter(function (g) { return g.value != null && g.value > line; }).length;
+    sec.appendChild(h("h3", null, "His last " + (games.length || 20) + " games",
       games.length ? h("span", { class: "muted tabular" }, "Over " + line + " in " + overs + " of " + games.length) : null));
     if (!games.length) {
       sec.appendChild(h("div", { class: "empty" }, "No games yet this season."));
@@ -796,37 +1052,46 @@
     }
     sec.appendChild(h("div", { class: "chart-box" }, barChart(games, line, d.market || leg.market),
       h("div", { class: "chart-legend" },
-        h("span", null, h("i", { class: "swatch", style: { background: "#34D399" } }), "Over"),
-        h("span", null, h("i", { class: "swatch", style: { background: "#6B3A3F" } }), "Under"),
-        h("span", null, h("i", { class: "swatch", style: { background: "#F59E0B", height: "2px", verticalAlign: "3px" } }), "Tonight's line " + line),
-        h("span", null, "@ = road game"))));
+        h("span", null, h("i", { class: "swatch", style: { background: "#34D399" } }), "Went over"),
+        h("span", null, h("i", { class: "swatch", style: { background: "#6B3A3F" } }), "Stayed under"),
+        h("span", null, h("i", { class: "swatch sim" }), "Game like tonight"),
+        h("span", null, h("i", { class: "swatch", style: { background: "#F59E0B", height: "2px", verticalAlign: "3px" } }), "Tonight's line (" + line + ")"),
+        h("span", null, h("i", { class: "swatch", style: { background: "#E8EAED", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in"))));
+    sec.appendChild(h("p", { class: "caption" },
+      "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are games against teams like tonight's opponent" +
+      (sims.length ? ": he went over " + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
+      " The small white tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
       var over = g.value != null && g.value > line;
-      return h("tr", null,
+      return h("tr", { class: g.similar ? "sim-row" : null },
         h("td", null, fmtGameDate(g.game_date)),
-        h("td", null, (g.home ? "v " : "@ ") + g.opp),
+        h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Game like tonight", "aria-label": "game like tonight" }, "●") : null),
         h("td", { class: "r" }, fmtNum(g.min, 0)),
         h("td", { class: "r" }, fmtNum(g.value)),
+        h("td", { class: "r muted" }, fmtNum(g.usual, 1)),
         h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")));
     });
-    sec.appendChild(h("div", { class: "table-wrap" }, h("table", { class: "data" },
-      h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opp"), h("th", { class: "r" }, "Min"),
-        h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "Over?"))),
-      h("tbody", null, rows))));
-    sec.lastChild.insertBefore(h("div", { class: "muted small", style: { marginBottom: "4px" } }, "Most recent first"), sec.lastChild.firstChild);
+    sec.appendChild(h("div", { class: "table-wrap" },
+      h("div", { class: "muted small", style: { marginBottom: "4px" } }, "Most recent first. ● = game like tonight."),
+      h("table", { class: "data" },
+        h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opponent"), h("th", { class: "r" }, "Min"),
+          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"))),
+        h("tbody", null, rows))));
     return sec;
   }
 
   function barChart(games, line, market) {
     var W = 600, H = 240, padL = 30, padR = 8, padT = 18, padB = 44;
     var iw = W - padL - padR, ih = H - padT - padB;
-    var maxV = Math.max(line, Math.max.apply(null, games.map(function (g) { return Number(g.value) || 0; })));
+    var maxV = Math.max(line, Math.max.apply(null, games.map(function (g) { return Math.max(Number(g.value) || 0, Number(g.usual) || 0); })));
     var top = niceMax(maxV * 1.1);
     var y = function (v) { return padT + ih - (v / top) * ih; };
     var slot = iw / games.length, bw = Math.max(6, slot * 0.68);
+    var anySim = games.some(function (g) { return g.similar; });
+    var nSim = games.filter(function (g) { return g.similar; }).length;
     var svg = s("svg", { viewBox: "0 0 " + W + " " + H, role: "img",
-      "aria-label": "Bar chart of " + marketName(market) + " over the last " + games.length + " games against a line of " + line });
-    // gridlines + y labels
+      "aria-label": "Bar chart of " + marketName(market) + " over the last " + games.length + " games against a line of " + line +
+        (anySim ? "; " + nSim + " highlighted games were against opponents like tonight's" : "") });
     var ticks = 4;
     for (var t = 0; t <= ticks; t++) {
       var v = top * t / ticks, yy = y(v);
@@ -839,15 +1104,27 @@
       var cx = padL + slot * i + slot / 2;
       var y0 = y(val), hgt = Math.max(1.5, padT + ih - y0);
       var opp = (g.home ? "" : "@") + g.opp;
-      var grp = s("g", null,
+      var dim = anySim && !g.similar;
+      var grp = s("g", { opacity: dim ? 0.5 : 1 },
         s("title", null, fmtGameDate(g.game_date) + " · " + (g.home ? "vs " : "@ ") + g.opp + " · " + fmtNum(g.min, 0) + " min · " +
-          fmtNum(g.value) + " " + marketShort(market) + (over ? " (over)" : " (under)")),
-        s("rect", { x: (cx - bw / 2).toFixed(1), y: (padT + ih - hgt).toFixed(1), width: bw.toFixed(1), height: hgt.toFixed(1), rx: 2,
-          fill: over ? "#34D399" : "#6B3A3F" }),
-        s("text", { x: cx.toFixed(1), y: (padT + ih - hgt - 4).toFixed(1), "text-anchor": "middle", fill: over ? "#E8EAED" : "#9AA3B2",
-          "font-size": 10, "font-family": "Inter, sans-serif" }, fmtNum(g.value)),
-        s("text", { x: 0, y: 0, "text-anchor": "end", fill: "#9AA3B2", "font-size": 10, "font-family": "Inter, sans-serif",
-          transform: "translate(" + (cx + 3).toFixed(1) + "," + (padT + ih + 12) + ") rotate(-50)" }, opp));
+          fmtNum(g.value) + " " + marketShort(market) + (over ? " (over)" : " (under)") +
+          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · game like tonight" : "")));
+      if (g.similar) {
+        grp.appendChild(s("rect", { x: (cx - slot / 2 + 1).toFixed(1), y: padT, width: (slot - 2).toFixed(1), height: ih, rx: 3,
+          fill: "rgba(147,197,253,0.08)" }));
+      }
+      grp.appendChild(s("rect", { x: (cx - bw / 2).toFixed(1), y: (padT + ih - hgt).toFixed(1), width: bw.toFixed(1), height: hgt.toFixed(1), rx: 2,
+        fill: over ? "#34D399" : "#6B3A3F", stroke: g.similar ? "#93C5FD" : "none", "stroke-width": g.similar ? 2 : 0 }));
+      if (g.usual != null) {
+        var uy = y(Number(g.usual));
+        grp.appendChild(s("line", { x1: (cx - bw / 2 - 2).toFixed(1), x2: (cx + bw / 2 + 2).toFixed(1), y1: uy.toFixed(1), y2: uy.toFixed(1),
+          stroke: "#E8EAED", "stroke-width": 1.5 }));
+      }
+      grp.appendChild(s("text", { x: cx.toFixed(1), y: (padT + ih - hgt - 4).toFixed(1), "text-anchor": "middle", fill: over ? "#E8EAED" : "#9AA3B2",
+        "font-size": 10, "font-family": "Inter, sans-serif" }, fmtNum(g.value)));
+      grp.appendChild(s("text", { x: 0, y: 0, "text-anchor": "end", fill: g.similar ? "#93C5FD" : "#9AA3B2", "font-size": 10,
+        "font-weight": g.similar ? 700 : 400, "font-family": "Inter, sans-serif",
+        transform: "translate(" + (cx + 3).toFixed(1) + "," + (padT + ih + 12) + ") rotate(-50)" }, opp));
       svg.appendChild(grp);
     });
     var ly = y(line);
@@ -865,103 +1142,49 @@
     return 10 * mag;
   }
 
-  // --- 2. why it's a mismatch
-  function whySection(d) {
-    var sc = d.score, ex = d.explain || {};
-    var sec = h("section", { class: "d-section" }, h("h3", null, "Why it's a mismatch"));
-    if (!sc) {
-      sec.appendChild(h("div", { class: "empty" }, "No mismatch score for this player tonight."));
-      if (ex.data_source) sec.appendChild(h("div", { class: "source-line" }, "Data: " + ex.data_source));
-      return sec;
-    }
-    if (sc.reason) sec.appendChild(h("div", { class: "reason-box" }, sc.reason));
-    sec.appendChild(h("div", { class: "sides" },
-      sideBox("Player side", ex.player_side, sc.player_metrics, sc.player_pct),
-      sideBox("Defense side", ex.defense_side, sc.defense_metrics, sc.defense_pct != null ? sc.defense_pct : d.tonight_def_pct)));
-    var pp = sc.player_pct, dp = sc.defense_pct;
-    sec.appendChild(h("div", { class: "formula" },
-      h("div", { class: "muted small" }, "Combined mismatch score"),
-      h("div", { class: "eq" }, "S = √(", fmtNum(pp, 2), " × ", fmtNum(dp, 2), ") = ", h("b", null, fmtNum(sc.score, 2))),
-      h("div", { class: "muted small" }, "Player percentile × defense percentile — both must be high." +
-        (sc.boost ? " Includes a +" + fmtNum(sc.boost, 2) + " boost." : "") +
-        (sc.qualifies === false ? " Does not meet the qualifying threshold." : ""))));
-    if (sc.notes && sc.notes.length) sec.appendChild(h("ul", { class: "notes" }, sc.notes.map(function (n) { return h("li", null, n); })));
-    if (ex.data_source) sec.appendChild(h("div", { class: "source-line" }, "Where the data comes from: " + ex.data_source));
-    return sec;
-  }
-
-  function sideBox(title, explain, metrics, pct) {
-    return h("div", { class: "side" },
-      h("h4", null, title, pct != null ? h("span", { class: "muted small tabular" }, " · " + Math.round(pct * 100) + "th pct") : null),
-      explain ? h("p", { class: "explain" }, explain) : null,
-      (metrics && metrics.length) ? metrics.map(metricRow) : h("div", { class: "muted small" }, "No metrics."));
-  }
-
-  function metricRow(m) {
-    var meta = [];
-    if (m.pct != null) meta.push(h("span", null, ordinal(Math.round(m.pct * 100)) + " pct"));
-    if (m.rank != null && m.of != null) meta.push(h("span", null, m.rank + " of " + m.of));
-    if (m.league_avg != null) meta.push(h("span", null, "lg avg " + fmtMetricValue({ value: m.league_avg, unit: m.unit })));
-    return h("div", { class: "metric" },
-      h("div", { class: "metric-top" }, h("span", null, m.label), h("span", { class: "metric-val" }, fmtMetricValue(m))),
-      m.pct != null ? h("div", { class: "pbar", role: "img", "aria-label": Math.round(m.pct * 100) + "th percentile" },
-        h("i", { style: { width: Math.max(2, Math.min(100, m.pct * 100)) + "%" } })) : null,
-      meta.length ? h("div", { class: "metric-meta" }, meta) : null);
-  }
-
-  function ordinal(n) {
-    var v = n % 100;
-    if (v >= 11 && v <= 13) return n + "th";
-    return n + ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
-  }
-
-  // --- 3. evidence of edge
-  function edgeSection(d) {
-    var sec = h("section", { class: "d-section" }, h("h3", null, "Evidence of edge",
-      h("span", { class: "muted" }, "vs tonight's line " + d.line)));
+  // --- 5. splits
+  function splitsSection(d) {
+    var line = Number(d.line);
+    var sec = h("section", { class: "d-section" }, h("h3", null, "How he does in different situations",
+      h("span", { class: "muted" }, "vs tonight's line of " + d.line)));
     var splits = d.splits || [];
     if (!splits.length) {
       sec.appendChild(h("div", { class: "empty" }, "No split data available."));
-    } else {
-      sec.appendChild(h("div", { class: "table-wrap" }, h("table", { class: "data" },
-        h("thead", null, h("tr", null, h("th", null, "Split"), h("th", { class: "r" }, "G"), h("th", { class: "r" }, "Avg"),
-          h("th", { class: "r" }, "Min"), h("th", { class: "r" }, "Hit"))),
-        h("tbody", null, splits.map(function (sp) {
-          if (!sp.n) return h("tr", null, h("td", null, sp.label), h("td", { class: "r" }, "0"),
-            h("td", { class: "r muted", colspan: 3 }, "No games yet"));
-          return h("tr", null,
-            h("td", null, sp.label, sp.small_sample ? [" ", h("span", { class: "badge warn" }, "small sample")] : null),
-            h("td", { class: "r" }, String(sp.n)),
-            h("td", { class: "r" }, fmtNum(sp.avg, 1)),
-            h("td", { class: "r" }, fmtNum(sp.avg_min, 1)),
-            h("td", { class: "r" }, fmtPct(sp.hit_rate)));
-        })))));
-      sec.appendChild(compareBox(splits[1], splits[2], Number(d.line)));
+      return sec;
     }
-    if (d.edge && d.edge.summary) {
-      sec.appendChild(h("p", { class: "edge-summary" }, d.edge.summary,
-        d.edge.small_sample ? [" ", h("span", { class: "badge warn" }, "small sample")] : null));
-    } else {
-      sec.appendChild(h("p", { class: "edge-summary muted" },
-        "Not enough games against both friendly and tough defenses to compare yet."));
-    }
-    if (d.disclaimer) sec.appendChild(h("div", { class: "disclaimer" }, d.disclaimer));
+    sec.appendChild(h("div", { class: "table-wrap" }, h("table", { class: "data splits" },
+      h("thead", null, h("tr", null, h("th", null, "Situation"), h("th", { class: "r" }, "Games"), h("th", { class: "r" }, "Average"),
+        h("th", { class: "r" }, "Minutes"), h("th", { class: "r" }, "Beat tonight's line"))),
+      h("tbody", null, splits.map(function (sp) {
+        if (!sp.n) return h("tr", null, h("td", null, sp.label), h("td", { class: "r" }, "0"),
+          h("td", { class: "r muted", colspan: 3 }, "No games yet"));
+        var beat = sp.hit_rate == null ? "—" : fmtPct(sp.hit_rate) + " (" + Math.round(sp.hit_rate * sp.n) + " of " + sp.n + ")";
+        return h("tr", { class: /like tonight/i.test(sp.label) ? "sim-row" : null },
+          h("td", null, sp.label, sp.small_sample ? [" ", h("span", { class: "badge warn" }, "small sample")] : null),
+          h("td", { class: "r" }, String(sp.n)),
+          h("td", { class: "r" }, fmtNum(sp.avg, 1)),
+          h("td", { class: "r" }, fmtNum(sp.avg_min, 1)),
+          h("td", { class: "r" }, beat));
+      })))));
+    var like = null, other = null;
+    splits.forEach(function (sp) {
+      if (!like && /like tonight/i.test(sp.label)) like = sp;
+      else if (!other && /other games/i.test(sp.label)) other = sp;
+    });
+    sec.appendChild(compareBox(like, other, line));
     return sec;
   }
 
   function compareBox(fr, tg, line) {
     if (!fr || !tg) return null;
-    if (!fr.n && !tg.n) {
-      return h("div", { class: "compare muted small" },
-        "Friendly vs tough defenses: no games yet against either third this season.");
-    }
-    var box = h("div", { class: "compare" }, h("div", { class: "muted small" }, "Friendliest third vs toughest third of defenses for this mismatch"));
+    if (!fr.n && !tg.n) return null;
+    var box = h("div", { class: "compare" }, h("div", { class: "muted small" }, "Games like tonight vs all his other games"));
     function bars(title, getVal, fmt, maxV, mark) {
-      var rows = [["Friendly", fr, "#34D399"], ["Tough", tg, "#9AA3B2"]].map(function (x) {
+      var rows = [["Like tonight", fr, "#93C5FD"], ["Other games", tg, "#9AA3B2"]].map(function (x) {
         var sp = x[1], v = sp && sp.n ? getVal(sp) : null;
         var w = v == null ? 0 : Math.max(2, Math.min(100, (v / maxV) * 100));
         return h("div", { class: "cbar-row" },
-          h("span", null, x[0] + (sp && sp.n ? " (" + sp.n + "g)" : "")),
+          h("span", null, x[0] + (sp && sp.n ? " (" + sp.n + ")" : "")),
           h("div", { class: "cbar" }, v == null ? null : h("i", { style: { width: w + "%", background: x[2] } }),
             mark != null ? h("span", { class: "lineMark", style: { left: Math.min(100, (mark / maxV) * 100) + "%" }, title: "Tonight's line" }) : null),
           h("span", { class: "r " + (v == null ? "muted" : "") }, v == null ? "none yet" : fmt(v)));
@@ -969,9 +1192,19 @@
       return [h("h4", null, title), rows];
     }
     var maxAvg = Math.max(line || 0, fr.avg || 0, tg.avg || 0) * 1.15 || 1;
-    box.appendChild(h("div", null, bars("Hit rate vs line", function (sp) { return sp.hit_rate; }, function (v) { return fmtPct(v); }, 1, null)));
-    box.appendChild(h("div", null, bars("Average (orange tick = line)", function (sp) { return sp.avg; }, function (v) { return fmtNum(v, 1); }, maxAvg, line)));
+    box.appendChild(h("div", null, bars("How often he beat tonight's line", function (sp) { return sp.hit_rate; }, function (v) { return fmtPct(v); }, 1, null)));
+    box.appendChild(h("div", null, bars("His average (orange tick = tonight's line)", function (sp) { return sp.avg; }, function (v) { return fmtNum(v, 1); }, maxAvg, line)));
     return box;
+  }
+
+  // --- 6. glossary
+  function glossarySection() {
+    var items = [];
+    Object.keys(GLOSSARY).forEach(function (k) { items.push(GLOSSARY[k]); });
+    JARGON.forEach(function (j) { items.push([j.term, j.def]); });
+    return h("details", { class: "d-section glossary" },
+      h("summary", null, "What do these words mean?"),
+      h("dl", null, items.map(function (it) { return [h("dt", null, it[0]), h("dd", null, it[1])]; })));
   }
 
   // ------------------------------------------------------------------ wiring
@@ -989,7 +1222,8 @@
       if (e.key === "Escape" && !$("drawer").hidden) { e.preventDefault(); closeDrawer(); }
       // simple focus trap inside the drawer
       if (e.key === "Tab" && !$("drawer").hidden) {
-        var f = $("drawer").querySelectorAll("button, [href], [tabindex]:not([tabindex='-1'])");
+        var f = Array.prototype.filter.call($("drawer").querySelectorAll("button, summary, [href], [tabindex]:not([tabindex='-1'])"),
+          function (el) { return el.offsetParent !== null; });
         if (!f.length) return;
         var first = f[0], last = f[f.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }

@@ -183,7 +183,7 @@ def _stat_pulls() -> dict[str, Callable[[], pd.DataFrame]]:
 
     def synergy() -> pd.DataFrame:
         frames = []
-        for play in ("PRBallHandler", "PRRollman"):
+        for play in ("PRBallHandler", "PRRollman", "Isolation", "Transition", "Postup"):
             for grp in ("offensive", "defensive"):
                 for lvl in ("P", "T"):
                     df = _first_df(fetch(lambda: ep.SynergyPlayTypes(

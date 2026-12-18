@@ -179,6 +179,8 @@ RIM = Scorer(
     player_side="Restricted-area shots + free-throw attempts per game, vs rotation players.",
     defense_side="Opponent rim attempts allowed per 100 possessions and opponent FT rate (avg of percentiles).",
     data_source="NBA.com shot locations (by zone), player base stats, team advanced + four factors.",
+    plain="He gets to the basket and the free-throw line a lot, and tonight's opponent lets teams get "
+          "close shots and free throws.",
 )
 
 
@@ -219,4 +221,5 @@ THREE = Scorer(
     player_side=f"3PA per game with catch-and-shoot threes weighted {CS_WEIGHT:g}x, vs rotation players.",
     defense_side="Share of opponent shots that are threes (3PA/FGA). Not opponent 3P%.",
     data_source="NBA.com player base stats, catch-and-shoot tracking, team opponent stats.",
+    plain="He shoots a lot of threes, and tonight's opponent lets teams take a lot of three-pointers.",
 )

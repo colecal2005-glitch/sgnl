@@ -38,7 +38,11 @@ def game_log_rows(logs: pd.DataFrame, market: str, line: float, n: int = 20) -> 
     return rows
 
 
-def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatch: str) -> dict:
+def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatch: str,
+                 over_odds: float | None = None) -> dict:
+    from app import store
+    from app.edge import STAT_NAME, edge_for, with_usual
+
     scorer = get(mismatch)
     logs = ctx.player_logs(player_id)
     if "pra" not in logs.columns:
@@ -46,16 +50,20 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     col = STAT_COL[market]
     team = logs["team_abbr"].iloc[0] if len(logs) else None
     opp = ctx.opponent.get(team)
+    if over_odds is None:
+        row = store.query("SELECT over_odds FROM props WHERE player_id=? AND market=? AND line=? "
+                          "ORDER BY COALESCE(is_alt,0) LIMIT 1", (int(player_id), market, float(line)))
+        over_odds = row[0]["over_odds"] if row else -110
 
-    dpct = scorer.defense_pcts(ctx)
-    tagged = logs.assign(def_pct=logs["opp_abbr"].map(dpct))
-    friendly = tagged[tagged["def_pct"] >= TIER_TOP]
-    tough = tagged[tagged["def_pct"] <= TIER_BOTTOM]
+    edge = edge_for(ctx, scorer, player_id, market, line, over_odds)
+    similar_ids = set(edge.get("similar_game_ids") or [])
+    sim = logs[logs["game_id"].isin(similar_ids)]
+    other = logs[~logs["game_id"].isin(similar_ids)]
 
     splits = [
-        _split(logs, col, line, "Season, all games"),
-        _split(friendly, col, line, f"vs defenses in the friendliest third for this mismatch"),
-        _split(tough, col, line, f"vs defenses in the toughest third"),
+        _split(logs, col, line, "All games this season"),
+        _split(sim, col, line, f"Games like tonight ({edge.get('similar_label', 'similar games')})"),
+        _split(other, col, line, "All other games"),
     ]
     if opp:
         splits.append(_split(logs[logs["opp_abbr"] == opp], col, line, f"vs {opp} this season"))
@@ -64,28 +72,28 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
         splits.append(_split(logs[logs["home"] == int(home_tonight)], col, line,
                              "Home games" if home_tonight else "Road games"))
 
+    # game log with each game's pre-game "usual" and whether it was a game like tonight
+    u = with_usual(logs, market).set_index("game_id")
+    glog = game_log_rows(logs, market, line)
+    for g, r in zip(glog, logs.head(len(glog)).itertuples()):
+        g["similar"] = r.game_id in similar_ids
+        uv = u["usual"].get(r.game_id)
+        g["usual"] = None if uv is None or uv != uv else round(float(uv), 1)
+
     res = (ctx.__dict__.get("_score_cache", {}).get(mismatch) or scorer.score(ctx)).get(int(player_id))
-    f, t = splits[1], splits[2]
-    edge = None
-    if f["n"] and t["n"]:
-        edge = {
-            "avg_diff": round(f["avg"] - t["avg"], 1),
-            "hit_diff": round(f["hit_rate"] - t["hit_rate"], 3),
-            "summary": (f"Averages {f['avg']} {market} vs friendly defenses ({f['n']} g) and "
-                        f"{t['avg']} vs tough ones ({t['n']} g); clears {line} in "
-                        f"{f['hit_rate']:.0%} vs {t['hit_rate']:.0%}."),
-            "small_sample": f["small_sample"] or t["small_sample"],
-        }
     names = ctx.players.set_index("player_id")["name"]
+    stat = STAT_NAME[market]
     return {
-        "player_id": int(player_id), "player_name": names.get(int(player_id)), "team": team, "opp": opp, "market": market, "line": line,
-        "mismatch": mismatch, "mismatch_label": scorer.label,
-        "tonight_def_pct": dpct.get(opp),
-        "game_log": game_log_rows(logs, market, line),
-        "splits": splits,
+        "player_id": int(player_id), "player_name": names.get(int(player_id)), "team": team, "opp": opp,
+        "market": market, "stat_name": stat, "line": line, "over_odds": over_odds,
+        "mismatch": mismatch, "mismatch_label": scorer.label, "mismatch_plain": scorer.plain,
+        "tonight_def_pct": scorer.defense_pcts(ctx).get(opp),
         "edge": edge,
+        "game_log": glog,
+        "splits": splits,
         "score": None if res is None else res.to_dict(),
         "explain": {"player_side": scorer.player_side, "defense_side": scorer.defense_side,
                     "data_source": scorer.data_source},
-        "disclaimer": "Historical splits show a tendency, not proof that tonight's price is wrong.",
+        "disclaimer": ("This is a pattern in past games, not a guarantee. Small samples swing a lot, and the "
+                       "sportsbook's price already reflects plenty of what we can see."),
     }

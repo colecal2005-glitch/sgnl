@@ -129,6 +129,51 @@ def with_without_split(logs: pd.DataFrame, player_id: int, star_id: int, team: s
             "min_without": float(wo["min"].sum()), "with": per36(w), "without": per36(wo)}
 
 
+def games_without_mask(player_logs: pd.DataFrame, all_logs: pd.DataFrame, star_ids: list[int],
+                       team: str, min_games: int = USAGE_MIN_GAMES_WITHOUT) -> tuple[pd.Series, str]:
+    """#7 backtest: which of the player's games (rows of `player_logs`, for `team`) were played without
+    the Out star(s)? Per star, only games on/after his first game with `team` count (pre-trade games
+    aren't 'without'); a star with no games for `team` at all is missing from every game.
+    Multiple stars: games without ALL of them; if that leaves < min_games, games without ANY of them.
+    Returns (bool mask aligned to player_logs.index, "and"|"or")."""
+    mine = player_logs["team_abbr"] == team
+    t = all_logs[all_logs["team_abbr"] == team]
+    per_star = []
+    for sid in star_ids:
+        st = t[t["player_id"] == int(sid)]
+        missing = ~player_logs["game_id"].isin(set(st["game_id"]))
+        if len(st):
+            missing &= player_logs["game_date"] >= st["game_date"].min()
+        per_star.append(missing)
+    if not per_star:
+        return pd.Series(False, index=player_logs.index), "and"
+    m_all = mine & pd.concat(per_star, axis=1).all(axis=1)
+    if len(per_star) > 1 and m_all.sum() < min_games:
+        return mine & pd.concat(per_star, axis=1).any(axis=1), "or"
+    return m_all, "and"
+
+
+def defender_absent_mask(player_logs: pd.DataFrame, all_logs: pd.DataFrame,
+                         defenders: dict[str, list[int]]) -> pd.Series:
+    """#6 backtest: True where the opponent in that game was missing one of its key defenders
+    (`defenders` = {team: [player_id, ...]}, identified on current-season numbers). A defender only
+    counts as missing on/after his first game for that team (so pre-trade games don't count)."""
+    ids = {int(p) for v in defenders.values() for p in v}
+    d = all_logs[all_logs["player_id"].isin(ids)]
+    played = set(zip(d["game_id"], d["player_id"].astype(int)))
+    first = d.groupby(["player_id", "team_abbr"])["game_date"].min().to_dict()
+    out = []
+    for gid, opp, date in zip(player_logs["game_id"], player_logs["opp_abbr"], player_logs["game_date"]):
+        absent = False
+        for pid in defenders.get(opp, []):
+            f = first.get((int(pid), opp))
+            if f is not None and date >= f and (gid, int(pid)) not in played:
+                absent = True
+                break
+        out.append(absent)
+    return pd.Series(out, index=player_logs.index, dtype=bool)
+
+
 def split_is_reliable(sp: dict) -> bool:
     """>= USAGE_MIN_GAMES_WITHOUT games without (brief), plus a usable 'with' baseline and enough minutes."""
     return (sp["n_without"] >= USAGE_MIN_GAMES_WITHOUT and sp["n_with"] >= USAGE_MIN_GAMES_WITH
@@ -526,6 +571,38 @@ def usage_defense_pcts(ctx: Context) -> dict[str, float]:
     return {a: 0.5 for a in ctx.team_abbr_by_id.values()}
 
 
+def _join_names(names: list[str], word: str) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" {word} " + names[-1]
+
+
+def usage_similar_games(ctx: Context, player_id: int, logs: pd.DataFrame) -> tuple[pd.Series, str]:
+    """Games this season without tonight's Out star teammate(s)."""
+    pid = int(player_id)
+    team = _player_team(ctx).get(pid)
+    stars = [s for s in (_usage_stars(ctx, team) if team else []) if s != pid]
+    if not stars:
+        return pd.Series(False, index=logs.index), "games without an injured star teammate (none out tonight)"
+    mask, mode = games_without_mask(logs, ctx.logs, stars, team)
+    names = _names(ctx)
+    who = [names.get(s, str(s)) for s in stars]
+    return mask, "games without " + _join_names(who, "and" if mode == "and" else "or")
+
+
+def defout_similar_games(ctx: Context, player_id: int, logs: pd.DataFrame) -> tuple[pd.Series, str]:
+    """Games vs opponents that were missing their key defender (the kind that is Out tonight for this
+    player's opponent; if none is out, either kind). Defenders are each team's CURRENT rim protector /
+    top perimeter defender, and 'missing' = he didn't log minutes in that game (any reason)."""
+    team = _player_team(ctx).get(int(player_id))
+    opp = ctx.opponent.get(team)
+    kinds = [k for k, _ in _missing_defenders(ctx).get(opp, [])] or ["rim", "perim"]
+    kd = _key_defenders(ctx)
+    defenders = {t: [d[k]["PLAYER_ID"] for k in kinds if d.get(k)] for t, d in kd.items()}
+    mask = defender_absent_mask(logs, ctx.logs, defenders)
+    role = {("rim",): "their rim protector", ("perim",): "their top perimeter defender"}.get(
+        tuple(sorted(set(kinds))), "a key defender")
+    return mask, f"games vs opponents missing {role}"
+
+
 # ---------------------------------------------------------------- scorers
 REB = Scorer(
     key="reb", label="Big rebounder vs small / weak-boarding team", group="Size", markets={"reb", "pra"},
@@ -535,6 +612,8 @@ REB = Scorer(
     defense_side=f"Opponent team REB% (low = good) averaged with OREB% allowed; +{NO_CENTER_BONUS:.2f} if the "
                  "opponent starts no listed C.",
     data_source="NBA.com tracking rebounding (LeagueDashPtStats), player/team advanced, four factors, lineups.",
+    plain="He's a starter who grabs a lot of rebounds, and tonight's opponent is a weak rebounding team "
+          "that lets teams get second chances.",
 )
 
 DEFOUT = Scorer(
@@ -545,6 +624,9 @@ DEFOUT = Scorer(
     defense_side="0.5 + 0.5 x the missing defender's strength percentile (rim: BLK/36 + contested 2s/36 pcts; "
                  "perimeter: deflections + contested 3s per 36).",
     data_source="NBA.com Base Per36, hustle stats, shot locations, advanced; official injury report.",
+    similar_games=defout_similar_games,
+    plain="Tonight's opponent is missing its best defender, which should make it easier for him to score "
+          "or rebound.",
 )
 
 USAGE = Scorer(
@@ -554,4 +636,7 @@ USAGE = Scorer(
                 f"{USAGE_STAR_USG:.0%} usage); < {USAGE_MIN_GAMES_WITHOUT} games without -> usage rate.",
     defense_side="League average (0.5). Qualifies on the player side alone.",
     data_source="Game logs this season, NBA.com advanced (USG%), official injury report.",
+    similar_games=usage_similar_games,
+    plain="One of his team's top scorers is out tonight, so more shots and touches should come his "
+          "way, and his numbers have gone up in games that player missed.",
 )

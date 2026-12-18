@@ -64,10 +64,11 @@ def mismatches() -> list[dict]:
     reg = registry()
     return [{"key": k, "label": reg[k].label, "group": reg[k].group, "markets": sorted(reg[k].markets),
              "player_side": reg[k].player_side, "defense_side": reg[k].defense_side,
-             "data_source": reg[k].data_source} for k in ORDER]
+             "data_source": reg[k].data_source, "plain": reg[k].plain} for k in ORDER]
 
 
-MismatchKey = Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]
+MismatchKey = Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage",
+                      "pace", "playmaker", "iso", "transition", "post"]
 
 
 class TargetHit(BaseModel):
@@ -80,6 +81,7 @@ class BuildReq(BaseModel):
     game_ids: list[str] = Field(default_factory=list)
     same_game_only: bool = False
     include_alt: bool = True          # allow DK alternate lines as legs
+    min_edge: Literal["any", "lean", "solid", "strong"] = "lean"   # edge filter vs tonight's price
     markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
         default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])
     target_odds: float = 500
@@ -109,10 +111,10 @@ def build(req: BuildReq) -> dict:
 
 @app.get("/api/leg")
 def leg(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line: float,
-        mismatch: Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage"]) -> dict:
+        mismatch: MismatchKey, odds: float | None = None) -> dict:
     from app.evidence import leg_evidence
 
-    return leg_evidence(Context(), player_id, market, line, mismatch)
+    return leg_evidence(Context(), player_id, market, line, mismatch, odds)
 
 
 @app.post("/api/refresh")

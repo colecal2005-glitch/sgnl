@@ -10,6 +10,7 @@ import sys
 
 from app import store
 from app.config import MIN_AVG_MINUTES_L10, TOP_K
+from app.edge import TIER_RANK, edge_for, meets
 from app.hitrates import hit_rates
 from app.mismatches import ORDER, Context, get
 
@@ -27,6 +28,12 @@ def market_supported(res, market: str) -> bool:
         if m.get("label", "").startswith(prefix) and m.get("value") is not None:
             return m["value"] > 0
     return True
+
+
+def leg_rank(l: dict) -> tuple:
+    """Best first: edge tier, then edge size, then mismatch score."""
+    return (-TIER_RANK.get(l["edge_tier"], 0), -l["edge_pct"], -l["mismatch_score"],
+            l["player_id"], l["market"], l["line"])
 
 
 def _scores(ctx: Context, key: str):
@@ -52,8 +59,11 @@ def top_groups(legs: list[dict], k: int) -> list[dict]:
 
 def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
                markets: list[str] | None = None, k: int = TOP_K,
-               include_alt: bool = True) -> tuple[list[dict], dict]:
-    """Return (legs sorted by mismatch score desc, diagnostics)."""
+               include_alt: bool = True, min_edge: str = "any") -> tuple[list[dict], dict]:
+    """Return (legs sorted by edge, then mismatch score; diagnostics).
+
+    min_edge filters on the line-relative edge tier (app/edge.py): any | lean | solid | strong.
+    """
     scorer = get(mismatch)
     allowed = set(markets or ALL_MARKETS) & scorer.markets
     props = store.query("SELECT * FROM props WHERE player_id IS NOT NULL"
@@ -61,7 +71,7 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
     if game_ids:
         props = [p for p in props if p["game_id"] in set(game_ids)]
     diag = {"props_in_games": len(props), "allowed_markets": sorted(allowed),
-            "dropped_market": 0, "dropped_no_mismatch": 0, "dropped_minutes_or_out": 0}
+            "dropped_market": 0, "dropped_no_mismatch": 0, "dropped_minutes_or_out": 0, "dropped_edge": 0}
     scores = _scores(ctx, mismatch)
     legs = []
     for p in props:
@@ -77,6 +87,10 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
         if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < MIN_AVG_MINUTES_L10:
             diag["dropped_minutes_or_out"] += 1
             continue
+        edge = edge_for(ctx, scorer, p["player_id"], p["market"], p["line"], p["over_odds"])
+        if not meets(edge["tier"], min_edge):
+            diag["dropped_edge"] += 1
+            continue
         legs.append({
             **p,
             "player_name": p["player_name_raw"],
@@ -89,9 +103,12 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             "defense_metrics": res.defense_metrics,
             "notes": res.notes,
             "injury_status": ctx.status.get(int(p["player_id"])),
+            "edge": edge,
+            "edge_tier": edge["tier"],
+            "edge_pct": edge["edge_pct"] if edge["edge_pct"] is not None else -1.0,
             **hr,
         })
-    legs.sort(key=lambda l: (-l["mismatch_score"], l["player_id"], l["market"], l["line"]))
+    legs.sort(key=leg_rank)
     diag["qualifying_legs"] = len(legs)
     diag["qualifying_alt_legs"] = sum(1 for l in legs if l.get("is_alt"))
     return top_groups(legs, k), diag
@@ -99,39 +116,44 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
 
 def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | None = None,
                      markets: list[str] | None = None, k: int = TOP_K,
-                     include_alt: bool = True) -> tuple[list[dict], dict]:
+                     include_alt: bool = True, min_edge: str = "any") -> tuple[list[dict], dict]:
     """Union of legs across several mismatches. A prop qualifies if ANY selected mismatch justifies it.
 
-    A prop justified by more than one keeps its best-scoring mismatch as the primary
+    A prop justified by more than one keeps the mismatch with the best edge as the primary
     (mismatch / mismatch_score / reason) and lists every qualifying one in `mismatches`.
     """
     mismatches = list(dict.fromkeys(mismatches))  # dedupe, keep order
     merged: dict[str, dict] = {}
     per: dict[str, dict] = {}
     for key in mismatches:
-        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt)
-        per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"]}
+        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt, min_edge=min_edge)
+        per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"],
+                    "dropped_edge": diag["dropped_edge"]}
         s = get(key)
         for leg in legs:
             just = {"key": key, "label": s.label, "group": s.group, "score": leg["mismatch_score"],
-                    "player_pct": leg["player_pct"], "defense_pct": leg["defense_pct"], "reason": leg["reason"]}
+                    "player_pct": leg["player_pct"], "defense_pct": leg["defense_pct"], "reason": leg["reason"],
+                    "plain": s.plain, "edge_tier": leg["edge_tier"], "edge_pct": leg["edge_pct"],
+                    "edge": leg["edge"]["edge"], "similar_label": leg["edge"].get("similar_label")}
             cur = merged.get(leg["prop_id"])
             if cur is None:
                 merged[leg["prop_id"]] = {**leg, "mismatches": [just]}
             else:
                 cur["mismatches"].append(just)
-                if leg["mismatch_score"] > cur["mismatch_score"]:
+                if leg_rank(leg) < leg_rank(cur):
                     merged[leg["prop_id"]] = {**leg, "mismatches": cur["mismatches"]}
     out = list(merged.values())
     for leg in out:
-        leg["mismatches"].sort(key=lambda j: -j["score"])
-    out.sort(key=lambda l: (-l["mismatch_score"], l["player_id"], l["market"], l["line"]))
+        leg["mismatches"].sort(key=lambda j: (j["key"] != leg["mismatch"], -j["edge_pct"]))
+    out.sort(key=leg_rank)
     diag = {
         "mismatches": mismatches,
         "per_mismatch": per,
         "props_in_games": len([p for p in store.query("SELECT game_id FROM props WHERE player_id IS NOT NULL")
                                if not game_ids or p["game_id"] in set(game_ids)]),
         "qualifying_legs": len(out),
+        "dropped_edge": sum(v["dropped_edge"] for v in per.values()),
+        "min_edge": min_edge,
         "qualifying_alt_legs": sum(1 for l in out if l.get("is_alt")),
         "include_alt": include_alt,
     }

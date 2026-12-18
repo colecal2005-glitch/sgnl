@@ -113,6 +113,13 @@ class Scorer:
     player_side: str = ""
     defense_side: str = ""
     data_source: str = ""
+    # Backtest hook: which of this player's past games look like tonight's situation?
+    #   fn(ctx, player_id, logs) -> (bool mask aligned to logs.index, plain-English label)
+    # None = default: games vs opponents in the friendliest third of defense_pcts (app/edge.py).
+    similar_games: Callable[["Context", int, pd.DataFrame], tuple[pd.Series, str]] | None = None
+    # One plain-English sentence a fresh reader understands, e.g.
+    # "He runs a lot of pick-and-rolls, and Miami lets opponents run a lot of them."
+    plain: str = ""
 
 
 # ---------------------------------------------------------------- data context

@@ -37,9 +37,10 @@ def test_closeness_scale():
     assert closeness(math.log(2)) == 50
 
 
-def _leg(pid, game, odds, rate=1.0, m=0.8, market="pts"):
+def _leg(pid, game, odds, rate=1.0, m=0.8, market="pts", edge=0.10):
     return {"player_id": pid, "game_id": game, "over_odds": odds, "l5": rate, "l10": rate, "l20": rate,
-            "mismatch_score": m, "market": market, "player_name": str(pid), "line": 10.5}
+            "mismatch_score": m, "market": market, "player_name": str(pid), "line": 10.5,
+            "edge": {"edge_pts": edge}, "edge_tier": "Strong"}
 
 
 def test_search_hits_exact_target_first():
@@ -58,10 +59,24 @@ def test_search_one_leg_per_player_and_same_game():
         assert len({l["game_id"] for l in p["legs"]}) == 1
 
 
-def test_search_tiebreak_prefers_higher_mismatch():
-    legs = [_leg(1, "a", 100, m=0.6), _leg(2, "a", 100, m=0.9), _leg(3, "a", 100, m=0.9)]
+def test_search_tiebreak_prefers_bigger_edge():
+    legs = [_leg(1, "a", 100, edge=0.09), _leg(2, "a", 100, edge=0.20), _leg(3, "a", 100, edge=0.15)]
     best = search(legs, 300, 2, {})[0]
     assert {l["player_id"] for l in best["legs"]} == {2, 3}
+
+
+def test_search_prefers_edge_over_no_edge():
+    # same odds; legs 3-4 have no edge, so the parlay of 1-2 wins
+    legs = [_leg(1, "a", 100), _leg(2, "a", 100), _leg(3, "a", 100, edge=-0.05), _leg(4, "a", 100, edge=0.0)]
+    best = search(legs, 300, 2, {})[0]
+    assert {l["player_id"] for l in best["legs"]} == {1, 2}
+
+
+def test_search_never_repeats_a_player_across_parlays():
+    legs = [_leg(p, "a", o) for p in range(1, 9) for o in (100, -150)]
+    res = search(legs, 300, 2, {})
+    seen = [l["player_id"] for p in res for l in p["legs"]]
+    assert len(res) == 4 and len(seen) == len(set(seen)) == 8
 
 
 def test_search_falls_back_when_target_size_impossible():

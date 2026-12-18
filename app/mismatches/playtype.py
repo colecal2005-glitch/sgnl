@@ -52,11 +52,12 @@ def player_percentiles(players: pd.DataFrame, min_poss: float) -> pd.DataFrame:
     return df
 
 
-def defense_table(team_def: pd.DataFrame) -> pd.DataFrame:
+def defense_table(team_def: pd.DataFrame, ppp_weight: float = W_PPP) -> pd.DataFrame:
     """Team defensive Synergy rows -> per-team POSS, PPP, PPP_ADJ, POSS_PCT_RANK..., DEF_PCT.
 
     PPP_ADJ shrinks toward the possession-weighted league PPP using n = POSS * GP total possessions.
     Higher volume faced and higher PPP allowed are both good for the offensive player.
+    ppp_weight=0 -> volume only (transition: PPP allowed is noise per the brief).
     """
     df = team_def.dropna(subset=["TEAM_ABBREVIATION"]).copy()
     df["POSS"] = df["POSS"].astype(float)
@@ -67,7 +68,7 @@ def defense_table(team_def: pd.DataFrame) -> pd.DataFrame:
     df["LEAGUE_PPP"] = league
     df["VOL_PCT"] = percentile(df["POSS"])
     df["PPP_PCT"] = percentile(df["PPP_ADJ"])
-    df["DEF_PCT"] = W_VOLUME * df["VOL_PCT"] + W_PPP * df["PPP_PCT"]
+    df["DEF_PCT"] = (1 - ppp_weight) * df["VOL_PCT"] + ppp_weight * df["PPP_PCT"]
     df = df.set_index("TEAM_ABBREVIATION")
     df["VOL_RANK"] = df["POSS"].rank(ascending=False, method="min").astype(int)
     df["PPP_RANK"] = df["PPP_ADJ"].rank(ascending=False, method="min").astype(int)
@@ -80,11 +81,11 @@ def _most_label(rank: int) -> str:
 
 # ---------------------------------------------------------------- scorer factory
 def _make(key: str, label: str, play_type: str, noun: str, faced_label: str, faced: str,
-          min_poss: float, markets: set[str]) -> Scorer:
+          min_poss: float, markets: set[str], ppp_weight: float = W_PPP, plain: str = "") -> Scorer:
     def _defense(ctx: Context) -> pd.DataFrame:
         cache = ctx.__dict__.setdefault("_playtype_def", {})
         if play_type not in cache:
-            cache[play_type] = defense_table(ctx.synergy(play_type, "Defensive", "T"))
+            cache[play_type] = defense_table(ctx.synergy(play_type, "Defensive", "T"), ppp_weight)
         return cache[play_type]
 
     def defense_pcts(ctx: Context) -> dict[str, float]:
@@ -121,10 +122,12 @@ def _make(key: str, label: str, play_type: str, noun: str, faced_label: str, fac
                     {"label": f"{faced_label} poss faced/game",
                      "value": round(float(row["POSS"]), 1), "unit": "poss/g", "pct": float(row["VOL_PCT"]),
                      "rank": int(row["VOL_RANK"]), "of": len(d), "league_avg": round(league_def_poss, 1)},
+                ]
+                if ppp_weight > 0:
+                    defense_metrics.append(
                     {"label": "Adj. PPP allowed", "value": round(float(row["PPP_ADJ"]), 3), "unit": "PPP",
                      "pct": float(row["PPP_PCT"]), "rank": int(row["PPP_RANK"]), "of": len(d),
-                     "league_avg": round(float(row["LEAGUE_PPP"]), 3)},
-                ]
+                     "league_avg": round(float(row["LEAGUE_PPP"]), 3)})
 
             # reason
             if p_pct is None:
@@ -136,7 +139,9 @@ def _make(key: str, label: str, play_type: str, noun: str, faced_label: str, fac
                 row = d.loc[opp]
                 tail = f"{opp} faces {_most_label(int(row['VOL_RANK']))} {faced} possessions in the league"
                 pr = int(row["PPP_RANK"])
-                if pr <= 5:
+                if ppp_weight <= 0:
+                    pass
+                elif pr <= 5:
                     tail += f" and allows the {ordinal(pr)}-highest adj. PPP ({row['PPP_ADJ']:.2f})"
                 elif pr >= len(d) - 4:
                     tail += f" but allows the {ordinal(len(d) - pr + 1)}-lowest adj. PPP ({row['PPP_ADJ']:.2f})"
@@ -156,13 +161,20 @@ def _make(key: str, label: str, play_type: str, noun: str, faced_label: str, fac
         key=key, label=label, group="Play type", markets=markets, score=score, defense_pcts=defense_pcts,
         player_side=f"{noun} possessions per game (Synergy); ranked only at "
                     f"≥ {min_poss:g}/game.",
-        defense_side=f"Team {noun} possessions faced per game (70%) blended with PPP allowed, "
-                     f"shrunk toward league average with k=100 possessions (30%).",
+        defense_side=(f"Team {noun} possessions faced per game (volume only; PPP allowed here is noise)."
+                      if ppp_weight <= 0 else
+                      f"Team {noun} possessions faced per game ({1 - ppp_weight:.0%}) blended with PPP allowed, "
+                      f"shrunk toward league average with k=100 possessions ({ppp_weight:.0%})."),
         data_source=f"NBA.com Synergy play types ({play_type}), per-game, regular season.",
+        plain=plain,
     )
 
 
 PNR = _make("pnr", "PnR ball handler vs PnR-friendly defense", "PRBallHandler", "PnR ball-handler",
-            "PnR handler", "handler", PNR_HANDLER_MIN_POSS, {"pts", "ast", "pra"})
+            "PnR handler", "handler", PNR_HANDLER_MIN_POSS, {"pts", "ast", "pra"},
+            plain="He runs a lot of pick-and-rolls as the ball handler, and tonight's opponent lets teams "
+                  "run a lot of them against it.")
 ROLL = _make("roll", "Roll man vs roll-friendly defense", "PRRollMan", "PnR roll-man",
-             "PnR roll-man", "roll-man", ROLLMAN_MIN_POSS, {"pts", "reb"})
+             "PnR roll-man", "roll-man", ROLLMAN_MIN_POSS, {"pts", "reb"},
+             plain="He's the big who sets the screen and dives to the basket on pick-and-rolls, and tonight's "
+                   "opponent gives up a lot of those plays.")
