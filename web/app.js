@@ -136,7 +136,13 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
-    return fetch(path, init).then(function (res) {
+    if (location.protocol === "file:") {
+      return Promise.reject(new Error("This page was opened as a file. Start the app with `python run.py` and use http://localhost:8000 instead."));
+    }
+    return fetch(path, init).catch(function () {
+      throw new Error("Can't reach the app server. It isn't running (or was restarted). " +
+        "Start it with `python run.py`, then open http://localhost:8000.");
+    }).then(function (res) {
       return res.text().then(function (txt) {
         var data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
