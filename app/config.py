@@ -61,7 +61,12 @@ REC_MIN_HIT20 = 0.65              # gone over tonight's exact line in >= 65% of 
 REC_MIN_DIFF_PCT = 0.03           # avg vs these teams must beat his other games (> this share of the line)
 REC_MIN_TIER = "solid"            # edge tier floor
 REC_TOP_PICKS = 10                # singles listed above the parlays
-SINGLES_MAX = 30                  # 'Singles' mode: how many straight picks to list
+SINGLES_MAX = 80                  # Singles browse: max rows (one per player + bet type)
+# Best mismatches browse: the backtest has to show a real, repeated difference in this matchup type
+BM_MIN_DIFF_PCT = 0.08            # averages >= 8% of the line more vs these teams than in other games
+BM_MIN_GAMES = 4                  # ...across at least this many games like tonight
+BM_MIN_BEAT_RATE = 0.6            # and cleared a line set this far from his average in >= 60% of them
+BM_MAX = 40
 
 # --- search ---
 TOP_K = 40                        # candidate (player, market) groups kept; each may hold several lines

@@ -196,13 +196,26 @@ def test_every_parlay_carries_our_estimated_chance():
         assert p["parlay_our_chance"] > 0 and "parlay_expected_roi" in p
 
 
-def test_singles_one_per_player_positive_edge_only():
+def test_singles_one_row_per_player_and_bet_type():
     from app.search import singles
-    legs = [_leg(1, "a", -150, edge=.05), _leg(1, "a", 200, market="pra", edge=.09), _leg(2, "a", 120, edge=-.01),
+    legs = [_leg(1, "a", -150, edge=.05), _leg(1, "a", 200, edge=.09), _leg(1, "a", 120, market="pra", edge=.02),
             _leg(3, "b", -110, edge=.03)]
-    legs.append({**_leg(4, "b", 100, edge=.20), "injury_status": "Questionable"})
     for l in legs:
         l["edge"]["our_chance"] = .6
     res = singles(legs)
-    assert [(l["player_id"], l["edge"]["edge_pts"]) for l in res] == [(1, .09), (3, .03)]
+    assert [(l["player_id"], l["market"], l["edge"]["edge_pts"]) for l in res] == [
+        (1, "pts", .09), (3, "pts", .03), (1, "pra", .02)]
     assert all("expected_roi" in l for l in res)
+
+
+def test_best_mismatches_need_a_real_backtested_difference():
+    from app.search import best_mismatches
+    def mk(pid, diff_pct, n, beats, tier="Solid"):
+        l = _leg(pid, "a", -120, edge=.06)
+        l["edge"].update(our_chance=.62, matchup_diff_pct=diff_pct, n_similar=n, beats=beats)
+        l["edge_tier"] = tier
+        return l
+    legs = [mk(1, .20, 10, 8), mk(2, .30, 2, 2),        # 2: too few games
+            mk(3, .03, 12, 9), mk(4, .15, 8, 3),        # 3: gap too small; 4: rarely cleared it
+            mk(5, .12, 12, 9), mk(6, .25, 10, 9, tier="Lean")]   # 6: edge not Solid
+    assert [l["player_id"] for l in best_mismatches(legs)] == [1, 5]

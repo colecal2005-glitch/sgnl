@@ -78,6 +78,12 @@ def implied_prob(american: float) -> float:
     return 100 / (american + 100) if american > 0 else abs(american) / (abs(american) + 100)
 
 
+def fair_american(p: float) -> int:
+    """Break-even American odds for probability p."""
+    p = min(max(p, 0.01), 0.99)
+    return int(round(-100 * p / (1 - p))) if p >= 0.5 else int(round(100 * (1 - p) / p))
+
+
 def tier_for(edge_pts: float | None, n: int, diff_pct: float | None = None) -> str:
     """edge_pts: our chance minus the book's chance, as a fraction (0.05 = 5 percentage points).
     diff_pct: (his average vs these teams - his average in other games) / line.
@@ -93,9 +99,13 @@ def tier_for(edge_pts: float | None, n: int, diff_pct: float | None = None) -> s
     return "Lean"
 
 
-def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float, similar_mask_fn,
-                 similar_label: str) -> dict:
-    """similar_mask_fn(df) -> bool Series on df.index. Returns the edge dict (see module doc)."""
+def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float | None, similar_mask_fn,
+                 similar_label: str, est_book: float | None = None) -> dict:
+    """similar_mask_fn(df) -> bool Series on df.index. Returns the edge dict (see module doc).
+    over_odds=None: a line DK doesn't offer. Our chance then leans on his all-games record instead of
+    the price, edge_pts is None, and `fair_odds` says what price would be break-even.
+    est_book: for an unpriced line, our estimate of the chance DK would price it at (see estimate_book);
+    used as the market prior so moving the line up or down changes our chance smoothly."""
     df = with_usual(logs, market)
     stat = STAT_NAME[market]
     if df.empty:
@@ -117,7 +127,9 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     beats = int((sim["beat"] > gap).sum())
     beats_all = int((allg["beat"] > gap).sum())
     p_all = (beats_all + 1) / (len(allg) + 2)
-    book = implied_prob(over_odds)
+    priced = over_odds is not None
+    book = implied_prob(over_odds) if priced else None
+    prior = book if priced else (est_book if est_book is not None else p_all)
 
     # Matchup split on raw averages (what the drawer's table shows): these teams vs everyone else.
     sim_all = df[mask]
@@ -132,14 +144,14 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     n20, hits20 = len(last20), int((last20 > line).sum())
 
     w = EDGE_L20_WEIGHT
-    our = ((beats + EDGE_SHRINK_GAMES * p_all + EDGE_MARKET_GAMES * book + w * hits20)
+    our = ((beats + EDGE_SHRINK_GAMES * p_all + EDGE_MARKET_GAMES * prior + w * hits20)
            / (n + EDGE_SHRINK_GAMES + EDGE_MARKET_GAMES + w * n20))
-    edge_pts = our - book
+    edge_pts = (our - book) if priced else None
     tier = tier_for(edge_pts, len(sim_all), diff_pct)
 
     # ---------- plain English, three lines (the UI shows these as-is)
     above = "above" if gap > 0 else "below"
-    odds_txt = f"{int(over_odds):+d}"
+    fair = fair_american(our)
     s = [f"The line ({line:g} {stat}) is {abs(gap):.1f} {above} his {n_base}-game average ({usual_now:.1f}). "
          f"He's gone over it in {hits20} of his last {n20}."]
     if diff is not None and len(sim_all):
@@ -149,25 +161,36 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     else:
         s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
                  f"{beats_all} of {len(allg)}.")
-    s.append(f"We give him a {our:.0%} chance; the {odds_txt} price implies {book:.0%}. "
-             f"Edge: {edge_pts * 100:+.0f} points.")
+    if priced:
+        s.append(f"We give him a {our:.0%} chance; the {int(over_odds):+d} price implies {book:.0%}. "
+                 f"Edge: {edge_pts * 100:+.0f} points.")
+    else:
+        s.append(f"We give him a {our:.0%} chance. DraftKings doesn't offer this line"
+                 + (f" (we'd expect about {fair_american(est_book):+d})" if est_book is not None else "")
+                 + f"; a fair price would be about {fair:+d}.")
     verdict = {
         "Strong": "Strong edge: he beats this price by a wide margin.",
         "Solid": "Solid edge: he beats this price by a fair margin.",
         "Lean": "Slight edge: a small one, or built on few games.",
         "None": "No edge: the price already covers this matchup.",
     }[tier]
-    if tier == "None" and diff is not None and len(sim_all) >= 2 and diff <= 0:
+    if not priced:
+        verdict = "No DraftKings price at this line, so no edge to measure. Our chance still applies."
+    elif tier == "None" and diff is not None and len(sim_all) >= 2 and diff <= 0:
         verdict = (f"No edge: he's actually done worse in {similar_label} "
                    f"({avg_sim:.1f} vs {avg_oth:.1f} in other games).")
 
     return {
         "tier": tier,
-        "edge_pts": round(edge_pts, 4),        # our chance - book chance (fraction)
+        "edge_pts": None if edge_pts is None else round(edge_pts, 4),   # our chance - book chance
         "our_chance": round(our, 4),
-        "book_chance": round(book, 4),
+        "book_chance": None if book is None else round(book, 4),
+        "priced": priced,
+        "fair_odds": fair,
+        "est_book_chance": None if priced or est_book is None else round(est_book, 4),
+        "est_odds": None if priced or est_book is None else fair_american(est_book),
         "edge": round(edge, 2),                # projection - line, in stat units
-        "edge_pct": round(edge_pts, 4),        # kept for sorting: same as edge_pts
+        "edge_pct": None if edge_pts is None else round(edge_pts, 4),   # kept for sorting
         "usual": round(usual_now, 2),
         "usual_games": n_base,
         "gap": round(gap, 2),
@@ -196,7 +219,25 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     }
 
 
-def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: float) -> dict:
+def emp_over(logs: pd.DataFrame, market: str, line: float, n: int = 40) -> float:
+    """Smoothed share of his last n games over `line`."""
+    vals = with_usual(logs, market)["stat"].tail(n)
+    return (float((vals > line).sum()) + 1) / (len(vals) + 2)
+
+
+def estimate_book(logs: pd.DataFrame, market: str, line: float, ladder: list[dict]) -> float | None:
+    """Chance DK would likely price `line` at: take the nearest line DK does offer and shift its implied
+    chance by how much his record changes between the two lines. None if DK offers nothing here."""
+    priced = [r for r in ladder if r.get("over_odds") is not None]
+    if not priced:
+        return None
+    near = min(priced, key=lambda r: abs(r["line"] - line))
+    p = implied_prob(near["over_odds"]) + emp_over(logs, market, line) - emp_over(logs, market, near["line"])
+    return min(max(p, 0.02), 0.98)
+
+
+def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: float | None,
+             est_book: float | None = None) -> dict:
     """Edge for one prop under one mismatch, using the scorer's similar_games hook if it has one."""
     cache = ctx.__dict__.setdefault("_edge_masks", {})
     logs = ctx.player_logs(player_id)
@@ -212,7 +253,7 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
                                           SIMILAR_LABEL.get(scorer.key, "games against the 10 teams weakest at defending this"))
         cache[key] = (set(logs.loc[mask.reindex(logs.index).fillna(False).astype(bool), "game_id"]), label)
     ids, label = cache[key]
-    return compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label)
+    return compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book)
 
 
 def meets(tier: str, minimum: str) -> bool:

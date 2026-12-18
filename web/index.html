@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/web/styles.css?v=singles1">
+  <link rel="stylesheet" href="/web/styles.css?v=browse2">
 </head>
 <body>
   <header class="topbar">
@@ -38,12 +38,12 @@
       </div>
     </section>
 
-    <aside class="panel summary" aria-label="Your request">
-      <h2>Your request</h2>
-      <dl id="summary" class="summary-list"></dl>
-      <button id="summary-build" class="btn btn-primary btn-block" type="button">Review &amp; build</button>
+    <aside class="panel slip" id="slip-panel" aria-label="My parlays">
+      <div id="slip"></div>
     </aside>
   </main>
+
+  <button id="slip-bar" class="slip-bar" type="button" hidden></button>
 
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
@@ -54,6 +54,6 @@
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
-  <script src="/web/app.js?v=singles1"></script>
+  <script src="/web/app.js?v=browse2"></script>
 </body>
 </html>

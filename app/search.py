@@ -13,7 +13,8 @@ from math import comb
 import numpy as np
 
 from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_DIFF_PCT, REC_MIN_HIT20, REC_MIN_ODDS, REC_MIN_TIER,
-                        REC_TOP_PICKS, SINGLES_MAX)
+                        REC_TOP_PICKS, SINGLES_MAX, BM_MIN_GAMES, BM_MIN_DIFF_PCT, BM_MIN_BEAT_RATE,
+                        BM_MAX, EDGE_SHRINK_GAMES)
 from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
 from app.mismatches import ORDER, Context
@@ -260,18 +261,54 @@ def top_picks(legs: list[dict], n: int) -> list[dict]:
     return out
 
 
+def _with_scores(l: dict) -> dict:
+    return {**l, "expected_roi": round(expected_roi(l), 4), "rec_score": round(rec_score(l), 4)}
+
+
 def singles(legs: list[dict], n: int = SINGLES_MAX) -> list[dict]:
-    """'Singles' mode: the highest-value straight bets, no parlays. Only picks that beat their price,
-    one line per player (his biggest edge), skipping stale or Questionable/Doubtful players.
-    Ranked by edge; the UI can re-sort by our chance or expected profit."""
-    pool = [l for l in legs if leg_edge(l) > 0 and not l.get("stale")
-            and l.get("injury_status") not in ("Questionable", "Doubtful")]
+    """Singles browse: one row per player + bet type (his best-edge line; the UI can move the line).
+    Every leg that passed the minimum-edge filter is eligible; injured/stale players stay, with badges."""
     out, seen = [], set()
-    for l in sorted(pool, key=lambda l: (-leg_edge(l), -((l.get("edge") or {}).get("our_chance") or 0))):
-        if l["player_id"] in seen:
+    for l in sorted(legs, key=lambda l: (-leg_edge(l), -((l.get("edge") or {}).get("our_chance") or 0))):
+        g = (l["player_id"], l["market"])
+        if g in seen:
             continue
-        seen.add(l["player_id"])
-        out.append({**l, "expected_roi": round(expected_roi(l), 4), "rec_score": round(rec_score(l), 4)})
+        seen.add(g)
+        out.append(_with_scores(l))
+        if len(out) == n:
+            break
+    return out
+
+
+def mismatch_proof(l: dict) -> float:
+    """How strongly the backtest shows a real matchup difference: the gap between his average vs these
+    teams and in other games (as a share of the line), discounted for small samples."""
+    e = l.get("edge") or {}
+    n = e.get("n_similar") or 0
+    return (e.get("matchup_diff_pct") or 0.0) * n / (n + EDGE_SHRINK_GAMES)
+
+
+def is_true_mismatch(l: dict) -> bool:
+    from app.edge import meets
+    e = l.get("edge") or {}
+    n = e.get("n_similar") or 0
+    return (leg_edge(l) > 0 and meets(l.get("edge_tier", "None"), "solid")
+            and not l.get("stale") and l.get("injury_status") not in ("Questionable", "Doubtful")
+            and n >= BM_MIN_GAMES
+            and (e.get("matchup_diff_pct") or 0) >= BM_MIN_DIFF_PCT
+            and (e.get("beats") or 0) / max(n, 1) >= BM_MIN_BEAT_RATE)
+
+
+def best_mismatches(legs: list[dict], n: int = BM_MAX) -> list[dict]:
+    """Best mismatches browse: singles where the backtest proves the matchup matters (is_true_mismatch),
+    one per player + bet type, strongest proof first."""
+    out, seen = [], set()
+    for l in sorted((l for l in legs if is_true_mismatch(l)), key=lambda l: (-mismatch_proof(l), -leg_edge(l))):
+        g = (l["player_id"], l["market"])
+        if g in seen:
+            continue
+        seen.add(g)
+        out.append({**_with_scores(l), "mismatch_proof": round(mismatch_proof(l), 4)})
         if len(out) == n:
             break
     return out
@@ -364,10 +401,12 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     """Full pipeline for /api/build. req keys as in the brief section 7, plus `mismatches: [...]`."""
     ctx = ctx or Context()
     keys = requested_mismatches(req)
-    legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
-                                  req.get("markets") or ALL_MARKETS, k=TOP_K,
+    all_legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
+                                  req.get("markets") or ALL_MARKETS, k=10_000,
                                   include_alt=bool(req.get("include_alt", True)),
                                   min_edge=req.get("min_edge") or DEFAULT_MIN_EDGE)
+    from app.legs import top_groups
+    legs = top_groups(all_legs, TOP_K)          # parlay search works on the best groups only (speed)
     if req.get("same_game_only") and legs:
         # pre-filter: only games that can supply at least 2 distinct players
         from collections import defaultdict
@@ -378,8 +417,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     mode = req.get("target_mode") or "targets"
     picks = []
     if mode == "singles":
-        parlays, picks = [], singles(legs)
-    elif mode in ("best_value", "safest", "recommended"):
+        mode = "recommended"                     # legacy: singles are now always returned below
+    if mode in ("best_value", "safest", "recommended"):
         parlays = best_value(legs, int(req.get("target_legs", 3)), bool(req.get("same_game_only")),
                              rank_by={"safest": "safest", "recommended": "recommended"}.get(mode, "edge"))
         if mode == "recommended":
@@ -406,13 +445,11 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         message = ("Not enough qualifying legs to combine "
                    f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
                    "Try more games, more bet types, or turn off same-game only.")
-    if mode == "singles" and diag.get("qualifying_legs"):
-        message = "" if picks else "No single picks beat their price tonight. Lower the minimum edge or add games."
     if mode == "recommended" and legs and not parlays and not picks:
         message = ("Nothing cleared the bar for today's best picks (a Solid edge at a price between "
                    f"{REC_MIN_ODDS} and +{REC_MAX_ODDS}). Try Best value, or add mismatches or games.")
     return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message,
-            "mode": mode, "top_picks": picks}
+            "mode": mode, "top_picks": picks, "singles": singles(all_legs), "best_mismatches": best_mismatches(all_legs)}
 
 
 # ---------------------------------------------------------------- CLI

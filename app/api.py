@@ -152,6 +152,49 @@ def leg(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line
     return leg_evidence(Context(_check_date(date)), player_id, market, line, mismatch, odds)
 
 
+_CTX: dict = {}
+
+
+def _ctx(date: str | None) -> Context:
+    """Reuse one Context per slate date for 2 minutes, so stepping a line up/down stays fast."""
+    key = date or "today"
+    hit = _CTX.get(key)
+    if hit and time.monotonic() - hit[0] < 120:
+        return hit[1]
+    ctx = Context(date)
+    _CTX[key] = (time.monotonic(), ctx)
+    return ctx
+
+
+@app.get("/api/line")
+def line(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line: float,
+         mismatch: MismatchKey, date: str | None = None) -> dict:
+    """Reprice one prop at any line: DK's price if it offers that line (main or alt), else no price,
+    plus our chance, the edge, hit rates and the matchup split at that line. `ladder` lists every
+    line DK offers for this player + bet type."""
+    from app.edge import edge_for, estimate_book
+    from app.hitrates import hit_rates
+    from app.mismatches import get
+    from app.search import expected_roi
+
+    ctx = _ctx(_check_date(date))
+    ids = [g["game_id"] for g in ctx.games]
+    rows = store.query(
+        f"SELECT line, over_odds, is_alt, prop_id, game_id FROM props WHERE player_id=? AND market=? "
+        f"AND game_id IN ({','.join('?' * len(ids)) or "''"}) ORDER BY line", (player_id, market, *ids))
+    ladder = [{"line": r["line"], "over_odds": r["over_odds"], "is_alt": bool(r["is_alt"])} for r in rows]
+    dk = next((r for r in rows if abs(r["line"] - line) < 1e-9), None)
+    odds = dk["over_odds"] if dk else None
+    est = None if dk else estimate_book(ctx.player_logs(player_id), market, line, ladder)
+    edge = edge_for(ctx, get(mismatch), player_id, market, line, odds, est)
+    hr = hit_rates(ctx.player_logs(player_id), market, line, today=ctx.date_et)
+    out = {"player_id": player_id, "market": market, "line": line, "over_odds": odds,
+           "is_alt": bool(dk["is_alt"]) if dk else False, "prop_id": dk["prop_id"] if dk else None,
+           "priced": dk is not None, "edge": edge, "edge_tier": edge["tier"], "ladder": ladder, **hr}
+    out["expected_roi"] = round(expected_roi(out), 4) if dk else None
+    return out
+
+
 @app.post("/api/refresh")
 def refresh(force: bool = False, date: str | None = None) -> dict:
     from app.refresh import refresh_all

@@ -18,7 +18,7 @@
     { key: "lineups", name: "Lineups" },
     { key: "odds", name: "DK lines" }
   ];
-  var STEPS = ["Slate", "Targets", "Mismatch", "Review"];
+  var STEPS = ["Slate", "Mismatch", "Browse"];
   var ODDS_PICKS = [200, 300, 500, 800, 1000];
   var SVGNS = "http://www.w3.org/2000/svg";
   var TIERS = ["Strong", "Solid", "Lean", "None"];
@@ -79,7 +79,17 @@
     mismatches: [],
     mismatchError: null,
     mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
-    picked: { pnr: true },    // mismatches the build will use (one or more)
+    picked: {},               // mismatches the build will use (one or more); all by default
+    browseTab: "mismatch",    // mismatch (best mismatches) | singles | parlays
+    browseMarket: "all",      // bet-type filter on the singles lists
+    singlesSort: "edge",
+    lineOverrides: {},        // "player|market" -> leg repriced at a line the user picked
+    lineLoading: {},
+    slips: [],                // my parlays: [{id, name, legs: [leg]}], saved per slate date in this browser
+    activeSlip: null,
+    addMenu: null,            // which "Add to…" menu is open
+    resultKey: null,          // request the current result was built for
+    errorKey: null,
     freshness: null,
     building: false,
     result: null,
@@ -272,6 +282,8 @@
     return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
   }
   function edgeWords(e) {
+    if (e && e.priced === false) return "No DK price at this line · we say " + fmtPct(e.our_chance) +
+      (e.est_odds != null ? ", DK would likely be about " + fmtOdds(e.est_odds) : "");
     if (!e || e.edge_pts == null) return "Edge not available";
     return "Edge " + signedPts(e.edge_pts) + " pts · we say " + fmtPct(e.our_chance) + ", price says " + fmtPct(e.book_chance);
   }
@@ -396,7 +408,7 @@
     }).catch(function (err) {
       state.slateError = err.message;
       loadHealth();
-    }).then(function () { state.slateLoading = false; render(); });
+    }).then(function () { state.slateLoading = false; loadSlips(); render(); });
   }
 
   function dateQuery(prefix) { return state.date ? prefix + "date=" + encodeURIComponent(state.date) : ""; }
@@ -430,6 +442,7 @@
     state.date = d.date;
     state.result = null;
     state.buildError = null;
+    state.lineOverrides = {};
     legCache = {};
     renderDateSwitch();
     if (!d.games) {
@@ -446,7 +459,7 @@
     return api("/api/mismatches").then(function (list) {
       state.mismatches = list || [];
       if (state.mismatches.length && !currentMismatch()) state.mismatch = state.mismatches[0].key;
-      if (!pickedMismatches().length && state.mismatches.length) state.picked[state.mismatch] = true;
+      if (!pickedMismatches().length) state.mismatches.forEach(function (m) { state.picked[m.key] = true; });
     }).catch(function (err) { state.mismatchError = err.message; }).then(render);
   }
 
@@ -455,7 +468,7 @@
     renderTabs();
     renderStep();
     renderNav();
-    renderSummary();
+    renderSlip();
     var d = $("slate-date");
     d.textContent = state.slateDate ? "Slate for " + fmtGameDate(state.slateDate) : "";
     renderDateSwitch();
@@ -499,7 +512,7 @@
 
   function renderStep() {
     var body = clear($("step-body"));
-    var fns = [stepSlate, stepTargets, stepMismatch, stepReview];
+    var fns = [stepSlate, stepMismatch, stepBrowse];
     body.appendChild(fns[state.step]());
   }
 
@@ -576,66 +589,6 @@
         h("button", { type: "button", class: "stepper-btn", "aria-label": "Increase " + aria, disabled: !canInc, onclick: inc }, "+")));
   }
 
-  function stepTargets() {
-    var wrap = h("div");
-    var best = state.mode !== "targets";
-    wrap.appendChild(section("What are you after?", null,
-      h("div", { class: "chips", role: "group", "aria-label": "Goal" },
-        chip("Today's best picks", state.mode === "recommended", function () { state.mode = "recommended"; render(); }),
-        chip("Hit my targets", state.mode === "targets", function () { state.mode = "targets"; render(); }),
-        chip("Best value (biggest edge)", state.mode === "best_value", function () { state.mode = "best_value"; render(); }),
-        chip("Safest (likeliest to hit)", state.mode === "safest", function () { state.mode = "safest"; render(); }),
-        chip("Singles (no parlays)", state.mode === "singles", function () { state.mode = "singles"; render(); })),
-      h("p", { class: "edge-help" }, state.mode === "recommended"
-        ? [h("b", null, "Today's best picks: "), "our recommended plays. Solid-or-better edges at everyday prices (no heavy favorites, no long shots), ranked by expected profit. You get a list of the top single picks plus parlays built from them. Just choose how many legs per parlay."]
-        : state.mode === "singles"
-        ? [h("b", null, "Singles: "), "no parlays. A straight list of the best individual bets tonight: every pick that beats its price, one line per player. Sort it by biggest edge, likeliest to hit, or expected profit."]
-        : state.mode === "safest"
-        ? [h("b", null, "Safest: "), "skip the odds and hit-rate targets. We take only picks that still beat their price, then stack the ones most likely to hit, likeliest first. Expect shorter odds and smaller payouts. Just choose how many legs."]
-        : best
-        ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. These often come at longer odds. Just choose how many legs."]
-        : [h("b", null, "Hit my targets: "), "set the odds, legs and hit rates you want; we find the parlays that come closest."])));
-    if (state.mode === "singles") { appendMinEdge(wrap); return wrap; }
-    if (best) {
-      wrap.appendChild(section("Legs per parlay", null, h("div", { class: "stepper-grid" },
-        stepper("Legs", [String(state.legs), h("small", null, " legs")],
-          function () { state.legs = Math.max(2, state.legs - 1); render(); },
-          function () { state.legs = Math.min(6, state.legs + 1); render(); },
-          state.legs > 2, state.legs < 6, "legs"))));
-      appendMinEdge(wrap);
-      return wrap;
-    }
-    wrap.appendChild(section("Target odds", "Quick picks, or fine-tune below.", h("div", { class: "chips" },
-      ODDS_PICKS.map(function (o) {
-        return chip(fmtOdds(o), state.targetOdds === o, function () { state.targetOdds = o; render(); });
-      }))));
-    var grid = h("div", { class: "stepper-grid" },
-      stepper("Target odds", fmtOdds(state.targetOdds),
-        function () { state.targetOdds = Math.max(100, state.targetOdds - 50); render(); },
-        function () { state.targetOdds = Math.min(10000, state.targetOdds + 50); render(); },
-        state.targetOdds > 100, state.targetOdds < 10000, "target odds"),
-      stepper("Legs", [String(state.legs), h("small", null, " legs")],
-        function () { state.legs = Math.max(2, state.legs - 1); render(); },
-        function () { state.legs = Math.min(6, state.legs + 1); render(); },
-        state.legs > 2, state.legs < 6, "legs"),
-      stepper("Hit rate · last 5", [String(state.l5), h("small", null, " / 5")],
-        function () { state.l5 = Math.max(0, state.l5 - 1); render(); },
-        function () { state.l5 = Math.min(5, state.l5 + 1); render(); },
-        state.l5 > 0, state.l5 < 5, "last 5 hit target"),
-      stepper("Hit rate · last 10", [String(state.l10), h("small", null, " / 10")],
-        function () { state.l10 = Math.max(0, state.l10 - 1); render(); },
-        function () { state.l10 = Math.min(10, state.l10 + 1); render(); },
-        state.l10 > 0, state.l10 < 10, "last 10 hit target"),
-      stepper("Hit rate · last 20", [String(state.l20), h("small", null, "%")],
-        function () { state.l20 = Math.max(0, state.l20 - 5); render(); },
-        function () { state.l20 = Math.min(100, state.l20 + 5); render(); },
-        state.l20 > 0, state.l20 < 100, "last 20 hit percentage"));
-    wrap.appendChild(section("Fine-tune", null, grid,
-      h("p", { class: "hint" }, "None of these is a hard cutoff; results are ranked by how close they get.")));
-    appendMinEdge(wrap);
-    return wrap;
-  }
-
   function appendMinEdge(wrap) {
     var opt = minEdgeOpt(state.minEdge);
     wrap.appendChild(section("Minimum edge",
@@ -680,6 +633,7 @@
     wrap.appendChild(section("Pick one or more mismatches",
       "Every leg must be justified by at least one of them: player strength × opponent weakness. Tap a card to add it; tap it again to remove it.",
       h("div", null, grid, tools)));
+    appendMinEdge(wrap);
     var mm = currentMismatch();
     if (mm) {
       var ov = marketOverlap();
@@ -701,118 +655,27 @@
   }
 
   // ------------------------------------------------------------------ step 4: review
-  function stepReview() {
-    var wrap = h("div");
-    var blocker = buildBlocker();
-    var btn = h("button", {
-      type: "button", class: "btn btn-primary btn-lg" + (state.building ? " busy" : ""),
-      disabled: !!blocker || state.building, onclick: doBuild
-    }, h("span", { class: "spinner", "aria-hidden": "true" }), state.building ? "Building…" :
-      state.mode === "singles" ? (state.result ? "Refresh picks" : "Find picks") : (state.result ? "Rebuild parlay" : "Build parlay"));
-    wrap.appendChild(h("div", { class: "build-row" }, btn,
-      blocker ? h("span", { class: "muted small" }, blocker) :
-        h("span", { class: "muted small" }, "Searches every combo of qualifying overs and ranks the 5 closest to your targets.")));
-
-    var res = h("div", { class: "results", "aria-live": "polite" });
-    wrap.appendChild(res);
-    if (state.building) {
-      res.appendChild(h("div", { class: "skeleton" }));
-      res.appendChild(h("div", { class: "skeleton" }));
-    } else if (state.buildError) {
-      res.appendChild(h("div", { class: "empty error" }, h("strong", null, "Build failed"), state.buildError));
-    } else if (!state.result) {
-      res.appendChild(h("div", { class: "empty" }, h("strong", null, "Ready when you are"),
-        "Check your request on the right, then hit Build parlay."));
-    } else if (state.result.mode === "singles" && (state.result.top_picks || []).length) {
-      res.appendChild(singlesBlock(state.result));
-    } else if (!state.result.parlays || !state.result.parlays.length) {
-      var dg = state.result.diagnostics || {};
-      var msg = state.result.message || "No parlays found.";
-      var edgeMsg = /edge/i.test(msg) && state.minEdge !== "any";
-      var diag = [];
-      if (dg.props_in_games != null) {
-        diag.push(dg.props_in_games + " props in your games");
-        if (dg.dropped_market) diag.push(dg.dropped_market + " outside the mismatch's bet types");
-        if (dg.dropped_no_mismatch) diag.push(dg.dropped_no_mismatch + " didn't fit a mismatch");
-        if (dg.dropped_edge) diag.push(dg.dropped_edge + " below your minimum edge");
-        if (dg.dropped_minutes_or_out) diag.push(dg.dropped_minutes_or_out + " low minutes / out");
-      }
-      res.appendChild(h("div", { class: "empty" },
-        h("strong", null, msg),
-        diag.length ? h("div", { class: "diag" }, diag.join(" · ")) : null,
-        edgeMsg ? h("div", { style: { marginTop: "12px" } }, h("button", {
-          type: "button", class: "btn", onclick: function () { setStep(1); }
-        }, "Change minimum edge (now: " + minEdgeOpt(state.minEdge).name + ")")) : null,
-        elapsedNode(state.result)));
-    } else {
-      var dg2 = state.result.diagnostics || {};
-      res.appendChild(h("div", { class: "results-meta" },
-        state.result.parlays.length + (state.mode === "targets" ? " closest parlay" : " parlay") + (state.result.parlays.length === 1 ? "" : "s") +
-        " from " + state.result.candidate_legs + " qualifying legs" +
-        (dg2.dropped_edge ? " (" + dg2.dropped_edge + " more cut for falling short of your minimum edge)" : ""),
-        elapsedNode(state.result, true)));
-      if ((state.result.top_picks || []).length) res.appendChild(topPicksBlock(state.result.top_picks));
-      res.appendChild(h("p", { class: "results-note" }, "Each player is used in only one parlay."));
-      state.result.parlays.forEach(function (p, i) { res.appendChild(parlayCard(p, i)); });
-      res.appendChild(h("p", { class: "muted small", style: { margin: 0 } }, "Tap any leg for a plain-English walk-through of its edge, its last 20 games and why it's a mismatch."));
-    }
-    return wrap;
-  }
-
-  // "Today's best picks": the top single plays, each tappable like a parlay leg
-  function topPicksBlock(picks) {
-    return h("section", { class: "top-picks", "aria-label": "Today's top picks" },
-      h("h3", null, "Today's top picks", h("span", { class: "muted small" }, " · singles, with our chance each one hits")),
-      h("div", { class: "legs" }, picks.map(function (p) {
-        var row = legRow(p);
-        var roi = p.expected_roi;
-        if (roi != null) row.querySelector(".leg-side").appendChild(
-          h("span", { class: "roi", title: "Expected profit per $1 bet, using our chance" }, "+" + Math.round(roi * 100) + "¢ per $1"));
-        return row;
-      })));
-  }
-
-  // "Singles" mode: straight bets only, re-sortable in the browser
-  var SINGLES_SORTS = [
-    { key: "edge", name: "Biggest edge", val: function (p) { return (p.edge || {}).edge_pts || 0; } },
-    { key: "chance", name: "Likeliest to hit", val: function (p) { return (p.edge || {}).our_chance || 0; } },
-    { key: "roi", name: "Expected profit", val: function (p) { return p.expected_roi || 0; } }
-  ];
-  function singlesBlock(r) {
-    var sort = SINGLES_SORTS.filter(function (o) { return o.key === state.singlesSort; })[0] || SINGLES_SORTS[0];
-    var picks = r.top_picks.slice().sort(function (a, b) { return sort.val(b) - sort.val(a); });
-    return h("section", { class: "top-picks singles", "aria-label": "Single picks" },
-      h("div", { class: "results-meta" }, picks.length + " single picks from " + r.candidate_legs + " qualifying legs, one per player", elapsedNode(r, true)),
-      h("div", { class: "chips", role: "group", "aria-label": "Sort singles" }, SINGLES_SORTS.map(function (o) {
-        return chip(o.name, o.key === sort.key, function () { state.singlesSort = o.key; render(); });
-      })),
-      h("div", { class: "legs" }, picks.map(function (p, i) {
-        var row = legRow(p);
-        row.querySelector(".leg-player").insertBefore(h("span", { class: "parlay-rank" }, "#" + (i + 1) + " "), row.querySelector(".leg-player").firstChild);
-        if (p.expected_roi != null) row.querySelector(".leg-side").appendChild(
-          h("span", { class: "roi", title: "Expected profit per $1 bet, using our chance" },
-            (p.expected_roi >= 0 ? "+" : "−") + Math.abs(Math.round(p.expected_roi * 100)) + "¢ per $1"));
-        return row;
-      })),
-      h("p", { class: "muted small", style: { margin: 0 } }, "Tap any pick for its last 20 games and a plain-English walk-through of the edge."));
-  }
-
   function elapsedNode(r, inline) {
     if (r.elapsed_s == null) return null;
     return h("span", { class: "muted small tabular", style: inline ? null : { display: "block", marginTop: "6px" } },
       (inline ? " · " : "") + "searched in " + fmtNum(r.elapsed_s, 2) + "s");
   }
 
+  function requestKey() { return JSON.stringify(buildRequest()); }
   function doBuild() {
     if (state.building || buildBlocker()) return;
+    var key = requestKey();
     state.building = true;
     state.buildError = null;
     render();
     api("/api/build", { method: "POST", body: buildRequest() }).then(function (r) {
       state.result = r;
+      state.resultKey = key;
+      state.errorKey = null;
       if (r.freshness) { state.freshness = r.freshness; renderFreshness(); }
     }).catch(function (err) {
-      state.buildError = err.message; state.result = null;
+      state.buildError = err.message;
+      state.errorKey = key;
     }).then(function () { state.building = false; render(); });
   }
 
@@ -867,7 +730,16 @@
           h("div", { class: "tile-target" }, "target " + fmtPct(hitTgt))),
         h("div", { class: "ring-wrap", title: "Closeness to your targets: 100 = perfect" },
           ring(p.closeness), h("div", { class: "tile-label" }, "Closeness"))),
-      h("div", { class: "legs" }, (p.legs || []).map(legRow)));
+      h("div", { class: "legs" }, (p.legs || []).map(function (l) {
+        var row = legRow(l);
+        row.appendChild(h("div", { class: "leg-actions", onclick: stopEv, onkeydown: stopEv }, h("span", { class: "spacer" }), addButton(l)));
+        makeDraggable(row, l);
+        return row;
+      })),
+      h("div", { class: "parlay-actions" },
+        h("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function () { addLegsToSlip(p.legs, null); } }, "+ Save as a new parlay"),
+        activeSlip() ? h("button", { type: "button", class: "btn btn-sm", onclick: function () { addLegsToSlip(p.legs, state.activeSlip); } },
+          "Add all legs to " + activeSlip().name) : null));
   }
 
   // The headline number on every parlay: our estimated chance that every leg hits.
@@ -928,7 +800,9 @@
       h("div", { class: "leg-side" },
         e && e.our_chance != null ? h("span", { class: "leg-chance", title: "Our estimated chance he goes over (the price implies " + fmtPct(e.book_chance) + ")" },
           fmtPct(e.our_chance), h("small", null, " to hit")) : null,
-        h("span", { class: "leg-odds" }, fmtOdds(leg.over_odds)),
+        leg.over_odds != null ? h("span", { class: "leg-odds" }, fmtOdds(leg.over_odds)) :
+          h("span", { class: "leg-odds none", title: "DraftKings doesn't offer this line" }, "No DK line",
+            e && e.est_odds != null ? h("small", null, " est. " + fmtOdds(e.est_odds)) : null),
         leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line (Over only)" }, "Alt line") : null,
         h("span", { class: "leg-open", "aria-hidden": "true" }, "Details ›")),
       h("div", { class: "leg-edge tier-edge-" + t.toLowerCase(), "aria-hidden": "true" },
@@ -937,7 +811,7 @@
           h("span", { class: "leg-edge-main" }, edgeWords(e)),
           e && e.n20 ? h("span", { class: "leg-proof" },
             h("b", null, "Over " + leg.line + " in " + e.hits20 + " of his last " + e.n20)) : null,
-          e && e.matchup_diff != null ? h("span", { class: "leg-proof" + (e.matchup_diff > 0 ? "" : " worse") },
+          e && e.matchup_diff != null ? h("span", { class: "leg-proof avg" + (e.matchup_diff > 0 ? "" : " worse") },
             "Averages " + fmtNum(e.avg_similar, 1) + " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") +
             " vs " + fmtNum(e.avg_other, 1) + " otherwise (" + (e.matchup_diff > 0 ? "+" : "") + fmtNum(e.matchup_diff, 1) + ")") : null,
           e ? h("span", { class: "leg-edge-bt" }, backtestWords(e),
@@ -965,41 +839,456 @@
   }
 
   // ------------------------------------------------------------------ summary panel
-  function renderSummary() {
-    var dl = clear($("summary"));
-    function row(k, v, warn) { dl.appendChild(h("dt", null, k)); dl.appendChild(h("dd", { class: warn ? "warn" : null }, v)); }
-    var ids = selectedGameIds();
-    var gamesText;
-    if (state.slateLoading && !state.games.length) gamesText = "loading…";
-    else if (!state.games.length) gamesText = "none tonight";
-    else if (!ids.length) gamesText = "none selected";
-    else if (ids.length === state.games.length) gamesText = "All " + ids.length + " games";
-    else gamesText = state.games.filter(function (g) { return state.selected[g.game_id]; })
-      .map(function (g) { return g.away + " @ " + g.home; }).join(", ");
-    row("Games", gamesText, !ids.length);
-    row("Legs from", state.sameGame ? "Same game only" : "Any selected game");
-    row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
-    var mk = selectedMarkets();
-    row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
-    row("Goal", { recommended: "Today's best picks", best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)", singles: "Singles (no parlays)" }[state.mode] || "Hit my targets");
-    if (state.mode === "targets") row("Target odds", fmtOdds(state.targetOdds));
-    if (state.mode !== "singles") row("Legs", String(state.legs));
-    if (state.mode === "targets") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
-    row("Minimum edge", minEdgeOpt(state.minEdge).name);
-    var mm = currentMismatch();
-    var ov = marketOverlap();
-    var picked = pickedMismatches();
-    row(picked.length > 1 ? "Mismatches (" + picked.length + ")" : "Mismatch",
-      picked.length ? picked.map(function (m) { return m.label; }).join(" · ") : "none selected",
-      !picked.length || (ov && !ov.length));
-    var b = $("summary-build");
-    if (state.step === STEPS.length - 1) {
-      b.textContent = state.building ? "Building…" : state.result ? "Rebuild parlay" : "Build parlay";
-      b.disabled = !!buildBlocker() || state.building;
-    } else {
-      b.textContent = "Review & build";
-      b.disabled = false;
+  // ------------------------------------------------------------------ step 3: browse
+  var BROWSE_TABS = [
+    { key: "mismatch", name: "Best mismatches", list: "best_mismatches" },
+    { key: "singles", name: "All singles", list: "singles" },
+    { key: "parlays", name: "Pre-made parlays", list: "parlays" }
+  ];
+  var GOALS = [
+    { key: "recommended", name: "Today's best picks", help: "Solid-or-better edges at everyday prices (−400 to +150) that keep clearing tonight's line." },
+    { key: "safest", name: "Safest", help: "Only picks that beat their price, stacked likeliest-first. Shorter odds, smaller payouts." },
+    { key: "best_value", name: "Best value", help: "The biggest edges over the price, best first. Often longer odds." },
+    { key: "targets", name: "Hit my targets", help: "Set the odds, legs and hit rates you want; we find the parlays that come closest." }
+  ];
+  var SINGLES_SORTS = [
+    { key: "edge", name: "Biggest edge", val: function (p) { return (p.edge || {}).edge_pts || 0; } },
+    { key: "chance", name: "Likeliest to hit", val: function (p) { return (p.edge || {}).our_chance || 0; } },
+    { key: "roi", name: "Expected profit", val: function (p) { return p.expected_roi || 0; } },
+    { key: "proof", name: "Biggest matchup gap", val: function (p) { return (p.edge || {}).matchup_diff_pct || 0; } }
+  ];
+
+  function stopEv(e) { e.stopPropagation(); }
+
+  function requestSummaryText() {
+    var ids = selectedGameIds(), mk = selectedMarkets(), mm = pickedMismatches();
+    return [
+      ids.length === state.games.length ? "All " + ids.length + " games" : ids.length + " of " + state.games.length + " games",
+      mm.length === state.mismatches.length ? "all " + mm.length + " mismatches" : mm.length + " mismatch" + (mm.length === 1 ? "" : "es"),
+      mk.length === MARKETS.length ? "all bet types" : mk.map(marketShort).join(", "),
+      state.includeAlt ? "main + alt lines" : "main lines",
+      "min edge: " + minEdgeOpt(state.minEdge).name.toLowerCase()
+    ].join(" · ");
+  }
+
+  function stepBrowse() {
+    var wrap = h("div", { class: "browse" });
+    var blocker = buildBlocker();
+    var stale = !state.result || state.resultKey !== requestKey();
+    if (!blocker && stale && !state.building && state.errorKey !== requestKey()) setTimeout(doBuild, 0);
+
+    wrap.appendChild(h("div", { class: "browse-head" },
+      h("div", { class: "muted small browse-req" }, requestSummaryText(), " · ",
+        h("button", { type: "button", class: "link-btn", onclick: function () { setStep(0); } }, "Change")),
+      h("button", {
+        type: "button", class: "btn btn-sm" + (state.building ? " busy" : ""), disabled: !!blocker || state.building, onclick: doBuild
+      }, h("span", { class: "spinner", "aria-hidden": "true" }), state.building ? "Loading…" : "Refresh picks")));
+    if (blocker) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, blocker))); return wrap; }
+
+    var r = state.result;
+    wrap.appendChild(h("div", { class: "seg", role: "tablist", "aria-label": "What to browse" }, BROWSE_TABS.map(function (t) {
+      var n = r && r[t.list] ? r[t.list].length : null;
+      return h("button", {
+        type: "button", role: "tab", class: "seg-btn", "aria-selected": String(state.browseTab === t.key),
+        onclick: function () { state.browseTab = t.key; render(); }
+      }, t.name, n != null ? h("span", { class: "seg-n" }, String(n)) : null);
+    })));
+
+    if (state.buildError) wrap.appendChild(h("div", { class: "empty error" }, h("strong", null, "Couldn't load picks"), state.buildError));
+    if (!r) {
+      if (state.building) { wrap.appendChild(h("div", { class: "skeleton" })); wrap.appendChild(h("div", { class: "skeleton" })); }
+      return wrap;
     }
+    var body = h("div", { class: "browse-body" + (state.building ? " updating" : "") });
+    wrap.appendChild(body);
+    if (state.browseTab === "parlays") body.appendChild(parlaysTab(r));
+    else body.appendChild(singlesTab(r, state.browseTab === "mismatch"));
+    return wrap;
+  }
+
+  function marketFilter(list) {
+    var present = {};
+    list.forEach(function (l) { present[l.market] = (present[l.market] || 0) + 1; });
+    var keys = MARKETS.filter(function (m) { return present[m.key]; });
+    if (state.browseMarket !== "all" && !present[state.browseMarket]) state.browseMarket = "all";
+    return h("div", { class: "chips chips-sm", role: "group", "aria-label": "Bet type" },
+      chip("All (" + list.length + ")", state.browseMarket === "all", function () { state.browseMarket = "all"; render(); }),
+      keys.map(function (m) {
+        return chip(m.short + " (" + present[m.key] + ")", state.browseMarket === m.key, function () { state.browseMarket = m.key; render(); });
+      }));
+  }
+
+  function singlesTab(r, proofOnly) {
+    var box = h("div");
+    var all = (proofOnly ? r.best_mismatches : r.singles) || [];
+    box.appendChild(h("p", { class: "edge-help" }, proofOnly
+      ? [h("b", null, "Best mismatches: "), "the backtest says the matchup really matters. In games like tonight he averages at least 8% of the line more than in his other games (4+ games), he cleared a line this far above his average in 60%+ of them, and the price still leaves a Solid edge. Biggest proven gap first."]
+      : [h("b", null, "All singles: "), "every pick that fits your mismatches, one row per player and bet type. Use − / + to move the line; the odds, our chance and hit rates update."]));
+    if (!all.length) {
+      box.appendChild(h("div", { class: "empty" }, h("strong", null, proofOnly ? "Nothing passed the backtest tonight" : "No singles found"),
+        proofOnly ? "Check All singles, or add mismatches or games." : (r.message || "Add mismatches or games, or lower the minimum edge.")));
+      return box;
+    }
+    box.appendChild(marketFilter(all));
+    var list = all.filter(function (l) { return state.browseMarket === "all" || l.market === state.browseMarket; });
+    if (!proofOnly) {
+      var sort = SINGLES_SORTS.filter(function (o) { return o.key === state.singlesSort; })[0] || SINGLES_SORTS[0];
+      box.appendChild(h("div", { class: "chips chips-sm", role: "group", "aria-label": "Sort" },
+        h("span", { class: "muted small" }, "Sort:"),
+        SINGLES_SORTS.map(function (o) { return chip(o.name, o.key === sort.key, function () { state.singlesSort = o.key; render(); }); })));
+      list = list.slice().sort(function (a, b) { return sort.val(b) - sort.val(a); });   // base line: rows don't jump while you step
+    }
+    box.appendChild(h("div", { class: "legs" }, list.map(function (l, i) { return browseRow(l, i, proofOnly); })));
+    box.appendChild(h("p", { class: "muted small", style: { margin: "10px 0 0" } },
+      "Tap a pick for its last 20 games and a plain-English walk-through. Drag it onto My parlays, or use + Add."));
+    return box;
+  }
+
+  function parlaysTab(r) {
+    var box = h("div");
+    var goal = GOALS.filter(function (g) { return g.key === state.mode; })[0] || GOALS[0];
+    box.appendChild(h("div", { class: "chips", role: "group", "aria-label": "Parlay style" },
+      GOALS.map(function (g) { return chip(g.name, state.mode === g.key, function () { state.mode = g.key; render(); }); })));
+    box.appendChild(h("p", { class: "edge-help" }, h("b", null, goal.name + ": "), goal.help));
+    var grid = h("div", { class: "stepper-grid" },
+      stepper("Legs", [String(state.legs), h("small", null, " legs")],
+        function () { state.legs = Math.max(2, state.legs - 1); render(); },
+        function () { state.legs = Math.min(6, state.legs + 1); render(); },
+        state.legs > 2, state.legs < 6, "legs"));
+    if (state.mode === "targets") {
+      grid.appendChild(stepper("Target odds", fmtOdds(state.targetOdds),
+        function () { state.targetOdds = Math.max(100, state.targetOdds - 50); render(); },
+        function () { state.targetOdds = Math.min(10000, state.targetOdds + 50); render(); },
+        state.targetOdds > 100, state.targetOdds < 10000, "target odds"));
+      grid.appendChild(stepper("Hit rate · last 10", [String(state.l10), h("small", null, " / 10")],
+        function () { state.l10 = Math.max(0, state.l10 - 1); render(); },
+        function () { state.l10 = Math.min(10, state.l10 + 1); render(); },
+        state.l10 > 0, state.l10 < 10, "last 10 hit target"));
+    }
+    box.appendChild(grid);
+    if (state.mode === "targets") box.appendChild(h("div", { class: "chips chips-sm" }, ODDS_PICKS.map(function (o) {
+      return chip(fmtOdds(o), state.targetOdds === o, function () { state.targetOdds = o; render(); });
+    })));
+    var ps = r.parlays || [];
+    if (!ps.length) {
+      box.appendChild(h("div", { class: "empty" }, h("strong", null, r.message || "No parlays found."), "Try another style, fewer legs, or more games."));
+      return box;
+    }
+    box.appendChild(h("p", { class: "results-note" }, "Each player is used in only one parlay. Save one to My parlays to edit it, or add single legs from it."));
+    ps.forEach(function (p, i) { box.appendChild(parlayCard(p, i)); });
+    return box;
+  }
+
+  // ------------------------------------------------------------------ singles rows with a line stepper
+  function legKey(l) { return l.player_id + "|" + l.market; }
+  function effLeg(base) { return state.lineOverrides[legKey(base)] || base; }
+
+  function proofBanner(leg) {
+    var e = leg.edge || {};
+    if (e.avg_similar == null || e.avg_other == null) return null;
+    var pct = e.avg_other > 0 ? Math.round((e.avg_similar / e.avg_other - 1) * 100) : null;
+    return h("div", { class: "proof" },
+      h("span", { class: "proof-tag" }, "Mismatch proof"),
+      h("span", null, "Averages ", h("b", null, fmtNum(e.avg_similar, 1)), " " + String(e.similar_label || "").replace(/^games\s+/, "") +
+        " vs ", h("b", null, fmtNum(e.avg_other, 1)), " otherwise" + (pct != null ? " (" + (pct > 0 ? "+" : "") + pct + "%)" : "") +
+        ". Cleared a line this far above his average in ", h("b", null, e.beats + " of " + e.n_similar), " of those games."));
+  }
+
+  function browseRow(base, i, proof) {
+    var leg = effLeg(base);
+    var k = legKey(base);
+    var row = legRow(leg);
+    row.classList.add("browse-row");
+    if (state.lineLoading[k]) row.classList.add("loading");
+    var player = row.querySelector(".leg-player");
+    player.insertBefore(h("span", { class: "rank" }, "#" + (i + 1)), player.firstChild);
+    if (proof) {
+      [".leg-proof.avg", ".leg-edge-bt"].forEach(function (sel) { var x = row.querySelector(sel); if (x) x.remove(); });
+      var pb = proofBanner(leg);
+      if (pb) row.insertBefore(pb, row.querySelector(".leg-edge"));
+    }
+    row.appendChild(h("div", { class: "leg-actions", onclick: stopEv, onkeydown: stopEv },
+      lineStepper(leg, function (d) { stepBrowseLine(base, d); }, state.lineLoading[k]),
+      leg !== base ? h("button", { type: "button", class: "link-btn", onclick: function () { delete state.lineOverrides[k]; render(); } },
+        "Back to " + base.line) : null,
+      h("span", { class: "spacer" }),
+      addButton(leg)));
+    makeDraggable(row, leg);
+    return row;
+  }
+
+  function lineStepper(leg, onStep, loading) {
+    return h("div", { class: "line-step", role: "group", "aria-label": "Line for " + (leg.player_name || "this pick") },
+      h("button", { type: "button", class: "ls-btn", "aria-label": "Lower the line", disabled: !!loading || leg.line <= 0.5,
+        onclick: function (e) { e.stopPropagation(); onStep(-1); } }, "−"),
+      h("span", { class: "ls-val", "aria-live": "polite" }, "O " + leg.line),
+      h("button", { type: "button", class: "ls-btn", "aria-label": "Raise the line", disabled: !!loading,
+        onclick: function (e) { e.stopPropagation(); onStep(1); } }, "+"));
+  }
+
+  /** Reprice a leg at a new line via /api/line. Resolves to the updated leg, or null on error. */
+  function repriceLine(leg, line, loadKey) {
+    line = Math.max(0.5, Math.round(line * 2) / 2);
+    state.lineLoading[loadKey] = true;
+    render();
+    var q = { player_id: leg.player_id, market: leg.market, line: line, mismatch: leg.mismatch };
+    if (state.date || state.slateDate) q.date = state.date || state.slateDate;
+    return api("/api/line?" + new URLSearchParams(q).toString()).then(function (res) {
+      var out = Object.assign({}, leg, res);
+      delete out.ladder;
+      out.mismatches = (leg.mismatches || []).map(function (j) {
+        return j.key === leg.mismatch ? Object.assign({}, j, { edge_tier: res.edge_tier }) : Object.assign({}, j, { edge_tier: null });
+      });
+      return out;
+    }).catch(function (err) {
+      showNotice([h("strong", null, "Couldn't reprice that line: "), err.message], true);
+      return null;
+    }).then(function (x) { delete state.lineLoading[loadKey]; return x; });
+  }
+
+  function stepBrowseLine(base, d) {
+    var k = legKey(base), cur = effLeg(base);
+    repriceLine(cur, cur.line + d, k).then(function (nl) {
+      if (nl) {
+        if (Math.abs(nl.line - base.line) < 1e-9) delete state.lineOverrides[k];
+        else state.lineOverrides[k] = nl;
+      }
+      render();
+    });
+  }
+
+  // ------------------------------------------------------------------ my parlays (the slip)
+  var dragLeg = null;
+
+  function slipStoreKey() { return "laybuilder.slips." + (state.date || state.slateDate || "today"); }
+  function loadSlips() {
+    try {
+      var d = JSON.parse(localStorage.getItem(slipStoreKey()) || "null");
+      state.slips = (d && d.slips) || [];
+      state.activeSlip = (d && d.active) || (state.slips[0] && state.slips[0].id) || null;
+    } catch (e) { state.slips = []; state.activeSlip = null; }
+  }
+  function saveSlips() {
+    try { localStorage.setItem(slipStoreKey(), JSON.stringify({ slips: state.slips, active: state.activeSlip })); } catch (e) { /* private window: keep in memory */ }
+  }
+  function slimLeg(l) {
+    var o = Object.assign({}, l);
+    ["player_metrics", "defense_metrics", "ladder", "notes"].forEach(function (k) { delete o[k]; });
+    return o;
+  }
+  function slipById(id) { return state.slips.filter(function (x) { return x.id === id; })[0] || null; }
+  function activeSlip() { return slipById(state.activeSlip); }
+  function createSlip() {
+    var n = 0;
+    state.slips.forEach(function (x) { var m = /^Parlay (\d+)$/.exec(x.name); if (m) n = Math.max(n, Number(m[1])); });
+    var sl = { id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: "Parlay " + (n + 1), legs: [] };
+    state.slips.push(sl);
+    state.activeSlip = sl.id;
+    return sl;
+  }
+  function findInSlip(sl, l) {
+    for (var i = 0; i < sl.legs.length; i++) if (sl.legs[i].player_id === l.player_id && sl.legs[i].market === l.market) return i;
+    return -1;
+  }
+  function putLeg(sl, leg) {
+    var i = findInSlip(sl, leg);
+    if (i >= 0) sl.legs[i] = slimLeg(leg); else sl.legs.push(slimLeg(leg));
+  }
+  function addToSlip(leg, slipId) {
+    var sl = slipById(slipId) || createSlip();
+    putLeg(sl, leg);
+    state.activeSlip = sl.id;
+    saveSlips();
+    flashSlip();
+    render();
+  }
+  function addLegsToSlip(legs, slipId) {
+    var sl = slipById(slipId) || createSlip();
+    (legs || []).forEach(function (l) { putLeg(sl, l); });
+    state.activeSlip = sl.id;
+    saveSlips();
+    flashSlip();
+    render();
+  }
+  function removeFromSlip(slipId, idx) {
+    var sl = slipById(slipId);
+    if (!sl) return;
+    sl.legs.splice(idx, 1);
+    saveSlips();
+    render();
+  }
+  function deleteSlip(id) {
+    state.slips = state.slips.filter(function (x) { return x.id !== id; });
+    if (state.activeSlip === id) state.activeSlip = state.slips.length ? state.slips[state.slips.length - 1].id : null;
+    saveSlips();
+    render();
+  }
+  function flashSlip() {
+    [$("slip-panel"), $("slip-bar")].forEach(function (el) {
+      if (!el) return;
+      el.classList.remove("pulse");
+      void el.offsetWidth;
+      el.classList.add("pulse");
+    });
+  }
+
+  function addButton(leg) {
+    var act = activeSlip();
+    var i = act ? findInSlip(act, leg) : -1;
+    var same = i >= 0 && act.legs[i].line === leg.line;
+    var k = "add|" + legKey(leg);
+    var label = same ? "✓ In " + act.name : i >= 0 ? "Use this line in " + act.name : "+ Add to " + (act ? act.name : "a new parlay");
+    return h("div", { class: "add-wrap" },
+      h("button", {
+        type: "button", class: "btn btn-sm " + (same ? "added" : "btn-primary"),
+        title: same ? "Click to remove it" : null,
+        onclick: function (e) { e.stopPropagation(); if (same) removeFromSlip(act.id, i); else addToSlip(leg, act ? act.id : null); }
+      }, label),
+      h("button", {
+        type: "button", class: "btn btn-sm add-more", "aria-label": "Choose which parlay", "aria-haspopup": "menu",
+        "aria-expanded": String(state.addMenu === k),
+        onclick: function (e) { e.stopPropagation(); state.addMenu = state.addMenu === k ? null : k; render(); }
+      }, "▾"),
+      state.addMenu === k ? h("div", { class: "add-menu", role: "menu" },
+        state.slips.map(function (sl) {
+          return h("button", { type: "button", role: "menuitem", onclick: function (e) { e.stopPropagation(); state.addMenu = null; addToSlip(leg, sl.id); } },
+            "Add to " + sl.name + " (" + sl.legs.length + " leg" + (sl.legs.length === 1 ? "" : "s") + ")");
+        }),
+        h("button", { type: "button", role: "menuitem", onclick: function (e) { e.stopPropagation(); state.addMenu = null; addToSlip(leg, null); } },
+          "+ Start a new parlay")) : null);
+  }
+
+  function makeDraggable(row, leg) {
+    row.setAttribute("draggable", "true");
+    row.addEventListener("dragstart", function (e) {
+      dragLeg = leg;
+      try { e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", leg.player_name || ""); } catch (x) { /* older browsers */ }
+      document.body.classList.add("dragging");
+    });
+    row.addEventListener("dragend", function () { dragLeg = null; document.body.classList.remove("dragging"); });
+  }
+  /** el accepts dropped picks; slipIdFn() says which parlay (null = start a new one). */
+  function dropTarget(el, slipIdFn) {
+    el.addEventListener("dragover", function (e) { if (dragLeg) { e.preventDefault(); el.classList.add("drop-over"); } });
+    el.addEventListener("dragleave", function () { el.classList.remove("drop-over"); });
+    el.addEventListener("drop", function (e) {
+      el.classList.remove("drop-over");
+      if (!dragLeg) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var leg = dragLeg;
+      dragLeg = null;
+      document.body.classList.remove("dragging");
+      addToSlip(leg, slipIdFn());
+    });
+  }
+
+  function decToAmerican(d) { return d >= 2 ? Math.round((d - 1) * 100) : Math.round(-100 / (d - 1)); }
+  function slipTotals(sl) {
+    var d = 1, our = 1, book = 1, est = false, players = {}, dupe = false, games = {};
+    sl.legs.forEach(function (l) {
+      var e = l.edge || {};
+      var o = l.over_odds;
+      if (o == null) { o = e.est_odds; est = true; }
+      if (o != null) d *= dec(o);
+      our *= e.our_chance || 0;
+      book *= e.book_chance != null ? e.book_chance : (e.est_book_chance || 0);
+      if (players[l.player_id]) dupe = true;
+      players[l.player_id] = true;
+      games[l.game_id] = true;
+    });
+    return { dec: d, american: decToAmerican(d), our: our, book: book, roi: our * d - 1, est: est, dupe: dupe,
+      oneGame: sl.legs.length > 1 && Object.keys(games).length === 1 };
+  }
+
+  function stepSlipLine(slipId, idx, d) {
+    var sl = slipById(slipId);
+    if (!sl || !sl.legs[idx]) return;
+    var l = sl.legs[idx];
+    repriceLine(l, l.line + d, "slip|" + slipId + "|" + idx).then(function (nl) {
+      if (nl && slipById(slipId) && sl.legs[idx] === l) { sl.legs[idx] = slimLeg(nl); saveSlips(); }
+      render();
+    });
+  }
+
+  function slipLegRow(sl, l, i) {
+    var e = l.edge || {};
+    var k = "slip|" + sl.id + "|" + i;
+    var open = function () { openDrawer(l); };
+    var row = h("div", { class: "slip-leg" + (state.lineLoading[k] ? " loading" : "") },
+      h("div", {
+        class: "slip-leg-main", role: "button", tabindex: "0", "aria-label": (l.player_name || "Leg") + " details", onclick: open,
+        onkeydown: function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } }
+      },
+        h("div", { class: "slip-leg-name" }, l.player_name || l.player_name_raw),
+        h("div", { class: "muted small" }, marketName(l.market) + " · " + l.team_abbr + " v " + l.opp_abbr)),
+      h("button", { type: "button", class: "icon-btn slip-x", "aria-label": "Remove " + (l.player_name || "leg"),
+        onclick: function () { removeFromSlip(sl.id, i); } }, "✕"),
+      h("div", { class: "slip-leg-ctrl" },
+        lineStepper(l, function (d) { stepSlipLine(sl.id, i, d); }, state.lineLoading[k]),
+        h("span", { class: "slip-odds" + (l.over_odds == null ? " est" : "") },
+          l.over_odds != null ? fmtOdds(l.over_odds) : "est. " + fmtOdds(e.est_odds)),
+        h("span", { class: "leg-chance sm", title: "Our estimated chance he goes over" }, fmtPct(e.our_chance))));
+    return row;
+  }
+
+  function renderSlip() {
+    var box = clear($("slip"));
+    var act = activeSlip();
+    box.appendChild(h("div", { class: "slip-head" },
+      h("h2", null, "My parlays"),
+      h("button", { type: "button", class: "btn btn-sm", onclick: function () { createSlip(); saveSlips(); render(); } }, "+ New parlay")));
+    if (state.slips.length) {
+      box.appendChild(h("div", { class: "slip-tabs", role: "tablist", "aria-label": "My parlays" }, state.slips.map(function (sl) {
+        var b = h("button", {
+          type: "button", role: "tab", class: "slip-tab", "aria-selected": String(sl.id === state.activeSlip),
+          onclick: function () { state.activeSlip = sl.id; saveSlips(); render(); }
+        }, sl.name, h("span", { class: "seg-n" }, String(sl.legs.length)));
+        dropTarget(b, function () { return sl.id; });
+        return b;
+      })));
+    }
+    if (!act) {
+      box.appendChild(h("div", { class: "slip-empty" }, h("strong", null, "Build your own parlay"),
+        "Tap + Add on any pick, drag a pick here, or save one of the pre-made parlays. You can keep several going at once."));
+      renderSlipBar(null);
+      return;
+    }
+    if (!act.legs.length) {
+      box.appendChild(h("div", { class: "slip-empty" }, "No legs yet. Tap + Add on a pick or drag one here."));
+    } else {
+      box.appendChild(h("div", { class: "slip-legs" }, act.legs.map(function (l, i) { return slipLegRow(act, l, i); })));
+      var t = slipTotals(act);
+      var good = t.our > t.book;
+      box.appendChild(h("div", { class: "slip-total" + (good ? " good" : "") },
+        h("div", { class: "chance-big" }, fmtPct(t.our)),
+        h("div", { class: "chance-words" },
+          h("strong", null, "Our chance all " + act.legs.length + " hit"),
+          h("span", { class: "muted small" }, (t.est ? "≈" : "") + fmtOdds(t.american) + " payout · price implies " + fmtPct(t.book)),
+          h("span", { class: "small " + (t.roi >= 0 ? "pos" : "neg") },
+            "Expected " + (t.roi >= 0 ? "+" : "−") + Math.abs(Math.round(t.roi * 100)) + "¢ per $1"))));
+      var warns = [];
+      if (t.est) warns.push("Some legs use lines DK doesn't offer, so the payout is our estimate.");
+      if (t.dupe) warns.push("Same player twice: those legs move together, so the real chance differs from this number.");
+      else if (t.oneGame) warns.push("All legs are from one game; DK's same-game price will differ.");
+      warns.push("Legs are treated as independent, so the chance is rough.");
+      box.appendChild(h("ul", { class: "slip-notes" }, warns.map(function (w) { return h("li", null, w); })));
+    }
+    box.appendChild(h("div", { class: "slip-foot" },
+      act.legs.length ? h("button", { type: "button", class: "link-btn", onclick: function () { act.legs = []; saveSlips(); render(); } }, "Clear legs") : null,
+      h("button", { type: "button", class: "link-btn danger", onclick: function () { deleteSlip(act.id); } }, "Delete " + act.name)));
+    renderSlipBar(act);
+  }
+
+  function renderSlipBar(act) {
+    var bar = $("slip-bar");
+    if (!bar) return;
+    if (!act || !act.legs.length) { bar.hidden = true; return; }
+    var t = slipTotals(act);
+    bar.hidden = false;
+    clear(bar);
+    append(bar, [h("span", null, h("b", null, act.name), " · " + act.legs.length + " leg" + (act.legs.length === 1 ? "" : "s") + " · " + (t.est ? "≈" : "") + fmtOdds(t.american)),
+      h("span", null, h("b", null, fmtPct(t.our)), " to hit ›")]);
   }
 
   // ------------------------------------------------------------------ drill-down drawer
@@ -1020,6 +1309,7 @@
     var token = ++drawerToken;
     var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
     if (leg.over_odds != null) q.odds = leg.over_odds;
+    else if (leg.edge && leg.edge.est_odds != null) q.odds = leg.edge.est_odds;
     if (state.date || state.slateDate) q.date = state.date || state.slateDate;
     var p = legCache[key] ? Promise.resolve(legCache[key]) : api("/api/leg?" + new URLSearchParams(q).toString());
     p.then(function (data) {
@@ -1373,10 +1663,9 @@
   function init() {
     $("back-btn").addEventListener("click", function () { setStep(state.step - 1); });
     $("next-btn").addEventListener("click", function () { setStep(state.step + 1); });
-    $("summary-build").addEventListener("click", function () {
-      if (state.step !== STEPS.length - 1) setStep(STEPS.length - 1);
-      else doBuild();
-    });
+    dropTarget($("slip-panel"), function () { return state.activeSlip; });
+    $("slip-bar").addEventListener("click", function () { $("slip-panel").scrollIntoView({ behavior: "smooth", block: "start" }); });
+    document.addEventListener("click", function () { if (state.addMenu) { state.addMenu = null; render(); } });
     $("refresh-btn").addEventListener("click", doRefresh);
     $("drawer-close").addEventListener("click", closeDrawer);
     $("drawer-backdrop").addEventListener("click", closeDrawer);

@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from app.edge import compute_edge, implied_prob, meets, tier_for, with_usual
+from app.edge import compute_edge, fair_american, implied_prob, meets, tier_for, with_usual
 
 
 def _logs(points, opps=None):
@@ -79,3 +79,16 @@ def test_last20_hits_at_the_line_raise_our_chance():
     cold = [25, 18] * 10       # half the time
     opps = ["SIM", "X"] * 10
     assert compute_edge(_logs(hot, opps), **base)["our_chance"] > compute_edge(_logs(cold, opps), **base)["our_chance"]
+
+
+def test_unpriced_line_still_gets_our_chance_and_fair_odds():
+    pts = [25, 18] * 10
+    opps = ["SIM", "X"] * 10
+    e = compute_edge(_logs(pts, opps), "pts", 20.5, None, lambda df: df["opp_abbr"] == "SIM", "sim games")
+    assert e["priced"] is False and e["edge_pts"] is None and e["tier"] == "None"
+    assert 0 < e["our_chance"] < 1 and e["fair_odds"] == fair_american(e["our_chance"])
+    assert "doesn't offer" in e["summary"][-1]
+
+
+def test_fair_american():
+    assert fair_american(0.5) == -100 and fair_american(0.75) == -300 and fair_american(0.25) == 300
