@@ -472,3 +472,9 @@ table.splits td:first-child { min-width: 150px; }
 .date-chip:hover { border-color: #3a4150; }
 .date-chip.on { background: var(--sel-bg); border-color: var(--sel-border); color: var(--sel-text); }
 .date-chip.on span { color: var(--sel-text); opacity: .85; }
+
+/* --- today's best picks --- */
+.top-picks { border: 1px solid var(--sel-border); border-radius: 14px; background: var(--card); padding: 12px 12px 4px; margin-bottom: 14px; }
+.top-picks h3 { margin: 0 0 6px; font-family: "Space Grotesk", sans-serif; font-size: 16px; }
+.roi { font-size: 11px; color: #34D399; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.why-bet { margin: 6px 0 8px; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; }

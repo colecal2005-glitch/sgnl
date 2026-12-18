@@ -115,7 +115,7 @@ class BuildReq(BaseModel):
     min_edge: Literal["any", "lean", "solid", "strong"] = "lean"   # edge filter vs tonight's price
     # "targets" = closest to odds/legs/hit targets; "best_value" = stack the biggest edges;
     # "safest" = likeliest legs that still beat their price (odds/hit targets ignored in both)
-    target_mode: Literal["targets", "best_value", "safest"] = "targets"
+    target_mode: Literal["recommended", "targets", "best_value", "safest"] = "targets"
     date: str | None = None           # slate date YYYY-MM-DD (US/Eastern); default today
     markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
         default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])

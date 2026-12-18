@@ -39,6 +39,20 @@ from app.hitrates import STAT_COL
 
 STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast"}
 TIERS = ("None", "Lean", "Solid", "Strong")
+
+# What "games like tonight" means for each mismatch, in plain words (the 10 teams = top third of 30).
+SIMILAR_LABEL = {
+    "pnr": "games against the 10 teams that see the most pick-and-rolls",
+    "roll": "games against the 10 teams that give up the most rolls to the rim",
+    "rim": "games against the 10 teams that allow the most shots at the rim and free throws",
+    "three": "games against the 10 teams that let opponents shoot the most threes",
+    "reb": "games against the 10 weakest rebounding teams",
+    "pace": "games against the 10 fastest-paced teams",
+    "playmaker": "games against the 10 teams that allow the most assists",
+    "iso": "games against the 10 teams that face the most one-on-one plays",
+    "transition": "games against the 10 teams that allow the most fast breaks",
+    "post": "games against the 10 teams that face the most post-ups",
+}
 TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 FRIENDLY_THIRD = 2 / 3
 
@@ -82,7 +96,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     stat = STAT_NAME[market]
     if df.empty:
         return {"tier": "None", "edge": None, "edge_pct": None, "edge_pts": None, "n_similar": 0,
-                "summary": ["Not enough games to judge this one."]}
+                "summary": ["Not enough games to judge this one."], "verdict": "No edge: not enough games."}
     recent = df["stat"].tail(BASELINE_GAMES)
     usual_now = float(recent.mean())
     n_base = len(recent)
@@ -104,43 +118,24 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
     edge_pts = our - book
     tier = tier_for(edge_pts, n)
 
-    # ---------- plain-English walk-through (the UI shows these lines as-is)
+    # ---------- plain English, three lines (the UI shows these as-is)
     above = "above" if gap > 0 else "below"
-    s = [
-        f"Tonight's line is over {line:g} {stat}.",
-        f"Over his last {n_base} games he's averaged {usual_now:.1f}, so the book set the line "
-        f"{abs(gap):.1f} {above} what he usually does."
-        + (" That means he has to beat his usual to cash this." if gap > 0 else
-           " He can cash it with a normal night."),
-    ]
-    if n:
-        s.append(f"In {n} past game{'s' if n != 1 else ''} that looked like tonight ({similar_label}), "
-                 f"he {'beat' if raw_lift >= 0 else 'fell short of'} his usual by {abs(raw_lift):.1f} {stat} on average.")
-        if n < EDGE_MIN_SAMPLE + 3:
-            s.append(f"That's a small sample, so we only count {n}/{n + EDGE_SHRINK_GAMES} of it: "
-                     f"a matchup boost of {lift:+.1f}.")
-        s.append(f"Our projection: {usual_now:.1f} (his usual) {lift:+.1f} (matchup) = {projection:.1f}, "
-                 f"which is {abs(edge):.1f} {'over' if edge >= 0 else 'under'} the line.")
-        s.append(f"Backtest: in those {n} games he cleared a line set this far from his usual "
-                 f"{beats} time{'s' if beats != 1 else ''} ({beats / n:.0%}). "
-                 f"Across all his games it's {beats_all} of {len(allg)} ({beats_all / max(len(allg), 1):.0%}).")
-        s.append(f"We don't trust {n} games on their own, so we blend in his all-games rate and give the "
-                 f"sportsbook's price a vote too. That gives our estimate: {our:.0%}.")
-    else:
-        s.append(f"He hasn't had a game this season that looked like tonight ({similar_label}), "
-                 "so there's no matchup boost to count.")
-        s.append(f"Our projection is just his usual, {usual_now:.1f}, which is "
-                 f"{abs(edge):.1f} {'over' if edge >= 0 else 'under'} the line.")
     odds_txt = f"{int(over_odds):+d}"
-    s.append(f"The price ({odds_txt}) says he cashes this {book:.0%} of the time. "
-             f"Our estimate is {our:.0%}. The difference, {edge_pts * 100:+.0f} points, is the edge.")
+    s = [f"The line ({line:g} {stat}) is {abs(gap):.1f} {above} his {n_base}-game average ({usual_now:.1f})."]
+    if n:
+        s.append(f"In {similar_label} this season, he cleared a line that far {above} his average "
+                 f"{beats} of {n} times" + (" (small sample)." if n < EDGE_MIN_SAMPLE else "."))
+    else:
+        s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
+                 f"{beats_all} of {len(allg)}.")
+    s.append(f"We give him a {our:.0%} chance; the {odds_txt} price implies {book:.0%}. "
+             f"Edge: {edge_pts * 100:+.0f} points.")
     verdict = {
-        "Strong": "Strong edge: he has cleared this kind of line in matchups like this far more often than the price assumes.",
-        "Solid": "Solid edge: the matchup history beats the price by a fair margin.",
-        "Lean": "Slight lean: a small edge over the price, or one built on only a few games.",
-        "None": "No edge: the price already accounts for this matchup (or more).",
+        "Strong": "Strong edge: he beats this price by a wide margin.",
+        "Solid": "Solid edge: he beats this price by a fair margin.",
+        "Lean": "Slight edge: a small one, or built on few games.",
+        "None": "No edge: the price already covers this matchup.",
     }[tier]
-    s.append(verdict)
 
     return {
         "tier": tier,
@@ -164,6 +159,9 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float,
         "similar_label": similar_label,
         "small_sample": n < EDGE_MIN_SAMPLE,
         "summary": s,
+        "verdict": verdict,
+        "how": ("His average is his last 10 games. Our chance blends that record with his full-season "
+                "record and the sportsbook's own price, so a few lucky games can't swing it much."),
         "similar_game_ids": list(sim["game_id"]) if "game_id" in sim else [],
     }
 
@@ -181,7 +179,7 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
             if scorer.key not in dcache:
                 dcache[scorer.key] = scorer.defense_pcts(ctx)
             mask, label = default_similar(dcache[scorer.key], logs,
-                                          "against the 10 teams most open to this kind of matchup")
+                                          SIMILAR_LABEL.get(scorer.key, "games against the 10 teams weakest at defending this"))
         cache[key] = (set(logs.loc[mask.reindex(logs.index).fillna(False).astype(bool), "game_id"]), label)
     ids, label = cache[key]
     return compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label)

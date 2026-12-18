@@ -51,6 +51,13 @@ DEFAULT_MIN_EDGE = "lean"         # filter: any | lean (projection over line) | 
 EDGE_TARGET_PTS = 0.08            # search prefers legs whose edge is >= this many points...
 W_EDGE = 2.0                      # ...weighted like this in the closeness distance
 
+# --- "Today's best picks" (recommended mode) ---
+REC_MIN_ODDS = -250               # no heavy favorites (little profit)...
+REC_MAX_ODDS = 150                # ...and no long shots
+REC_MIN_CHANCE = 0.45             # our chance of the leg hitting
+REC_MIN_TIER = "solid"            # edge tier floor
+REC_TOP_PICKS = 10                # singles listed above the parlays
+
 # --- search ---
 TOP_K = 40                        # candidate (player, market) groups kept; each may hold several lines
 W_ODDS = 1.0

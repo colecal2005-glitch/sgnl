@@ -62,7 +62,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
 
     splits = [
         _split(logs, col, line, "All games this season"),
-        _split(sim, col, line, f"Games like tonight ({edge.get('similar_label', 'similar games')})"),
+        {**_split(sim, col, line, (edge.get("similar_label") or "similar games").capitalize()), "similar": True},
         _split(other, col, line, "All other games"),
     ]
     if opp:

@@ -153,3 +153,17 @@ def test_safest_ranks_by_our_chance_and_requires_edge():
         l["edge"]["our_chance"] = chance[l["player_id"]]
     res = best_value(legs, 2, rank_by="safest")
     assert [[l["player_id"] for l in p["legs"]] for p in res] == [[1, 3], [5, 2]]   # 4 has no edge
+
+
+def test_recommended_keeps_everyday_prices_and_ranks_by_profit():
+    from app.search import best_value, top_picks
+    legs = [_leg(1, "a", -110), _leg(2, "a", 600), _leg(3, "a", -400), _leg(4, "a", 120), _leg(5, "a", -150)]
+    chance = {1: .62, 2: .30, 3: .90, 4: .52, 5: .66}
+    for l in legs:
+        l["edge"]["our_chance"] = chance[l["player_id"]]
+        l["edge_tier"] = "Strong"
+    picks = top_picks(legs, 10)
+    assert [p["player_id"] for p in picks] == [1, 4, 5]          # +600 and -400 excluded; ranked by EV
+    assert all(p["expected_roi"] > 0 for p in picks)
+    res = best_value(legs, 2, rank_by="recommended")
+    assert [l["player_id"] for l in res[0]["legs"]] == [1, 4]

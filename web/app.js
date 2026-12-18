@@ -34,12 +34,12 @@
     line: ["Line", "The number the sportsbook picks. An “over 6.5 rebounds” bet wins if he gets 7 or more."],
     usual: ["His usual", "His average for this stat over his last 10 games. It's our stand-in for where a line would normally sit."],
     edge: ["Edge", "Our estimated chance he goes over, minus the chance the price implies. +9 points means we think it hits 9% more often than the price assumes."],
-    backtest: ["Backtest", "Going back through his past games like tonight and checking how often he would have cleared a line set this far from his usual."],
+    backtest: ["Backtest", "Checking his past games in the same situation: how often he cleared a line set as far from his average as tonight's."],
     price: ["Price / implied chance", "The odds (e.g. −160) turned into a percentage. −160 means you risk 160 to win 100, which only breaks even if it hits about 62% of the time."],
     percentile: ["Percentile", "Where he ranks against everyone else. 90th percentile means better than 90% of players (or teams)."],
     alt: ["Alt line", "A DraftKings alternate line: a lower number at shorter odds or a higher one at longer odds than the main line."],
     sample: ["Sample size", "How many games a number is based on. Under about 5 games, results swing a lot, so treat them with care."],
-    similar: ["Games like tonight", "Past games against opponents that match tonight's on this mismatch (for example, the 10 fastest-paced teams)."]
+    similar: ["Similar games", "Past games in the same situation as tonight, spelled out on each pick: e.g. games against the 10 fastest-paced teams, or games without an injured teammate."]
   };
   var JARGON = [
     { re: /reb%|rebound %|oreb%/i, term: "REB%", def: "Rebound percentage: the share of available missed shots a player or team grabs while on the floor." },
@@ -75,7 +75,7 @@
     minEdge: "lean",       // any | lean | solid | strong
     date: null,            // slate date YYYY-MM-DD; null = today (server decides)
     dates: [],             // [{date, label: Today|Tomorrow, games, props}]
-    mode: "targets",       // targets = closest to odds/legs/hit targets; best_value = biggest edges
+    mode: "recommended",   // recommended (Today's best picks) | targets = closest to odds/legs/hit targets; best_value = biggest edges
     mismatches: [],
     mismatchError: null,
     mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
@@ -277,8 +277,9 @@
   }
   function backtestWords(e) {
     if (!e) return null;
-    if (!e.n_similar) return "No games like tonight yet this season";
-    return "Cleared " + e.beats + " of " + e.n_similar + " game" + (e.n_similar === 1 ? "" : "s") + " like tonight";
+    var what = String(e.similar_label || "similar games").replace(/^games\s+/, "");
+    if (!e.n_similar) return "No games " + what + " yet this season";
+    return "Cleared " + e.beats + " of " + e.n_similar + " " + what;
   }
   /** A word with a "?" button that reveals its plain definition inline (keyboard + touch friendly). */
   function explainBtn(term, def) {
@@ -580,10 +581,13 @@
     var best = state.mode !== "targets";
     wrap.appendChild(section("What are you after?", null,
       h("div", { class: "chips", role: "group", "aria-label": "Goal" },
-        chip("Hit my targets", !best, function () { state.mode = "targets"; render(); }),
+        chip("Today's best picks", state.mode === "recommended", function () { state.mode = "recommended"; render(); }),
+        chip("Hit my targets", state.mode === "targets", function () { state.mode = "targets"; render(); }),
         chip("Best value (biggest edge)", state.mode === "best_value", function () { state.mode = "best_value"; render(); }),
         chip("Safest (likeliest to hit)", state.mode === "safest", function () { state.mode = "safest"; render(); })),
-      h("p", { class: "edge-help" }, state.mode === "safest"
+      h("p", { class: "edge-help" }, state.mode === "recommended"
+        ? [h("b", null, "Today's best picks: "), "our recommended plays. Solid-or-better edges at everyday prices (no heavy favorites, no long shots), ranked by expected profit. You get a list of the top single picks plus parlays built from them. Just choose how many legs per parlay."]
+        : state.mode === "safest"
         ? [h("b", null, "Safest: "), "skip the odds and hit-rate targets. We take only picks that still beat their price, then stack the ones most likely to hit, likeliest first. Expect shorter odds and smaller payouts. Just choose how many legs."]
         : best
         ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. These often come at longer odds. Just choose how many legs."]
@@ -631,7 +635,7 @@
   function appendMinEdge(wrap) {
     var opt = minEdgeOpt(state.minEdge);
     wrap.appendChild(section("Minimum edge",
-      "The edge compares how often he's cleared lines like this in games like tonight with the chance the sportsbook's price implies. This is a hard filter: legs below it are left out.",
+      "The edge is our chance of the pick hitting minus the chance the sportsbook's price implies. This is a hard filter: picks below it are left out.",
       h("div", { class: "chips", role: "group", "aria-label": "Minimum edge" }, MIN_EDGE.map(function (o) {
         return chip(o.name, state.minEdge === o.key, function () { state.minEdge = o.key; render(); });
       })),
@@ -736,15 +740,29 @@
     } else {
       var dg2 = state.result.diagnostics || {};
       res.appendChild(h("div", { class: "results-meta" },
-        state.result.parlays.length + " closest parlay" + (state.result.parlays.length === 1 ? "" : "s") +
+        state.result.parlays.length + (state.mode === "targets" ? " closest parlay" : " parlay") + (state.result.parlays.length === 1 ? "" : "s") +
         " from " + state.result.candidate_legs + " qualifying legs" +
         (dg2.dropped_edge ? " (" + dg2.dropped_edge + " more cut for falling short of your minimum edge)" : ""),
         elapsedNode(state.result, true)));
+      if ((state.result.top_picks || []).length) res.appendChild(topPicksBlock(state.result.top_picks));
       res.appendChild(h("p", { class: "results-note" }, "Each player is used in only one parlay."));
       state.result.parlays.forEach(function (p, i) { res.appendChild(parlayCard(p, i)); });
       res.appendChild(h("p", { class: "muted small", style: { margin: 0 } }, "Tap any leg for a plain-English walk-through of its edge, its last 20 games and why it's a mismatch."));
     }
     return wrap;
+  }
+
+  // "Today's best picks": the top single plays, each tappable like a parlay leg
+  function topPicksBlock(picks) {
+    return h("section", { class: "top-picks", "aria-label": "Today's top picks" },
+      h("h3", null, "Today's top picks", h("span", { class: "muted small" }, " · singles, best expected profit first")),
+      h("div", { class: "legs" }, picks.map(function (p) {
+        var row = legRow(p);
+        var roi = p.expected_roi;
+        if (roi != null) row.querySelector(".leg-side").appendChild(
+          h("span", { class: "roi", title: "Expected profit per $1 bet, using our chance" }, "+" + Math.round(roi * 100) + "¢ per $1"));
+        return row;
+      })));
   }
 
   function elapsedNode(r, inline) {
@@ -909,7 +927,7 @@
     row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
     var mk = selectedMarkets();
     row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
-    row("Goal", { best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)" }[state.mode] || "Hit my targets");
+    row("Goal", { recommended: "Today's best picks", best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)" }[state.mode] || "Hit my targets");
     if (state.mode === "targets") row("Target odds", fmtOdds(state.targetOdds));
     row("Legs", String(state.legs));
     if (state.mode === "targets") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
@@ -1016,7 +1034,7 @@
     if (!e || e.edge_pts == null || e.our_chance == null) {
       sec.appendChild(h("div", { class: "hero-top" }, tierBadge("None", true)));
       sec.appendChild(h("p", { class: "hero-verdict" },
-        (e && e.summary && e.summary.length ? e.summary[e.summary.length - 1] : "We couldn't work out an edge for this one.")));
+        (e && e.verdict) || "We couldn't work out an edge for this one."));
       return sec;
     }
     var t = tierOf(e);
@@ -1024,21 +1042,14 @@
     var odds = d.over_odds != null ? d.over_odds : leg.over_odds;
     sec.className += " hero-" + t.toLowerCase();
     sec.appendChild(h("div", { class: "hero-top" }, tierBadge(t, true),
-      e.small_sample ? h("span", { class: "badge warn", title: "Few past games like tonight" }, "small sample") : null));
-    sec.appendChild(h("p", { class: "hero-verdict" }, sum.length ? sum[sum.length - 1] : tierName(t)));
+      e.small_sample ? h("span", { class: "badge warn", title: "Only a few past games to go on" }, "small sample") : null));
+    sec.appendChild(h("p", { class: "hero-verdict" }, e.verdict || tierName(t)));
     sec.appendChild(h("div", { class: "chance-bars" },
       chanceBar("The price says", "(" + fmtOdds(odds) + ")", e.book_chance, "#9AA3B2"),
-      chanceBar("We estimate", "(games like tonight + his usual + the price)", e.our_chance, TIER_COLOR[t])));
-    var pos = e.edge_pts > 0;
+      chanceBar("We say", "", e.our_chance, TIER_COLOR[t])));
     sec.appendChild(h("p", { class: "hero-edge" },
       h("span", { class: "hero-edge-num", style: { color: TIER_COLOR[t] } }, signedPts(e.edge_pts) + " pts"),
-      h("span", null, pos
-        ? "We think this over hits " + fmtPct(e.our_chance) + " of the time. At " + fmtOdds(odds) +
-          " it only needs to hit " + fmtPct(e.book_chance) + " to break even. The difference is the edge."
-        : "The price already expects this over to hit " + fmtPct(e.book_chance) + " of the time, which is at least as often as we do.")));
-    var bt = backtestWords(e);
-    if (bt) sec.appendChild(h("p", { class: "hero-bt" }, h("b", null, "Backtest: "), bt +
-      (e.n_similar ? " (" + fmtPct(e.beat_rate) + "). Across all his games: " + e.beats_all + " of " + e.n_all + "." : ".")));
+      h("span", null, e.edge_pts > 0 ? "edge: our chance minus the price's" : "no edge over the price")));
     return sec;
   }
 
@@ -1052,16 +1063,17 @@
       h("span", { class: "chance-val" }, fmtPct(frac)));
   }
 
-  // --- 2. how we got there (the server's plain-English walk-through, as-is)
+  // --- 2. why it's a good bet: three short lines from the server, plus one line on the method
   function stepsSection(d) {
     var e = d.edge || {};
-    var sum = (e.summary || []).slice(0, -1);
-    var sec = h("section", { class: "d-section" }, h("h3", null, "How we got there"));
+    var sum = e.summary || [];
+    var sec = h("section", { class: "d-section" }, h("h3", null, e.edge_pts > 0 ? "Why it's a good bet" : "Why we'd pass"));
     if (!sum.length) {
-      sec.appendChild(h("p", { class: "muted" }, "Not enough games to walk through this one."));
+      sec.appendChild(h("p", { class: "muted" }, "Not enough games to judge this one."));
       return sec;
     }
-    sec.appendChild(h("ol", { class: "steps" }, sum.map(function (line) { return h("li", null, line); })));
+    sec.appendChild(h("ul", { class: "why-bet" }, sum.map(function (line) { return h("li", null, line); })));
+    if (e.how) sec.appendChild(h("p", { class: "muted small" }, e.how));
     return sec;
   }
 
@@ -1150,25 +1162,25 @@
       h("div", { class: "chart-legend" },
         h("span", null, h("i", { class: "swatch", style: { background: "#34D399" } }), "Went over"),
         h("span", null, h("i", { class: "swatch", style: { background: "#6B3A3F" } }), "Stayed under"),
-        h("span", null, h("i", { class: "swatch sim" }), "Game like tonight"),
+        h("span", null, h("i", { class: "swatch sim" }), "Similar game"),
         h("span", null, h("i", { class: "swatch", style: { background: "#F59E0B", height: "2px", verticalAlign: "3px" } }), "Tonight's line (" + line + ")"),
         h("span", null, h("i", { class: "swatch", style: { background: "#E8EAED", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in"))));
     sec.appendChild(h("p", { class: "caption" },
-      "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are games against teams like tonight's opponent" +
+      "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are " + String((d.edge && d.edge.similar_label) || "similar games").replace(/^games/, "games") +
       (sims.length ? ": he went over " + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
       " The small white tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
       var over = g.value != null && g.value > line;
       return h("tr", { class: g.similar ? "sim-row" : null },
         h("td", null, fmtGameDate(g.game_date)),
-        h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Game like tonight", "aria-label": "game like tonight" }, "●") : null),
+        h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Similar game", "aria-label": "similar game" }, "●") : null),
         h("td", { class: "r" }, fmtNum(g.min, 0)),
         h("td", { class: "r" }, fmtNum(g.value)),
         h("td", { class: "r muted" }, fmtNum(g.usual, 1)),
         h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")));
     });
     sec.appendChild(h("div", { class: "table-wrap" },
-      h("div", { class: "muted small", style: { marginBottom: "4px" } }, "Most recent first. ● = game like tonight."),
+      h("div", { class: "muted small", style: { marginBottom: "4px" } }, "Most recent first. ● = similar game (see above)."),
       h("table", { class: "data" },
         h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opponent"), h("th", { class: "r" }, "Min"),
           h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"))),
@@ -1187,7 +1199,7 @@
     var nSim = games.filter(function (g) { return g.similar; }).length;
     var svg = s("svg", { viewBox: "0 0 " + W + " " + H, role: "img",
       "aria-label": "Bar chart of " + marketName(market) + " over the last " + games.length + " games against a line of " + line +
-        (anySim ? "; " + nSim + " highlighted games were against opponents like tonight's" : "") });
+        (anySim ? "; " + nSim + " highlighted similar games" : "") });
     var ticks = 4;
     for (var t = 0; t <= ticks; t++) {
       var v = top * t / ticks, yy = y(v);
@@ -1204,7 +1216,7 @@
       var grp = s("g", { opacity: dim ? 0.5 : 1 },
         s("title", null, fmtGameDate(g.game_date) + " · " + (g.home ? "vs " : "@ ") + g.opp + " · " + fmtNum(g.min, 0) + " min · " +
           fmtNum(g.value) + " " + marketShort(market) + (over ? " (over)" : " (under)") +
-          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · game like tonight" : "")));
+          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · similar game" : "")));
       if (g.similar) {
         grp.appendChild(s("rect", { x: (cx - slot / 2 + 1).toFixed(1), y: padT, width: (slot - 2).toFixed(1), height: ih, rx: 3,
           fill: "rgba(147,197,253,0.08)" }));
@@ -1255,7 +1267,7 @@
         if (!sp.n) return h("tr", null, h("td", null, sp.label), h("td", { class: "r" }, "0"),
           h("td", { class: "r muted", colspan: 3 }, "No games yet"));
         var beat = sp.hit_rate == null ? "—" : fmtPct(sp.hit_rate) + " (" + Math.round(sp.hit_rate * sp.n) + " of " + sp.n + ")";
-        return h("tr", { class: /like tonight/i.test(sp.label) ? "sim-row" : null },
+        return h("tr", { class: (sp.similar || /like tonight/i.test(sp.label)) ? "sim-row" : null },
           h("td", null, sp.label, sp.small_sample ? [" ", h("span", { class: "badge warn" }, "small sample")] : null),
           h("td", { class: "r" }, String(sp.n)),
           h("td", { class: "r" }, fmtNum(sp.avg, 1)),
@@ -1264,7 +1276,7 @@
       })))));
     var like = null, other = null;
     splits.forEach(function (sp) {
-      if (!like && /like tonight/i.test(sp.label)) like = sp;
+      if (!like && (sp.similar || /like tonight/i.test(sp.label))) like = sp;
       else if (!other && /other games/i.test(sp.label)) other = sp;
     });
     sec.appendChild(compareBox(like, other, line));
@@ -1274,7 +1286,7 @@
   function compareBox(fr, tg, line) {
     if (!fr || !tg) return null;
     if (!fr.n && !tg.n) return null;
-    var box = h("div", { class: "compare" }, h("div", { class: "muted small" }, "Games like tonight vs all his other games"));
+    var box = h("div", { class: "compare" }, h("div", { class: "muted small" }, "Similar games vs all his other games"));
     function bars(title, getVal, fmt, maxV, mark) {
       var rows = [["Like tonight", fr, "#93C5FD"], ["Other games", tg, "#9AA3B2"]].map(function (x) {
         var sp = x[1], v = sp && sp.n ? getVal(sp) : null;
