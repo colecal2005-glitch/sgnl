@@ -128,3 +128,17 @@ def test_search_uses_alt_line_to_hit_target():
     legs[1]["is_alt"] = 1
     best = search(legs, 400, 2, {})[0]
     assert best["american_odds"] == 400 and any(l.get("is_alt") for l in best["legs"])
+
+
+def test_best_value_stacks_biggest_edges_without_repeats():
+    from app.search import best_value
+    legs = [_leg(p, "a" if p < 5 else "b", 100, edge=e) for p, e in
+            [(1, .02), (2, .20), (3, .15), (4, .01), (5, .12), (6, .03)]]
+    legs.append(_leg(2, "a", 150, market="pra", edge=.18))      # same player, second leg
+    for l in legs:
+        l["edge_tier"] = "Strong" if l["edge"]["edge_pts"] >= .08 else "Lean"
+    res = best_value(legs, 2)
+    assert [[l["player_id"] for l in p["legs"]] for p in res] == [[2, 3], [5, 6], [1, 4]]
+    assert res[0]["legs"][0]["edge"]["edge_pts"] == .20        # best line for that player
+    sg = best_value(legs, 3, same_game_only=True)
+    assert all(len({l["game_id"] for l in p["legs"]}) == 1 for p in sg)

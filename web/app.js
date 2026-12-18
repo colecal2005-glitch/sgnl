@@ -73,6 +73,7 @@
     l10: 7,
     l20: 60,               // percent in the UI; sent as fraction
     minEdge: "lean",       // any | lean | solid | strong
+    mode: "targets",       // targets = closest to odds/legs/hit targets; best_value = biggest edges
     mismatches: [],
     mismatchError: null,
     mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
@@ -244,7 +245,8 @@
       target_legs: state.legs,
       target_hit: { l5: state.l5, l10: state.l10, l20: Math.round(state.l20) / 100 },
       mismatches: pickedMismatches().map(function (m) { return m.key; }),
-      min_edge: state.minEdge
+      min_edge: state.minEdge,
+      target_mode: state.mode
     };
   }
 
@@ -527,6 +529,23 @@
 
   function stepTargets() {
     var wrap = h("div");
+    var best = state.mode === "best_value";
+    wrap.appendChild(section("What are you after?", null,
+      h("div", { class: "chips", role: "group", "aria-label": "Goal" },
+        chip("Hit my targets", !best, function () { state.mode = "targets"; render(); }),
+        chip("Best value (biggest edge)", best, function () { state.mode = "best_value"; render(); })),
+      h("p", { class: "edge-help" }, best
+        ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. Just choose how many legs."]
+        : [h("b", null, "Hit my targets: "), "set the odds, legs and hit rates you want; we find the parlays that come closest."])));
+    if (best) {
+      wrap.appendChild(section("Legs per parlay", null, h("div", { class: "stepper-grid" },
+        stepper("Legs", [String(state.legs), h("small", null, " legs")],
+          function () { state.legs = Math.max(2, state.legs - 1); render(); },
+          function () { state.legs = Math.min(6, state.legs + 1); render(); },
+          state.legs > 2, state.legs < 6, "legs"))));
+      appendMinEdge(wrap);
+      return wrap;
+    }
     wrap.appendChild(section("Target odds", "Quick picks, or fine-tune below.", h("div", { class: "chips" },
       ODDS_PICKS.map(function (o) {
         return chip(fmtOdds(o), state.targetOdds === o, function () { state.targetOdds = o; render(); });
@@ -554,14 +573,18 @@
         state.l20 > 0, state.l20 < 100, "last 20 hit percentage"));
     wrap.appendChild(section("Fine-tune", null, grid,
       h("p", { class: "hint" }, "None of these is a hard cutoff; results are ranked by how close they get.")));
+    appendMinEdge(wrap);
+    return wrap;
+  }
+
+  function appendMinEdge(wrap) {
     var opt = minEdgeOpt(state.minEdge);
     wrap.appendChild(section("Minimum edge",
-      "The edge compares how often he's cleared lines like this in games like tonight with the chance the sportsbook's price implies. Unlike the targets above, this is a hard filter.",
+      "The edge compares how often he's cleared lines like this in games like tonight with the chance the sportsbook's price implies. This is a hard filter: legs below it are left out.",
       h("div", { class: "chips", role: "group", "aria-label": "Minimum edge" }, MIN_EDGE.map(function (o) {
         return chip(o.name, state.minEdge === o.key, function () { state.minEdge = o.key; render(); });
       })),
       h("p", { class: "edge-help", "aria-live": "polite" }, h("b", null, opt.name + ": "), opt.help)));
-    return wrap;
   }
 
   // ------------------------------------------------------------------ step 3: mismatch
@@ -732,7 +755,7 @@
           }),
           p.avg_edge_pts != null ? h("span", { class: "avg-edge", title: "Average of each leg's edge: our chance minus the price's chance" },
             "avg edge " + signedPts(p.avg_edge_pts) + " pts") : null)),
-      h("div", { class: "tiles" },
+      p.closeness == null ? bestValueTiles(p) : h("div", { class: "tiles" },
         tile("Odds", fmtOdds(odds.actual), fmtOdds(odds.target), oddsClose,
           h("span", { class: "approx", title: p.odds_note || "Product of single-leg prices; DK's same-game price can differ" }, "approx.")),
         tile("Legs", String(legs.actual), String(legs.target), legs.actual === legs.target),
@@ -746,6 +769,20 @@
   }
 
   function dec(a) { a = Number(a); return a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a); }
+
+  // Best-value cards: no targets to compare against, so show price vs our estimate for the whole parlay.
+  function bestValueTiles(p) {
+    function t(label, value, sub, cls) {
+      return h("div", { class: "tile" }, h("div", { class: "tile-label" }, label),
+        h("div", { class: "tile-value " + (cls || "") }, value), h("div", { class: "tile-target" }, sub));
+    }
+    var our = p.parlay_our_chance, book = p.parlay_book_chance;
+    return h("div", { class: "tiles" },
+      t("Odds", fmtOdds(p.american_odds), "approx. payout", ""),
+      t("Legs", String(p.n_legs), "players, none reused", ""),
+      t("All legs hit", our != null ? fmtPct(our) : "—", "we estimate", our != null && book != null && our > book ? "hit" : ""),
+      t("Price implies", book != null ? fmtPct(book) : "—", "rough: legs treated as independent", "off"));
+  }
 
   function injuryBadge(status) {
     if (!status) return null;
@@ -821,9 +858,10 @@
     row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
     var mk = selectedMarkets();
     row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
-    row("Target odds", fmtOdds(state.targetOdds));
+    row("Goal", state.mode === "best_value" ? "Best value (biggest edge)" : "Hit my targets");
+    if (state.mode !== "best_value") row("Target odds", fmtOdds(state.targetOdds));
     row("Legs", String(state.legs));
-    row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
+    if (state.mode !== "best_value") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
     row("Minimum edge", minEdgeOpt(state.minEdge).name);
     var mm = currentMismatch();
     var ov = marketOverlap();

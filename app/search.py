@@ -200,6 +200,69 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
     return out
 
 
+def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
+               n_results: int = N_RESULTS) -> list[dict]:
+    """'Best value' mode: ignore odds/hit targets and stack the biggest edges.
+
+    Legs are ranked by edge tier, then edge size (our chance - the price's chance), then our chance.
+    Parlay 1 takes the best n_legs players, parlay 2 the next best, and so on; a player is used once.
+    With same_game_only, each parlay is anchored on the best remaining leg and filled from its game.
+    """
+    from app.edge import TIER_RANK
+
+    def key(l):
+        e = l.get("edge") or {}
+        return (-TIER_RANK.get(l.get("edge_tier", "None"), 0), -leg_edge(l), -(e.get("our_chance") or 0))
+
+    ranked = sorted(legs, key=key)
+    used: set = set()
+    out = []
+    n_legs = max(MIN_LEGS, min(MAX_LEGS, int(n_legs)))
+    while len(out) < n_results:
+        pool = [l for l in ranked if l["player_id"] not in used]
+        if not pool:
+            break
+        if same_game_only:
+            pool = [l for l in pool if l["game_id"] == pool[0]["game_id"]]
+        chosen, seen = [], set()
+        for l in pool:
+            if l["player_id"] in seen:
+                continue
+            chosen.append(l)
+            seen.add(l["player_id"])
+            if len(chosen) == n_legs:
+                break
+        if len(chosen) < MIN_LEGS:
+            if same_game_only:          # this game is exhausted; drop its players and try the next game
+                used |= {l["player_id"] for l in pool}
+                continue
+            break
+        used |= seen
+        dec = math.prod(american_to_decimal(l["over_odds"]) for l in chosen)
+        tiers = [l.get("edge_tier", "None") for l in chosen]
+        our = math.prod((l.get("edge") or {}).get("our_chance") or 0 for l in chosen)
+        book = math.prod((l.get("edge") or {}).get("book_chance") or 0 for l in chosen)
+        avg_hit = {k: float(np.mean([l.get(k) or 0.0 for l in chosen])) for k in ("l5", "l10", "l20")}
+        out.append({
+            "legs": chosen,
+            "n_legs": len(chosen),
+            "decimal_odds": round(dec, 3),
+            "american_odds": decimal_to_american(dec),
+            "odds_note": "approx.: product of single-leg prices; DK's same-game price can differ",
+            "closeness": None,
+            "distance": None,
+            "avg_mismatch": round(float(np.mean([l["mismatch_score"] for l in chosen])), 4),
+            "avg_edge_pts": round(float(np.mean([leg_edge(l) for l in chosen])), 4),
+            "edge_tiers": {t: tiers.count(t) for t in ("Strong", "Solid", "Lean", "None") if t in tiers},
+            # chance all legs hit, treating legs as independent (rough; same-game legs are correlated)
+            "parlay_our_chance": round(our, 4),
+            "parlay_book_chance": round(book, 4),
+            "misses": {"legs": {"actual": len(chosen), "target": n_legs},
+                       "hit": {k: {"actual": round(v, 3)} for k, v in avg_hit.items()}},
+        })
+    return out
+
+
 def requested_mismatches(req: dict) -> list[str]:
     """Accept `mismatches: [...]` (new) and/or legacy `mismatch: "pnr"`."""
     keys = list(req.get("mismatches") or [])
@@ -226,8 +289,12 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         for l in legs:
             players[l["game_id"]].add(l["player_id"])
         legs = [l for l in legs if len(players[l["game_id"]]) >= 2]
-    parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
-                     req.get("target_hit", {}), bool(req.get("same_game_only")))
+    mode = req.get("target_mode") or "targets"
+    if mode == "best_value":
+        parlays = best_value(legs, int(req.get("target_legs", 3)), bool(req.get("same_game_only")))
+    else:
+        parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
+                         req.get("target_hit", {}), bool(req.get("same_game_only")))
     message = ""
     min_edge = diag.get("min_edge", "any")
     if not diag.get("qualifying_legs") and diag.get("dropped_edge"):
@@ -242,7 +309,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         message = ("Not enough qualifying legs to combine "
                    f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
                    "Try more games, more bet types, or turn off same-game only.")
-    return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message}
+    return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message,
+            "mode": mode}
 
 
 # ---------------------------------------------------------------- CLI
