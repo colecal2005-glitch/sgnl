@@ -182,3 +182,15 @@ def test_recommended_needs_a_real_matchup_gap():
     l["edge"].update(our_chance=.7, hits20=16, n20=20, matchup_diff_pct=.02)   # only 2% of the line
     l["edge_tier"] = "Strong"
     assert top_picks([l], 10) == []
+
+
+def test_every_parlay_carries_our_estimated_chance():
+    from app.search import best_value, parlay_chances
+    legs = [_leg(p, "a", -150, edge=.05) for p in range(1, 7)]
+    for l in legs:
+        l["edge"].update(our_chance=.7, book_chance=.6)
+    ch = parlay_chances(legs[:2])
+    assert ch["parlay_our_chance"] == pytest.approx(.49) and ch["parlay_book_chance"] == pytest.approx(.36)
+    assert ch["parlay_expected_roi"] == pytest.approx(.49 * (1 + 100 / 150) ** 2 - 1, abs=1e-3)
+    for p in search(legs, 200, 2, {}) + best_value(legs, 2):
+        assert p["parlay_our_chance"] > 0 and "parlay_expected_roi" in p

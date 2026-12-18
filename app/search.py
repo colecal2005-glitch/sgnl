@@ -107,6 +107,16 @@ def leg_edge(l: dict) -> float:
     return float(v) if v is not None else 0.0
 
 
+def parlay_chances(chosen: list[dict]) -> dict:
+    """Our estimated chance that every leg hits, the price's chance, and expected profit per $1.
+    Legs are treated as independent (rough; same-game legs are correlated)."""
+    our = math.prod((l.get("edge") or {}).get("our_chance") or 0 for l in chosen)
+    book = math.prod((l.get("edge") or {}).get("book_chance") or 0 for l in chosen)
+    dec = math.prod(american_to_decimal(l["over_odds"]) for l in chosen)
+    return {"parlay_our_chance": round(our, 4), "parlay_book_chance": round(book, 4),
+            "parlay_expected_roi": round(our * dec - 1, 4)}
+
+
 def _best_parlay(legs: list[dict], target_odds: float, target_legs: int, targets: dict,
                  same_game_only: bool) -> tuple | None:
     """Single best (lowest-distance) parlay from `legs`, or None. Returns (D, -avg_edge, idx)."""
@@ -191,6 +201,7 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
             "avg_mismatch": round(float(np.mean([l["mismatch_score"] for l in chosen])), 4),
             "avg_edge_pts": round(-neg_e, 4),
             "edge_tiers": {t: tiers.count(t) for t in ("Strong", "Solid", "Lean", "None") if t in tiers},
+            **parlay_chances(chosen),
             "misses": {
                 "odds": {"actual": decimal_to_american(dec), "target": int(target_odds),
                          "log_gap": round(math.log(dec) - ln_target, 3)},
@@ -302,8 +313,6 @@ def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
         used |= seen
         dec = math.prod(american_to_decimal(l["over_odds"]) for l in chosen)
         tiers = [l.get("edge_tier", "None") for l in chosen]
-        our = math.prod((l.get("edge") or {}).get("our_chance") or 0 for l in chosen)
-        book = math.prod((l.get("edge") or {}).get("book_chance") or 0 for l in chosen)
         avg_hit = {k: float(np.mean([l.get(k) or 0.0 for l in chosen])) for k in ("l5", "l10", "l20")}
         out.append({
             "legs": chosen,
@@ -316,9 +325,7 @@ def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
             "avg_mismatch": round(float(np.mean([l["mismatch_score"] for l in chosen])), 4),
             "avg_edge_pts": round(float(np.mean([leg_edge(l) for l in chosen])), 4),
             "edge_tiers": {t: tiers.count(t) for t in ("Strong", "Solid", "Lean", "None") if t in tiers},
-            # chance all legs hit, treating legs as independent (rough; same-game legs are correlated)
-            "parlay_our_chance": round(our, 4),
-            "parlay_book_chance": round(book, 4),
+            **parlay_chances(chosen),
             "misses": {"legs": {"actual": len(chosen), "target": n_legs},
                        "hit": {k: {"actual": round(v, 3)} for k, v in avg_hit.items()}},
         })
@@ -361,6 +368,11 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     else:
         parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
                          req.get("target_hit", {}), bool(req.get("same_game_only")))
+    if mode != "best_value":
+        # Our estimated chance that the whole parlay hits is the headline number: likeliest first.
+        parlays.sort(key=lambda p: -(p.get("parlay_our_chance") or 0))
+    for l in legs:
+        l["rec_score"] = round(rec_score(l), 4)
     message = ""
     min_edge = diag.get("min_edge", "any")
     if not diag.get("qualifying_legs") and diag.get("dropped_edge"):

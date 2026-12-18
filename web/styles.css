@@ -483,3 +483,13 @@ table.splits td:first-child { min-width: 150px; }
 .leg-proof { display: block; font-size: 13px; color: var(--text); line-height: 1.4; }
 .leg-proof b { color: #34D399; font-weight: 600; }
 .leg-proof.worse { color: #F87171; }
+
+/* Our estimated chance: the headline metric on every parlay and leg */
+.chance-head { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--border); background: rgba(148,163,184,.06); }
+.chance-head.good { background: rgba(52,211,153,.08); }
+.chance-big { font-family: var(--head); font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.chance-head.good .chance-big { color: var(--good); }
+.chance-words { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.leg-chance { font-family: var(--head); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--good); white-space: nowrap; }
+.leg-chance small { font-size: 11px; font-weight: 500; color: var(--muted, #9AA3B2); }
+@media (max-width: 520px) { .chance-big { font-size: 26px; } }

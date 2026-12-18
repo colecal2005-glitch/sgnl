@@ -755,7 +755,7 @@
   // "Today's best picks": the top single plays, each tappable like a parlay leg
   function topPicksBlock(picks) {
     return h("section", { class: "top-picks", "aria-label": "Today's top picks" },
-      h("h3", null, "Today's top picks", h("span", { class: "muted small" }, " · singles, best expected profit first")),
+      h("h3", null, "Today's top picks", h("span", { class: "muted small" }, " · singles, with our chance each one hits")),
       h("div", { class: "legs" }, picks.map(function (p) {
         var row = legRow(p);
         var roi = p.expected_roi;
@@ -824,6 +824,7 @@
           }),
           p.avg_edge_pts != null ? h("span", { class: "avg-edge", title: "Average of each leg's edge: our chance minus the price's chance" },
             "avg edge " + signedPts(p.avg_edge_pts) + " pts") : null)),
+      chanceHeadline(p),
       p.closeness == null ? bestValueTiles(p) : h("div", { class: "tiles" },
         tile("Odds", fmtOdds(odds.actual), fmtOdds(odds.target), oddsClose,
           h("span", { class: "approx", title: p.odds_note || "Product of single-leg prices; DK's same-game price can differ" }, "approx.")),
@@ -835,6 +836,21 @@
         h("div", { class: "ring-wrap", title: "Closeness to your targets: 100 = perfect" },
           ring(p.closeness), h("div", { class: "tile-label" }, "Closeness"))),
       h("div", { class: "legs" }, (p.legs || []).map(legRow)));
+  }
+
+  // The headline number on every parlay: our estimated chance that every leg hits.
+  function chanceHeadline(p) {
+    var our = p.parlay_our_chance, book = p.parlay_book_chance, roi = p.parlay_expected_roi;
+    if (our == null) return null;
+    var good = book != null && our > book;
+    return h("div", { class: "chance-head" + (good ? " good" : "") },
+      h("div", { class: "chance-big" }, fmtPct(our)),
+      h("div", { class: "chance-words" },
+        h("strong", null, "Our estimated chance all " + p.n_legs + " legs hit"),
+        h("span", { class: "muted small" },
+          (book != null ? "The " + fmtOdds(p.american_odds) + " price implies " + fmtPct(book) : "") +
+          (roi != null ? " · expected " + (roi >= 0 ? "+" : "−") + Math.abs(Math.round(roi * 100)) + "¢ per $1" : "") +
+          " · legs treated as independent, so a rough number")));
   }
 
   function dec(a) { a = Number(a); return a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a); }
@@ -849,8 +865,7 @@
     return h("div", { class: "tiles" },
       t("Odds", fmtOdds(p.american_odds), "approx. payout", ""),
       t("Legs", String(p.n_legs), "players, none reused", ""),
-      t("All legs hit", our != null ? fmtPct(our) : "—", "we estimate", our != null && book != null && our > book ? "hit" : ""),
-      t("Price implies", book != null ? fmtPct(book) : "—", "rough: legs treated as independent", "off"));
+      t("Avg edge", p.avg_edge_pts != null ? signedPts(p.avg_edge_pts) + " pts" : "—", "per leg, vs the price", p.avg_edge_pts > 0 ? "hit" : ""));
   }
 
   function injuryBadge(status) {
@@ -879,6 +894,8 @@
           leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "last played " + leg.days_since_last + "d ago") : null),
         h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)))),
       h("div", { class: "leg-side" },
+        e && e.our_chance != null ? h("span", { class: "leg-chance", title: "Our estimated chance he goes over (the price implies " + fmtPct(e.book_chance) + ")" },
+          fmtPct(e.our_chance), h("small", null, " to hit")) : null,
         h("span", { class: "leg-odds" }, fmtOdds(leg.over_odds)),
         leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line (Over only)" }, "Alt line") : null,
         h("span", { class: "leg-open", "aria-hidden": "true" }, "Details ›")),
