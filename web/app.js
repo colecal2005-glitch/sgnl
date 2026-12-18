@@ -529,13 +529,16 @@
 
   function stepTargets() {
     var wrap = h("div");
-    var best = state.mode === "best_value";
+    var best = state.mode !== "targets";
     wrap.appendChild(section("What are you after?", null,
       h("div", { class: "chips", role: "group", "aria-label": "Goal" },
         chip("Hit my targets", !best, function () { state.mode = "targets"; render(); }),
-        chip("Best value (biggest edge)", best, function () { state.mode = "best_value"; render(); })),
-      h("p", { class: "edge-help" }, best
-        ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. Just choose how many legs."]
+        chip("Best value (biggest edge)", state.mode === "best_value", function () { state.mode = "best_value"; render(); }),
+        chip("Safest (likeliest to hit)", state.mode === "safest", function () { state.mode = "safest"; render(); })),
+      h("p", { class: "edge-help" }, state.mode === "safest"
+        ? [h("b", null, "Safest: "), "skip the odds and hit-rate targets. We take only picks that still beat their price, then stack the ones most likely to hit, likeliest first. Expect shorter odds and smaller payouts. Just choose how many legs."]
+        : best
+        ? [h("b", null, "Best value: "), "skip the odds and hit-rate targets. We stack the picks with the biggest edge over the sportsbook's price, best first, so parlay #1 holds the strongest picks of the night. These often come at longer odds. Just choose how many legs."]
         : [h("b", null, "Hit my targets: "), "set the odds, legs and hit rates you want; we find the parlays that come closest."])));
     if (best) {
       wrap.appendChild(section("Legs per parlay", null, h("div", { class: "stepper-grid" },
@@ -858,10 +861,10 @@
     row("Lines", state.includeAlt ? "Main + alt lines" : "Main lines only");
     var mk = selectedMarkets();
     row("Bet types", mk.length === MARKETS.length ? "All 5" : mk.length ? mk.map(marketShort).join(", ") : "none", !mk.length);
-    row("Goal", state.mode === "best_value" ? "Best value (biggest edge)" : "Hit my targets");
-    if (state.mode !== "best_value") row("Target odds", fmtOdds(state.targetOdds));
+    row("Goal", { best_value: "Best value (biggest edge)", safest: "Safest (likeliest to hit)" }[state.mode] || "Hit my targets");
+    if (state.mode === "targets") row("Target odds", fmtOdds(state.targetOdds));
     row("Legs", String(state.legs));
-    if (state.mode !== "best_value") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
+    if (state.mode === "targets") row("Hit rate", "L5 " + state.l5 + "/5 · L10 " + state.l10 + "/10 · L20 " + state.l20 + "%");
     row("Minimum edge", minEdgeOpt(state.minEdge).name);
     var mm = currentMismatch();
     var ov = marketOverlap();

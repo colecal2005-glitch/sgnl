@@ -82,8 +82,9 @@ class BuildReq(BaseModel):
     same_game_only: bool = False
     include_alt: bool = True          # allow DK alternate lines as legs
     min_edge: Literal["any", "lean", "solid", "strong"] = "lean"   # edge filter vs tonight's price
-    # "targets" = closest to odds/legs/hit targets; "best_value" = stack the biggest edges (odds/hit ignored)
-    target_mode: Literal["targets", "best_value"] = "targets"
+    # "targets" = closest to odds/legs/hit targets; "best_value" = stack the biggest edges;
+    # "safest" = likeliest legs that still beat their price (odds/hit targets ignored in both)
+    target_mode: Literal["targets", "best_value", "safest"] = "targets"
     markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
         default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])
     target_odds: float = 500

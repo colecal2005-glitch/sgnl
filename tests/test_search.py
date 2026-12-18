@@ -142,3 +142,14 @@ def test_best_value_stacks_biggest_edges_without_repeats():
     assert res[0]["legs"][0]["edge"]["edge_pts"] == .20        # best line for that player
     sg = best_value(legs, 3, same_game_only=True)
     assert all(len({l["game_id"] for l in p["legs"]}) == 1 for p in sg)
+
+
+def test_safest_ranks_by_our_chance_and_requires_edge():
+    from app.search import best_value
+    legs = [_leg(1, "a", -300, edge=.03), _leg(2, "a", 300, edge=.20), _leg(3, "a", -200, edge=.05),
+            _leg(4, "a", -500, edge=-.02), _leg(5, "a", 120, edge=.10)]
+    chance = {1: .78, 2: .45, 3: .72, 4: .85, 5: .55}
+    for l in legs:
+        l["edge"]["our_chance"] = chance[l["player_id"]]
+    res = best_value(legs, 2, rank_by="safest")
+    assert [[l["player_id"] for l in p["legs"]] for p in res] == [[1, 3], [5, 2]]   # 4 has no edge

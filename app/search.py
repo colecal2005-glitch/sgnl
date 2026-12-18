@@ -201,10 +201,12 @@ def search(legs: list[dict], target_odds: float, target_legs: int, target_hit: d
 
 
 def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
-               n_results: int = N_RESULTS) -> list[dict]:
+               n_results: int = N_RESULTS, rank_by: str = "edge") -> list[dict]:
     """'Best value' mode: ignore odds/hit targets and stack the biggest edges.
 
-    Legs are ranked by edge tier, then edge size (our chance - the price's chance), then our chance.
+    rank_by="edge"   (Best value): edge tier, then edge size (our chance - the price's chance), then our chance.
+    rank_by="safest" (Safest):     only legs that still beat their price; ranked by our chance of hitting,
+                                   then edge. Favors short-priced legs we think are even likelier than priced.
     Parlay 1 takes the best n_legs players, parlay 2 the next best, and so on; a player is used once.
     With same_game_only, each parlay is anchored on the best remaining leg and filled from its game.
     """
@@ -212,8 +214,12 @@ def best_value(legs: list[dict], n_legs: int, same_game_only: bool = False,
 
     def key(l):
         e = l.get("edge") or {}
+        if rank_by == "safest":
+            return (-(e.get("our_chance") or 0), -leg_edge(l))
         return (-TIER_RANK.get(l.get("edge_tier", "None"), 0), -leg_edge(l), -(e.get("our_chance") or 0))
 
+    if rank_by == "safest":
+        legs = [l for l in legs if leg_edge(l) > 0]
     ranked = sorted(legs, key=key)
     used: set = set()
     out = []
@@ -290,8 +296,9 @@ def build(req: dict, ctx: Context | None = None) -> dict:
             players[l["game_id"]].add(l["player_id"])
         legs = [l for l in legs if len(players[l["game_id"]]) >= 2]
     mode = req.get("target_mode") or "targets"
-    if mode == "best_value":
-        parlays = best_value(legs, int(req.get("target_legs", 3)), bool(req.get("same_game_only")))
+    if mode in ("best_value", "safest"):
+        parlays = best_value(legs, int(req.get("target_legs", 3)), bool(req.get("same_game_only")),
+                             rank_by="safest" if mode == "safest" else "edge")
     else:
         parlays = search(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
                          req.get("target_hit", {}), bool(req.get("same_game_only")))
