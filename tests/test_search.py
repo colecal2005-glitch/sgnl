@@ -163,7 +163,7 @@ def test_recommended_filters_and_ranks_by_hits_and_matchup_gap():
             (3, -300, .86, 19, .12),   # the -300 that went 19/20 and does much better vs these teams: #1
             (4, 120, .55, 9, .08),     # only 9/20 at this line: out
             (5, -150, .66, 15, -.04),  # does WORSE vs these teams: out
-            (6, -130, .64, 16, .02)]
+            (6, -130, .64, 16, .04)]
     legs = []
     for pid, odds, ch, h20, dp in spec:
         l = _leg(pid, "a", odds)
@@ -174,3 +174,11 @@ def test_recommended_filters_and_ranks_by_hits_and_matchup_gap():
     assert [p["player_id"] for p in picks] == [3, 6, 1]
     res = best_value(legs, 2, rank_by="recommended")
     assert [l["player_id"] for l in res[0]["legs"]] == [3, 6]
+
+
+def test_recommended_needs_a_real_matchup_gap():
+    from app.search import top_picks
+    l = _leg(1, "a", -150)
+    l["edge"].update(our_chance=.7, hits20=16, n20=20, matchup_diff_pct=.02)   # only 2% of the line
+    l["edge_tier"] = "Strong"
+    assert top_picks([l], 10) == []
