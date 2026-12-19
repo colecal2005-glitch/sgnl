@@ -17,7 +17,7 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
     """
     import datetime as dt
 
-    from app.data import draftkings, injuries, nba
+    from app.data import injuries, lines, nba
 
     store.init_db()
     today = nba.today_et()
@@ -28,7 +28,7 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
         steps.append(("games", lambda: nba.refresh_games(day)))
     steps += [("injuries", lambda: injuries.refresh_injuries(day)),
               ("lineups", lambda: injuries.refresh_lineups(day)),
-              ("odds", lambda: draftkings.refresh_props(force=force, date_et=day.isoformat()))]
+              ("odds", lambda: lines.refresh_lines(force=force, date_et=day.isoformat()))]
     out: dict[str, dict] = {}
     for name, fn in steps:
         try:

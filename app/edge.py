@@ -139,6 +139,11 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     diff = (avg_sim - avg_oth) if (avg_sim is not None and avg_oth is not None) else None
     diff_pct = diff / max(line, 0.5) if diff is not None else None
 
+    # Tonight's exact line in the similar games vs his other games (the whole season, not just the last 20).
+    sim_line_n, oth_line_n = len(sim_all), len(oth_all)
+    sim_line_hits = int((sim_all["stat"] > line).sum())
+    oth_line_hits = int((oth_all["stat"] > line).sum())
+
     # His last 20 games at tonight's exact line.
     last20 = df["stat"].tail(20)
     n20, hits20 = len(last20), int((last20 > line).sum())
@@ -215,6 +220,10 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "matchup_diff_pct": None if diff_pct is None else round(diff_pct, 4),
         "hits20": hits20,
         "n20": n20,
+        "sim_line_hits": sim_line_hits, "sim_line_n": sim_line_n,
+        "sim_line_rate": round(sim_line_hits / sim_line_n, 3) if sim_line_n else None,
+        "oth_line_hits": oth_line_hits, "oth_line_n": oth_line_n,
+        "oth_line_rate": round(oth_line_hits / oth_line_n, 3) if oth_line_n else None,
         "similar_game_ids": list(sim_all["game_id"]) if "game_id" in sim_all else [],
     }
 

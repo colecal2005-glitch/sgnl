@@ -25,6 +25,7 @@ def _startup() -> None:
     store.init_db()
     import threading
     threading.Thread(target=_snapshot_loop, daemon=True, name="pick-snapshot").start()
+    threading.Thread(target=_grade_loop, daemon=True, name="pick-grade").start()
 
 
 _SNAP_LOCK = __import__("threading").Lock()
@@ -43,6 +44,20 @@ def _auto_snapshot() -> None:
         log.exception("results snapshot failed")
     finally:
         _SNAP_LOCK.release()
+
+
+def _grade_loop() -> None:
+    """Grade the daily auto picks from live final box scores every minute (shares the live cache)."""
+    from app import live
+    from app.data import nba
+    while True:
+        try:
+            n = live.grade_picks(nba.today_et().isoformat())
+            if n:
+                log.info("auto picks: graded %d from final box scores", n)
+        except Exception:  # noqa: BLE001
+            log.exception("auto pick grading failed")
+        time.sleep(60)
 
 
 def _snapshot_loop() -> None:

@@ -1,0 +1,144 @@
+"""Kalshi player-prop markets as a free line source (public market data: no account, no key, no credits).
+
+Kalshi lists ladders like "DeMar DeRozan: 15+ points". "N+" is the same bet as Over N-0.5, so each rung
+becomes one prop row in the same `props` table the DraftKings source fills, and everything downstream
+(edges, the sheet, the track record) works unchanged.
+
+Prices: the YES ask is what an Over costs (e.g. 0.59 = 59c), turned into American odds; the NO ask is the
+Under. Ask(YES) + Ask(NO) is a bit over 1.00, which the app treats like a book's vig. Per player and stat the
+rung priced closest to 50% is the "main" line (is_alt=0, with an Under); the other rungs are alt lines.
+Markets with no two-sided quote, or a spread wider than MAX_SPREAD, are skipped as too thin to trust.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+import httpx
+
+from app import store
+from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN
+
+BASE = "https://api.elections.kalshi.com/trade-api/v2"
+SERIES = {"KXNBAPTS": "pts", "KXNBAREB": "reb", "KXNBAAST": "ast", "KXNBA3PT": "3pm", "KXNBAPRA": "pra"}
+MAX_SPREAD = 0.15
+# Kalshi team codes that differ from the NBA's.
+TEAM_ALIASES = {"GS": "GSW", "NY": "NYK", "SA": "SAS", "NO": "NOP", "PHO": "PHX", "UTAH": "UTA", "WSH": "WAS", "BRK": "BKN"}
+MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def date_code(date_et: str) -> str:
+    d = date.fromisoformat(date_et)
+    return f"{d.year % 100:02d}{MONTHS[d.month - 1]}{d.day:02d}"
+
+
+def american(p: float) -> int:
+    p = min(max(p, 0.01), 0.99)
+    return round(-100 * p / (1 - p)) if p >= 0.5 else round(100 * (1 - p) / p)
+
+
+def _f(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _teams(code: str, abbrs: set[str]) -> tuple[str, str] | None:
+    """'CHIDAL' -> ('CHI', 'DAL') using tonight's NBA abbreviations (and Kalshi's spellings)."""
+    for i in range(2, min(5, len(code) - 1)):
+        a, b = code[:i], code[i:]
+        a, b = TEAM_ALIASES.get(a, a), TEAM_ALIASES.get(b, b)
+        if a in abbrs and b in abbrs:
+            return a, b
+    return None
+
+
+def fetch_markets(date_et: str, client: httpx.Client) -> list[tuple[str, dict]]:
+    """[(market, kalshi market)] for tonight's open player props."""
+    code, out = date_code(date_et), []
+    for series, mk in SERIES.items():
+        cursor = None
+        while True:
+            params = {"series_ticker": series, "status": "open", "limit": 1000}
+            if cursor:
+                params["cursor"] = cursor
+            r = client.get(f"{BASE}/markets", params=params)
+            r.raise_for_status()
+            j = r.json()
+            out += [(mk, m) for m in j.get("markets", []) if f"-{code}" in (m.get("event_ticker") or "")]
+            cursor = j.get("cursor")
+            if not cursor or not j.get("markets"):
+                break
+    return out
+
+
+def normalize(markets: list[tuple[str, dict]], date_et: str, games: list[dict], fetched_at: str) -> list[dict]:
+    """Kalshi markets -> props rows (before player matching). Pure function."""
+    code = date_code(date_et)
+    abbrs = {g["home_abbr"] for g in games} | {g["away_abbr"] for g in games}
+    rungs: dict[tuple, list[dict]] = {}
+    for mk, m in markets:
+        name, _, rest = (m.get("title") or "").partition(":")
+        n = re.search(r"(\d+)\+", m.get("yes_sub_title") or rest)
+        teams = _teams((m.get("event_ticker") or "").split(f"-{code}", 1)[-1], abbrs)
+        if not name.strip() or not n or not teams:
+            continue
+        ya, yb, na = _f(m.get("yes_ask_dollars")), _f(m.get("yes_bid_dollars")), _f(m.get("no_ask_dollars"))
+        if not ya or not yb or ya >= 1 or ya - yb > MAX_SPREAD:
+            continue                      # no two-sided market, or too thin
+        g = next((g for g in games if {g["home_abbr"], g["away_abbr"]} == set(teams)), None)
+        if g is None:
+            continue
+        rungs.setdefault((name.strip(), mk), []).append({
+            "event_id": m.get("event_ticker"), "player_name_raw": name.strip(), "market": mk,
+            "line": int(n[1]) - 0.5, "over_odds": american(ya),
+            "under_odds": american(na) if na and na < 1 else None, "mid": (ya + yb) / 2,
+            "home_abbr": g["home_abbr"], "away_abbr": g["away_abbr"], "fetched_at": fetched_at})
+    rows = []
+    for rs in rungs.values():
+        main = min(rs, key=lambda r: abs(r["mid"] - 0.5))
+        for r in rs:
+            r["is_alt"] = int(r is not main)
+            if r["is_alt"]:
+                r["under_odds"] = None    # like DK's alt ladders: Over only
+                if not ALT_ODDS_MIN <= r["over_odds"] <= ALT_ODDS_MAX:
+                    continue
+            r.pop("mid")
+            rows.append(r)
+    return rows
+
+
+def refresh_props(date_et: str) -> dict:
+    """Pull Kalshi's player props for one slate date into the props table (replaces that date's lines)."""
+    from app.data.draftkings import attach_players
+    from app.names import player_index
+
+    games = store.query("SELECT game_id, home_abbr, away_abbr FROM games WHERE game_date=?", (date_et,))
+    if not games:
+        return {"ok": False, "message": f"Kalshi: no games loaded for {date_et}"}
+    try:
+        with httpx.Client(timeout=30) as client:
+            raw = normalize(fetch_markets(date_et, client), date_et, games, store.now_iso())
+    except httpx.HTTPError as e:
+        msg = f"Kalshi: {e}"
+        store.mark_refresh("odds", False, msg)
+        store.mark_refresh(f"odds@{date_et}", False, msg)
+        return {"ok": False, "message": msg}
+    cache: dict[str, dict] = {}
+
+    def idx(abbr):
+        if abbr not in cache:
+            cache[abbr] = player_index([abbr]) if abbr else {}
+        return cache[abbr]
+
+    matched, unmatched = attach_players(raw, games, idx)
+    gids = [g["game_id"] for g in games]
+    store.replace_rows("props", matched, f"game_id IN ({','.join('?' * len(gids))})", tuple(gids))
+    players_ok = {p["player_name_raw"] for p in matched}
+    players_all = players_ok | {u["player_name_raw"] for u in unmatched}
+    msg = (f"Kalshi {date_et[5:]}: {len(matched)} props, {len({p['game_id'] for p in matched})} of {len(games)} games; "
+           f"players matched {len(players_ok)}/{len(players_all)}")
+    store.mark_refresh("odds", True, msg)
+    store.mark_refresh(f"odds@{date_et}", True, msg)
+    return {"ok": True, "message": msg, "source": "kalshi", "unmatched": sorted(players_all - players_ok)}
