@@ -204,6 +204,12 @@ def refresh_nfl(force: bool = False) -> dict:
         store.replace_rows("games", t["games"].to_dict("records"))
         for name in ("nfl_defense", "nfl_mates_out", "nfl_situation"):
             store.write_df(name, t[name])
+        try:
+            from app.nfl import gameflags
+            gf = gameflags.refresh(RAW, [season - 1, season])
+            store.mark_refresh("game_marks", True, f"{gf['weather_new']} new game-weather rows")
+        except Exception as exc:  # noqa: BLE001  (marks are extra; never fail the refresh)
+            log.warning("game marks: %s", exc)
         cur = current_slate()
         n_inj = 0
         if cur:

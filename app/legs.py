@@ -90,6 +90,10 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             else ctx.player_logs(p["player_id"])
         hr = hit_rates(logs, p["market"], p["line"], today=ctx.date_et)
         use_last_played(hr, ctx, p["player_id"], ctx.date_et)
+        if hasattr(ctx, "raw_player_logs"):      # NFL: the bars show every game, with QB / position / weather marks
+            from app.edge import STAT_COL
+            from app.nfl.gameflags import last20
+            hr.update(last20(ctx, p["player_id"], STAT_COL.get(p["market"], p["market"])))
         if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < (MIN_AVG_MINUTES_L10 if not sport.is_nfl() else sport.tuning().min_role):
             diag["dropped_minutes_or_out"] += 1
             continue

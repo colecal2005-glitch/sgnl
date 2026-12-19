@@ -83,8 +83,14 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     shown = ctx.raw_player_logs(player_id) if hasattr(ctx, "raw_player_logs") else logs
     kept_ids = set(logs["game_id"])
     glog = game_log_rows(shown, market, line)
-    for g, r in zip(glog, shown.head(len(glog)).itertuples()):
+    flag = None
+    if hasattr(ctx, "raw_player_logs"):
+        from app.nfl.gameflags import for_game
+        flag = for_game
+    for g, r, rd in zip(glog, shown.head(len(glog)).itertuples(), shown.head(len(glog)).to_dict("records")):
         g["similar"] = r.game_id in similar_ids
+        if flag:
+            g["flags"] = flag(ctx, rd)
         g["left_out"] = r.game_id not in kept_ids
         uv = u["usual"].get(r.game_id)
         g["usual"] = None if uv is None or uv != uv else round(float(uv), 1)

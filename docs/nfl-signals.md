@@ -214,3 +214,14 @@ at each open-air home stadium. It refreshes with the NFL data. Rushing showed no
   if its gap still holds without his single best similar game.
 - Favorites do a bit better (rush_yds +5.8 when favored by 3-6.5, td +3.5). That is mostly what the "high implied
   total" signal already covers, so it is not added again.
+
+### Marks on his past games (`app/nfl/gameflags.py`)
+The last-20 bars on each card and the game log in the drawer now show every game he played. Each game carries
+ticks for the three things that change an NFL player's numbers the most, so you can judge those games yourself:
+- **QB out** (purple): his team's usual starting QB (most starts that season, from nflverse games.csv) didn't start.
+- **Starter at his position out** (orange): one of his team's regular starters at his position (WR: top 3 by
+  snaps, RB/TE: top 1, each averaging 50%+ of snaps over 3+ games) was with the team but didn't play.
+- **Extreme weather** (teal): an open-air game with 15+ mph wind, 25°F or colder, 2+ mm of rain or any snow
+  during the game. This comes from Open-Meteo's historical forecast for the 3 hours from kickoff, fetched once
+  per game. 2+ mm agreed with the official game weather notes on 13 of 15 games.
+The marks don't change the model's numbers. The model's own lineup and caution handling (above) is about this week.

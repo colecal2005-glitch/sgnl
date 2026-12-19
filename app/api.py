@@ -312,6 +312,10 @@ def line(player_id: int, market: str, line: float,
     hr = hit_rates(plogs, market, line, today=ctx.date_et)
     from app.hitrates import use_last_played
     use_last_played(hr, ctx, player_id, ctx.date_et)
+    if hasattr(ctx, "raw_player_logs"):
+        from app.edge import STAT_COL
+        from app.nfl.gameflags import last20
+        hr.update(last20(ctx, player_id, STAT_COL.get(market, market)))
     out = {"player_id": player_id, "market": market, "line": line, "over_odds": odds,
            "is_alt": bool(dk["is_alt"]) if dk else False, "prop_id": dk["prop_id"] if dk else None,
            "priced": dk is not None, "edge": edge, "edge_tier": edge["tier"], "ladder": ladder, **hr}

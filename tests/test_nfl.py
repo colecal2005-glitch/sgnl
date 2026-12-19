@@ -266,3 +266,35 @@ def test_market_pull_and_one_big_game_guard():
     assert abs(e1["our_chance"] - book) == pytest.approx(abs(e0["our_chance"] - book) / 2, abs=0.002)
     # the similar games' gap comes from two 200-yard games; without the best one it shrinks
     assert e0["gap_without_best"] < e0["matchup_diff"]
+
+
+def test_game_marks_qb_position_weather():
+    from app.nfl import gameflags
+    rows = []
+    for wk in range(1, 9):
+        gid, date = f"G{wk}", f"2026-10-{wk:02d}"
+        rows.append((10, "Me Me", gid, date, "WR", 80))
+        if wk not in (6, 7, 8):              # the other starting WR misses the last 3 games (still on the team)
+            rows.append((11, "Other Wr", gid, date, "WR", 85))
+    L = pd.DataFrame(rows, columns=["player_id", "name", "game_id", "game_date", "position", "min"]).assign(
+        season=2026, team_abbr="JAX")
+
+    class C:
+        logs = L
+        players = pd.DataFrame({"player_id": [10, 11], "team_abbr": ["JAX", "JAX"]})
+    ctx = C()
+    starter = {(f"G{w}", "JAX"): ("q1", "Starter") for w in range(1, 9)}
+    starter[("G3", "JAX")] = ("q2", "Backup")
+    ctx.__dict__["_gameflags"] = {}
+    import unittest.mock as um
+    with um.patch.object(gameflags.store, "query", side_effect=lambda sql, *a: (
+            [{"game_id": g, "team": tm, "qb_gsis": q, "qb_name": n} for (g, tm), (q, n) in starter.items()]
+            if "nfl_game_qb" in sql else
+            [{"game_id": "G7", "home": "JAX", "wind": 22.0, "temp": 50.0, "precip": 0.0, "snow": 0.0},
+             {"game_id": "G2", "home": "JAX", "wind": 5.0, "temp": 60.0, "precip": 0.5, "snow": 0.0}])):
+        got = {r["game_id"]: {f["key"] for f in gameflags.for_game(ctx, r)}
+               for r in L[L["player_id"] == 10].to_dict("records")}
+    assert got["G3"] == {"qb"}
+    assert got["G6"] == {"pos"} and got["G8"] == {"pos"}
+    assert got["G7"] == {"pos", "wx"}
+    assert got["G1"] == set() and got["G2"] == set()     # light rain isn't extreme

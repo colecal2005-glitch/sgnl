@@ -1555,18 +1555,36 @@
     return out;
   }
 
+  // NFL marks on past games (app/nfl/gameflags.py): QB out, a starter at his position out, extreme weather
+  var MARKS = [
+    { key: "qb", name: "QB out", color: "var(--mk-qb)" },
+    { key: "pos", name: "Starter at his position out", short: "Same-position starter out", color: "var(--mk-pos)" },
+    { key: "wx", name: "Extreme weather", color: "var(--mk-wx)" }];
+  function markKeys(flags) { var o = {}; (flags || []).forEach(function (f) { o[f.key] = f.label; }); return o; }
+  function markLegend(flagsList, cls) {
+    var counts = {};
+    (flagsList || []).forEach(function (fl) { (fl || []).forEach(function (f) { counts[f.key] = (counts[f.key] || 0) + 1; }); });
+    var parts = MARKS.filter(function (m) { return counts[m.key]; }).map(function (m) {
+      return h("span", { class: "mk-key" }, h("i", { class: "mk-sw", style: { background: m.color } }), (m.short || m.name) + " " + counts[m.key]);
+    });
+    return parts.length ? h("div", { class: cls || "mk-legend" }, parts) : null;
+  }
+
   function formStrip(leg, compact) {
     var vals = (leg.last20 || []).slice().reverse();
     var ids = (leg.last20_ids || []).slice().reverse();
+    var flags = (leg.last20_flags || []).slice().reverse();
+    var anyMark = flags.some(function (f) { return f && f.length; });
     var simSet = {};
     ((leg.edge || {}).similar_game_ids || []).forEach(function (g) { simSet[String(g)] = true; });
     if (!vals.length) return null;
     var line = Number(leg.line);
     var n = vals.length, n5 = Math.min(5, n);
     var top = Math.max(line * 1.6, Math.max.apply(null, vals), 1);
-    var bw = compact ? 4 : 10, gap = compact ? 1 : 3, split = compact ? 5 : 12, H = compact ? 20 : 38;
+    var bw = compact ? 4 : 10, gap = compact ? 1 : 3, split = compact ? 5 : 12, H0 = compact ? 20 : 38;
+    var row = compact ? 2.5 : 3.5, TZ = anyMark ? row * 3 + 2 : 0, H = H0 + TZ;
     var W = n * (bw + gap) + split;
-    var y = function (v) { return H - Math.max(1.5, (v / top) * H); };
+    var y = function (v) { return H - Math.max(1.5, (v / top) * H0); };
     var svg = s("svg", { class: "form-svg", width: W, height: H, viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" });
     var overs = 0, overs5 = 0, nSim = 0, simOver = 0;
     vals.forEach(function (v, i) {
@@ -1575,19 +1593,26 @@
       var x = i * (bw + gap) + (inL5 ? split : 0);
       var sim = !!simSet[ids[i]];
       if (sim) { nSim++; if (over) simOver++;
-        svg.appendChild(s("rect", { x: x - 1, y: 0, width: bw + 2, height: H, rx: 1, style: { fill: "var(--sig-bg)" } })); }
+        svg.appendChild(s("rect", { x: x - 1, y: TZ, width: bw + 2, height: H0, rx: 1, style: { fill: "var(--sig-bg)" } })); }
+      var mk = markKeys(flags[i]);
+      MARKS.forEach(function (m, r) {
+        if (mk[m.key]) svg.appendChild(s("rect", { x: x, y: (r * row).toFixed(1), width: bw, height: (row - 1).toFixed(1), rx: 0.5,
+          style: { fill: m.color } }, s("title", null, mk[m.key])));
+      });
       svg.appendChild(s("rect", { x: x, y: y(v).toFixed(1), width: bw, height: (H - y(v)).toFixed(1), rx: 1.5,
         opacity: inL5 || sim ? 1 : 0.5, "stroke-width": sim && !compact ? 1.5 : 0,
         style: { fill: over ? "var(--up, var(--pos))" : "var(--dn, var(--neg))", stroke: sim && !compact ? "var(--sig)" : "none" } }));
     });
     var ly = y(line).toFixed(1);
     svg.appendChild(s("line", { x1: 0, x2: W, y1: ly, y2: ly, "stroke-width": 1, style: { stroke: "var(--ink)" }, opacity: 0.55 }));
-    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight." }, svg);
-    return h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight. Dashed line = tonight's line." },
+    var markHelp = anyMark ? " Ticks above a bar: purple = his QB was out, orange = a starter at his position was out, teal = extreme weather." : "";
+    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight." + markHelp }, svg);
+    var strip = h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight. Dashed line = tonight's line." + markHelp },
       svg,
       h("span", { class: "form-n" }, h("b", null, overs5 + "/" + n5), " L5"),
       h("span", { class: "form-n" }, h("b", null, overs + "/" + n), " L" + n),
       nSim ? h("span", { class: "form-n sim" }, h("b", null, simOver + "/" + nSim), " like tonight") : null);
+    return anyMark ? h("div", { class: "form-wrap" }, strip, markLegend(flags)) : strip;
   }
 
   var PROVEN_HELP = "Validated: the signal shows up in his past games. He averages 8%+ more in games like tonight (4+ games), " +
@@ -2410,7 +2435,8 @@
         h("span", null, h("i", { class: "swatch", style: { background: "var(--dn)" } }), "Fell short"),
         h("span", null, h("i", { class: "swatch sim" }), "Game like tonight"),
         h("span", null, h("i", { class: "swatch", style: { background: "var(--ink)", height: "2px", verticalAlign: "3px" } }), "Tonight's line (" + line + ")"),
-        h("span", null, h("i", { class: "swatch", style: { background: "var(--accent)", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in"))));
+        h("span", null, h("i", { class: "swatch", style: { background: "var(--accent)", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in")),
+      markLegend(games.map(function (g) { return g.flags; }), "mk-legend chart-legend")));
     sec.appendChild(h("p", { class: "caption" },
       "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are " + String((d.edge && d.edge.similar_label) || "similar games").replace(/^games/, "games") +
       (sims.length ? ": he went over " + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
@@ -2423,18 +2449,24 @@
         h("td", { class: "r" }, fmtNum(g.min, 0)),
         h("td", { class: "r" }, fmtNum(g.value)),
         h("td", { class: "r muted" }, fmtNum(g.usual, 1)),
-        h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")));
+        h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")),
+        NFL ? h("td", { class: "mk-notes" }, (g.flags || []).map(function (f) {
+          var m = MARKS.filter(function (x) { return x.key === f.key; })[0];
+          return h("span", { class: "mk-key" }, h("i", { class: "mk-sw", style: { background: m ? m.color : "var(--muted)" } }), f.label);
+        })) : null);
     });
     sec.appendChild(h("details", { class: "fold-inline" }, h("summary", null, "Game-by-game table"), h("div", { class: "table-wrap" },
       h("table", { class: "data" },
         h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opponent"), h("th", { class: "r" }, "Min"),
-          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"))),
+          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"),
+          NFL ? h("th", null, "Notes") : null)),
         h("tbody", null, rows)))));
     return sec;
   }
 
   function barChart(games, line, market) {
-    var W = 600, H = 240, padL = 30, padR = 8, padT = 18, padB = 44;
+    var anyMark = games.some(function (g) { return g.flags && g.flags.length; });
+    var W = 600, H = 240 + (anyMark ? 16 : 0), padL = 30, padR = 8, padT = anyMark ? 34 : 18, padB = 44;
     var iw = W - padL - padR, ih = H - padT - padB;
     var maxV = Math.max(line, Math.max.apply(null, games.map(function (g) { return Math.max(Number(g.value) || 0, Number(g.usual) || 0); })));
     var top = niceMax(maxV * 1.1);
@@ -2480,6 +2512,11 @@
         "font-weight": g.similar ? 600 : 400, style: { fill: g.similar ? "var(--sig)" : "var(--muted)" },
         transform: "translate(" + (cx + 3).toFixed(1) + "," + (padT + ih + 12) + ") rotate(-50)" }, opp));
       svg.appendChild(grp);
+      var mk = markKeys(g.flags);
+      MARKS.forEach(function (m, r) {
+        if (mk[m.key]) svg.appendChild(s("rect", { x: (cx - bw / 2).toFixed(1), y: 2 + r * 6, width: bw.toFixed(1), height: 4, rx: 1,
+          style: { fill: m.color } }, s("title", null, mk[m.key])));
+      });
     });
     var ly = y(line);
     svg.appendChild(s("line", { x1: padL, x2: W - padR, y1: ly, y2: ly, "stroke-width": 1.5, "stroke-dasharray": "6 4", style: { stroke: "var(--ink)" } }));
