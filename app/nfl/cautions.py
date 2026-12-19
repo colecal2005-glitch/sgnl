@@ -15,6 +15,8 @@ Weather comes from Open-Meteo's free forecast (no key) at the home stadium's coo
 """
 from __future__ import annotations
 
+import pandas as pd
+
 import datetime as dt
 import logging
 import time
@@ -149,6 +151,31 @@ def for_player(ctx, player_id: int, market: str, lineup_info: dict | None = None
     for m in my_room(ctx, int(player_id)):
         if m["role"] == "qb" and m["status"] != "in":
             add("qb_change", f"{m['name']} is out")
+    return out
+
+
+def game_facts(ctx, player_id: int) -> dict | None:
+    """The game in a few numbers for the card: his team's spread and expected points, and the forecast if
+    it's extreme (open-air only)."""
+    from app.nfl.lineup import pidx
+    team = pidx(ctx)["team_abbr"].get(int(player_id))
+    sit = ctx.situation
+    if not team or sit is None or not len(sit) or team not in sit.index:
+        return None
+    r = sit.loc[team]
+    out = {"team": team, "spread": None if pd.isna(r.get("spread")) else float(r["spread"]),
+           "implied": None if pd.isna(r.get("implied")) else round(float(r["implied"]), 1),
+           "total": None if pd.isna(r.get("total")) else float(r["total"]), "weather": None}
+    w = _weather(ctx).get(ctx.game_of_team.get(team))
+    if w:
+        bits = []
+        if (w["wind"] or 0) >= WIND_MPH:
+            bits.append(f"{w['wind']:.0f} mph wind")
+        if w["temp"] is not None and w["temp"] <= COLD_F:
+            bits.append(f"{w['temp']:.0f}F")
+        if (w["precip_prob"] or 0) >= WET_PROB and (w["precip"] or 0) >= WET_MM:
+            bits.append("rain or snow")
+        out["weather"] = ", ".join(bits) or None
     return out
 
 

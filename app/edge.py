@@ -285,7 +285,7 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
     if hasattr(ctx, "model_logs"):           # NFL: only games that match this week's lineup
         from app.nfl.lineup import UNCERTAIN_PULL, describe
         exempt = frozenset(getattr(scorer, "lineup_exempt", ()) or ())
-        from app.nfl.cautions import for_player, total
+        from app.nfl.cautions import for_player, game_facts, total
         logs, info = ctx.model_logs(player_id, exempt, STAT_COL.get(market, market))
         lineup = describe(info, ctx.raw_player_logs(player_id), STAT_COL.get(market, market))
         # lineup unclear (too few games with this week's room): lean on the market. A QB change alone has its
@@ -313,6 +313,10 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
         e["lineup"] = lineup
     if hasattr(ctx, "model_logs"):
         e["cautions"] = cautions
+        gk = ("_game_facts", int(player_id))
+        if gk not in ctx.__dict__:
+            ctx.__dict__[gk] = game_facts(ctx, int(player_id))
+        e["game"] = ctx.__dict__[gk]
     lkey = ("_last_season", scorer.key, int(player_id), market)
     if lkey not in ctx.__dict__:
         ctx.__dict__[lkey] = last_season_for(ctx, scorer, int(player_id), market)

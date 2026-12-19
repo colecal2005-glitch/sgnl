@@ -12,11 +12,13 @@ while the WR1 is hurt). So before any signal is scored, his games are matched to
   this week in (playing), or out (Out / Doubtful, or missing lately with no word, e.g. on IR)
 
 For each room member whose status this week differs from some of his games (he's back, or he's out), his
-numbers for this bet type are compared with and without him. If they move (15%+ and at least 10 yards /
-1 catch / 0.2 TDs, over 2+ games on each side), or the member is the starting QB, the games that don't match this week are left out of
-everything (his usual, the hit rates, the similar games), as long as 4+ games remain. With fewer, nobody
-knows how the work will split: all games stay in, our chance is pulled halfway to the market, and the card
-says "lineup unclear".
+numbers for this bet type are compared with and without him. Only a substantial difference counts (25%+ and
+at least 10 yards / 1 catch / 0.2 TDs, over 2+ games on each side), or the starting QB being out this week, or
+a big part of the room (QB, an RB with 35%+ of the carries, a WR/TE with 18%+ of the targets) in a different
+state this week from most of his games (the RB2 whose numbers came from weeks the RB1 was hurt, now back). Then the games that don't match this week are left out of everything (his usual,
+the hit rates, the similar games), as long as 4+ games remain. With fewer, nobody knows how the work will
+split: all games stay in, our chance is pulled halfway to the market, and the card says so.
+Anything smaller changes nothing and isn't shown.
 """
 from __future__ import annotations
 
@@ -26,7 +28,8 @@ from app import store
 
 QB_SHARE = 0.60
 ROOM = {"RB": ("carry", 0.20, 35.0), "WR": ("target", 0.12, 50.0), "TE": ("target", 0.10, 50.0)}
-MOVE_RATIO = 0.15
+MOVE_RATIO = 0.25     # "substantial": smaller differences change nothing and aren't shown
+BIG = {"RB": 0.35, "WR": 0.18, "TE": 0.18}   # a big part of the room (share of carries / targets)
 SPIKE_MIN = {"rec": 1.0, "td": 0.2, "pass_td": 0.3}      # everything else: 10 yards
 MIN_SPLIT = 2          # a teammate's effect needs 2+ games on the other side (one game is noise)
 MIN_KEEP = 4           # games that must match this week's room to use only those
@@ -182,17 +185,26 @@ def model_logs(ctx, pid: int, raw: pd.DataFrame, exempt_roles: frozenset = froze
         if mismatch:
             match = raw[~raw["game_id"].isin(mismatch)]
             mis = raw[raw["game_id"].isin(mismatch)]
+            big = m["role"] == "qb" or m["share"] >= BIG.get(m["role"], 1.0)
             if not len(match):
-                d["matters"] = True             # never played with this week's version of the room
-                unclear = True
-            elif m["role"] == "qb" or (len(mis) >= MIN_SPLIT
-                                       and _moves(float(mis[market].mean()), float(match[market].mean()), market)):
+                if big:                         # never played with this week's version of the room
+                    d["matters"] = True
+                    unclear = True
+            elif big and len(mis) > len(match):
+                d["matters"] = True             # most of his games came with a different version of a big role
+            elif m["role"] == "qb" and not playing:
+                d["matters"] = True
+            elif len(mis) >= MIN_SPLIT and _moves(float(mis[market].mean()), float(match[market].mean()), market):
                 d["matters"] = True
             if d["matters"] and not (not playing and m["role"] in exempt_roles):
                 drop |= mismatch
-        members.append(d)
+        if d["matters"]:
+            members.append(d)
     if not members:
         return raw, {}
+    # most important first: a backup QB, then the biggest roles; a starting QB who's playing goes last
+    members.sort(key=lambda d: (0 if d["role"] == "qb" and d["status"] == "out" else 2 if d["role"] == "qb" else 1,
+                                -d["share"]))
     info: dict = {"room": members, "n_all": len(raw)}
     if drop:
         kept = raw[~raw["game_id"].isin(drop)]
@@ -207,11 +219,16 @@ def model_logs(ctx, pid: int, raw: pd.DataFrame, exempt_roles: frozenset = froze
     if unclear:
         info["mode"] = "unclear"
         info["n_match"] = info.get("n_match", 0)
+        info["other_ids"] = sorted(drop)        # kept in the model, but the sheet still shows which games match
     return raw, info
 
 
 def describe(info: dict, raw: pd.DataFrame = None, col: str = None) -> dict | None:
-    """What the card and drawer show (everything but the dropped game ids)."""
+    """What the card and drawer show: only room members whose difference is substantial, and which of his
+    games had a different lineup (left out when matched; kept but shown faded when unclear), so the sheet
+    highlights only the games that match this week."""
     if not info:
         return None
-    return {k: v for k, v in info.items() if k != "dropped_ids"}
+    out = {k: v for k, v in info.items() if k not in ("dropped_ids", "other_ids")}
+    out["other_ids"] = [str(g) for g in info.get("dropped_ids", info.get("other_ids", []))]
+    return out

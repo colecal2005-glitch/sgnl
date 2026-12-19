@@ -254,3 +254,31 @@ first game, so Charbonnet's seven missed games never counted. Now (`app/nfl/line
   wrong for 2026 (they listed Drew Lock as Seattle's starter in weeks 3-6; Sam Darnold threw every pass).
 - Not yet backtested: these thresholds are judgment calls. The earlier 2023-2025 measurement supports leaving out
   games where his numbers moved with a teammate. It doesn't cover the smaller-share RBs and WRs added here.
+
+## Simpler sheet: only what changed a lot, plus the big-favorite signal
+
+**Only substantial room changes are shown, or used.** A room member's coming or going counts only if:
+- his numbers for this bet type moved 25%+ (and at least 10 yards / 1 catch / 0.2 TDs, 2+ games on each side), or
+- the starting QB is out this week, or
+- a big part of the room (the QB, an RB with 35%+ of the carries, a WR/TE with 18%+ of the targets) was in a different
+  state for most of his games. Example: an RB2 whose games mostly came while the RB1 was hurt, and the RB1 is back.
+
+Anything smaller changes nothing and isn't mentioned. A backup-QB game is no longer dropped just because it was a
+backup game; it's dropped only if his numbers in it were substantially different.
+
+**On the card**
+- One alert line, only when something above applies, e.g. "Charbonnet playing (Q) 79.5 Rush with him (2g) vs
+  57.6 without (7g) · Price out … · only 2 of 9 games match, so we lean on the market". Caution badges sit on the
+  same line.
+- One game line: his side of the spread, the points his team is expected to score, the defense rank for matchup
+  signals, and the forecast only if it's extreme.
+- The bars highlight only the games that match this week's lineup; the others are faded, with an "x/y this
+  lineup" count. With no substantial change there's no highlight. The QB / position / weather ticks moved to
+  the details panel's game log.
+
+**Big favorite (6+), RBs, rushing yards.** On 2023-2025 (`docs/nfl_backtest.pkl`, `script_fav`, RBs only), favored
+by 6+ cleared the stand-in line 50.6% of the time against 41.8% otherwise. The stand-in market expected 42.3% vs
+41.5%, so that's +8.0 points beyond expectation (z 2.7), positive every season (+6.7 / +10.2 / +6.8). Lift = half
+of that in log-odds = 0.16. In 82% of these games the team total was also 24.5+, and the other 18% still ran +10.1
+points beyond expectation, so it isn't just the high-total signal again. Its rushing + receiving and TD results
+(+3.7 and +4.7 points, z 1.2 and 1.6) weren't strong enough to include.

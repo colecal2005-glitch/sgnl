@@ -6,6 +6,7 @@ logs) -> which of his past games this season looked like this week.
     run_d        ...on the ground
     mate_out     a key teammate (18%+ of targets or 40%+ of carries) is out; similar = games he missed
     script_high  the closing line implies 24.5+ points for his team
+    big_fav      running backs: his team is favored by 6+ (running out the clock)
 
 Every pre-game rank is computed from earlier games only (app/nfl/features.py), for this week and for
 each of his past games, so "games like this week" means what it meant at the time.
@@ -20,9 +21,10 @@ import pandas as pd
 from app.mismatches.base import Scorer, ScoreResult, ordinal, percentile
 
 MARKETS = ["pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td"]
-ORDER = ["pass_d", "run_d", "mate_out", "script_high"]
+ORDER = ["pass_d", "run_d", "mate_out", "big_fav", "script_high"]
 TOP = 2 / 3                      # the softest third of the league (backtest rule)
 HIGH_TOTAL = 24.5
+BIG_FAV = 6.0                    # favored by 6+ (spread is his team's margin: + = favored)
 KEY_TGT, KEY_CARRY = 0.18, 0.40
 POS_WORD = {"QB": "QBs", "RB": "RBs", "WR": "WRs", "TE": "TEs"}
 
@@ -31,6 +33,9 @@ SITUATION_LIFT = {   # 0.5 x measured lift in log-odds (scripts/nfl_backtest.py,
     "run_d": {"rush_yds": 0.181, "rr_yds": 0.19},
     "mate_out": {"rec": 0.128, "rec_yds": 0.12, "rush_yds": 0.269},
     "script_high": {"td": 0.078, "pass_td": 0.147, "rush_yds": 0.091},
+    # RBs only: hit rate 50.6% vs 41.8% (stand-in market 42.3% vs 41.5%), +8.0 pts beyond expectation,
+    # z 2.7, every season (+6.7 / +10.2 / +6.8); 0.5 x that in log-odds
+    "big_fav": {"rush_yds": 0.16},
 }
 
 
@@ -312,9 +317,51 @@ SCRIPT_HIGH = Scorer(
     plain="The betting line says his team will score a lot, and more points means more touchdowns and more carries to close it out.")
 
 
-for _s in (PASS_D, RUN_D, MATE_OUT, SCRIPT_HIGH):
+# ---------------------------------------------------------------- big favorite (RBs)
+def _spread(ctx) -> pd.Series:
+    s = ctx.situation
+    return s["spread"].astype(float) if s is not None and len(s) and "spread" in s else pd.Series(dtype=float)
+
+
+def _fav_score(ctx) -> dict[int, ScoreResult]:
+    out = {}
+    sp = _spread(ctx)
+    if not len(sp):
+        return out
+    pct = percentile(sp)
+    players = _slate_players(ctx)
+    shares = _season_shares(ctx)
+    for r in players[players["position"] == "RB"].itertuples():
+        t = r.team_abbr
+        if t not in sp.index or pd.isna(sp[t]) or not len(_recent(ctx, r.player_id)):
+            continue
+        sh = shares["carry_share"].get(int(r.player_id)) if len(shares) else None
+        out[int(r.player_id)] = ScoreResult(
+            player_id=int(r.player_id), team_abbr=t, opp_abbr=ctx.opponent.get(t), score=float(pct[t]),
+            player_pct=None, defense_pct=float(pct[t]), qualifies=bool(sp[t] >= BIG_FAV),
+            reason=f"{t} is {_fav_word(sp[t])}: a lead late means more carries to run out the clock",
+            player_metrics=[_metric("His share of team carries", sh, "%")] if sh is not None and not pd.isna(sh) else [],
+            defense_metrics=[_metric("Point spread (his team's margin)", sp[t], "", float(pct[t]),
+                                     int(sp.rank(ascending=False, method="min")[t]), len(sp))])
+    return out
+
+
+BIG_FAV_S = Scorer(
+    key="big_fav", label="Big favorite (6+), RBs", group="Game script",
+    markets={"rush_yds"}, score=_fav_score,
+    defense_pcts=lambda ctx: {t: float(v) for t, v in percentile(_spread(ctx)).items()} if len(_spread(ctx)) else {},
+    similar_games=lambda ctx, pid, logs: ((logs["spread"].fillna(0) >= BIG_FAV) if "spread" in logs
+                                          else pd.Series(False, index=logs.index),
+                                          "games where his team was favored by 6+"),
+    player_side="Running backs: the team that's ahead runs the ball to finish the game.",
+    defense_side="The closing point spread: his team favored by 6 or more.",
+    data_source="nflverse schedules (closing spread)",
+    plain="His team should be ahead late, and teams with a lead hand it to the running back to run out the clock.")
+
+
+for _s in (PASS_D, RUN_D, MATE_OUT, SCRIPT_HIGH, BIG_FAV_S):
     _s.__dict__["situation_lift"] = SITUATION_LIFT[_s.key]
 
 
 def registry() -> dict[str, Scorer]:
-    return {s.key: s for s in (PASS_D, RUN_D, MATE_OUT, SCRIPT_HIGH)}
+    return {s.key: s for s in (PASS_D, RUN_D, MATE_OUT, BIG_FAV_S, SCRIPT_HIGH)}

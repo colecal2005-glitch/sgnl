@@ -23,7 +23,7 @@ def test_registry_and_markets_follow_sport():
     from app import mismatches
     nba = mismatches.order()
     with sport.use("nfl"):
-        assert mismatches.order() == ["pass_d", "run_d", "mate_out", "script_high"]
+        assert mismatches.order() == ["pass_d", "run_d", "mate_out", "big_fav", "script_high"]
         assert "rec_yds" in mismatches.markets() and "pts" not in mismatches.markets()
         assert set(mismatches.registry()) == set(mismatches.order())
     assert mismatches.order() == nba and "pnr" in nba
@@ -192,11 +192,11 @@ def test_espn_nfl_box_parsing():
 class _LCtx:
     """KC this season: WR A (id 1) missed weeks 4-6, WR B (id 2), QB Q (id 3) starts all but week 3 (backup
     QB X, id 5), RB R (id 4)."""
-    def __init__(self, b_rec, status=None):
+    def __init__(self, b_rec, status=None, a_out_weeks=(4, 5, 6), spread=-8.0):
         rows = []
         for wk in range(1, 11):
             gid, date = f"G{wk}", f"2026-10-{wk:02d}"
-            a_out = 4 <= wk <= 6
+            a_out = wk in a_out_weeks
             if not a_out:
                 rows.append((1, "A A", gid, date, wk, "WR", 9, 0, 0, 6, 80))
             rows.append((2, "B B", gid, date, wk, "WR", 9 if a_out else 5, 0, 0, b_rec(wk, a_out), 75))
@@ -214,10 +214,13 @@ class _LCtx:
         self.games = []
         self.opponent = {"KC": "LV"}
         self.game_of_team = {"KC": "GX"}
-        self.situation = pd.DataFrame({"spread": [-8.0]}, index=["KC"])
+        self.situation = pd.DataFrame({"spread": [spread]}, index=["KC"])
+        self.tonight_players = self.players
 
     def raw(self, pid):
         return self.logs[self.logs["player_id"] == pid]
+
+    player_logs = raw
 
 
 def test_room_matches_this_weeks_lineup():
@@ -227,16 +230,40 @@ def test_room_matches_this_weeks_lineup():
     assert room["A A"]["absent"] == {"G4", "G5", "G6"} and room["Q Q"]["absent"] == {"G3"}
     assert room["Q Q"]["role"] == "qb" and "X X" not in room
     logs, info = lineup.model_logs(spiky, 2, spiky.raw(2), market="rec")
-    # A is back and matters; the week-3 backup-QB game never matches this week either
-    assert set(logs["game_id"]) == {f"G{w}" for w in (1, 2, 7, 8, 9, 10)}
-    assert info["mode"] == "matched" and info["n_match"] == 6
-    a = next(m for m in info["room"] if m["name"] == "A A")
+    # A is back and his absence moved B's numbers a lot: those games go. The one backup-QB game (week 3)
+    # stays: the QB is back and B's numbers didn't move in it
+    assert set(logs["game_id"]) == {f"G{w}" for w in (1, 2, 3, 7, 8, 9, 10)}
+    assert info["mode"] == "matched" and info["n_match"] == 7
+    assert [m["name"] for m in info["room"]] == ["A A"]           # only what changed his numbers is shown
+    a = info["room"][0]
     assert a["matters"] and a["avg_with"] == 4 and a["avg_without"] == 9
-    flat = _LCtx(lambda wk, a_out: 4)                          # B's numbers don't move with A: A's games stay
+    assert lineup.describe(info)["other_ids"] == ["G4", "G5", "G6"]
+    flat = _LCtx(lambda wk, a_out: 4)                          # B's numbers don't move with A: nothing to say
     logs, info = lineup.model_logs(flat, 2, flat.raw(2), market="rec")
-    assert set(logs["game_id"]) == {f"G{w}" for w in range(1, 11)} - {"G3"}
-    assert not next(m for m in info["room"] if m["name"] == "A A")["matters"]
+    assert len(logs) == 10 and info == {}
+    small = _LCtx(lambda wk, a_out: 5 if a_out else 4)         # 25% isn't crossed (4 -> 5 is 20%): not shown
+    assert lineup.model_logs(small, 2, small.raw(2), market="rec")[1] == {}
     assert lineup.model_logs(spiky, 2, spiky.raw(2))[1] == {}    # no bet type: no matching
+
+
+def test_big_role_back_after_most_games_is_noted_even_if_numbers_are_flat():
+    from app.nfl import lineup
+    # WR A (a big share of the targets) missed weeks 1-6 and is back: B's numbers came mostly without him
+    ctx = _LCtx(lambda wk, a_out: 4, a_out_weeks=(1, 2, 3, 4, 5, 6))
+    logs, info = lineup.model_logs(ctx, 2, ctx.raw(2), market="rec")
+    assert [m["name"] for m in info["room"]] == ["A A"] and info["mode"] == "matched" and info["n_match"] == 4
+
+
+def test_big_favorite_signal_for_running_backs():
+    from app.nfl import signals
+    fav = _LCtx(lambda wk, a_out: 4, spread=7.0)
+    res = signals.BIG_FAV_S.score(fav)
+    assert set(res) == {4} and res[4].qualifies and "favored by 7" in res[4].reason      # RBs only
+    assert not signals.BIG_FAV_S.score(_LCtx(lambda wk, a_out: 4, spread=3.5))[4].qualifies
+    assert signals.SITUATION_LIFT["big_fav"] == {"rush_yds": 0.16}
+    logs = pd.DataFrame({"spread": [7.5, -2.0, 6.0]})
+    mask, label = signals.BIG_FAV_S.similar_games(fav, 4, logs)
+    assert list(mask) == [True, False, True] and "favored by 6+" in label
 
 
 def test_room_unclear_when_qb_out_and_position_mate_out_signal():
@@ -244,6 +271,7 @@ def test_room_unclear_when_qb_out_and_position_mate_out_signal():
     ctx = _LCtx(lambda wk, a_out: 4, status={3: "Out"})       # starting QB out: only 1 game (week 3) without him
     logs, info = lineup.model_logs(ctx, 2, ctx.raw(2), market="rec")
     assert info["mode"] == "unclear" and len(logs) == 10
+    assert lineup.describe(info)["other_ids"] == [f"G{w}" for w in (1, 10, 2, 4, 5, 6, 7, 8, 9)]   # all but week 3
     cs = cautions.for_player(ctx, 2, "td", info)
     assert {c["key"] for c in cs} == {"dog7", "qb_change"}        # 8-point underdog + backup QB
     assert cautions.total(cs) == pytest.approx(-0.41)
