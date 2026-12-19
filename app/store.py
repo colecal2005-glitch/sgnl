@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from app.config import DB_PATH
+from app import sport
+from app.config import DB_PATH, NFL_DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS refresh_log (
@@ -75,6 +76,24 @@ CREATE TABLE IF NOT EXISTS unmatched_props (
 );
 """
 
+# NFL: same app tables (games = one week's slate, props, injuries, refresh_log, ...), its own game_logs.
+NFL_SCHEMA = SCHEMA.replace("""CREATE TABLE IF NOT EXISTS game_logs (
+    player_id INTEGER, game_id TEXT, game_date TEXT,
+    team_id INTEGER, team_abbr TEXT, opp_abbr TEXT, home INTEGER,
+    min REAL, pts REAL, reb REAL, ast REAL, fg3m REAL, fg3a REAL,
+    fga REAL, fta REAL, stl REAL, blk REAL, tov REAL,
+    PRIMARY KEY (player_id, game_id)
+);""", """CREATE TABLE IF NOT EXISTS game_logs (
+    player_id INTEGER, game_id TEXT, game_date TEXT, season INTEGER, week INTEGER,
+    team_abbr TEXT, opp_abbr TEXT, home INTEGER, position TEXT,
+    min REAL, pass_yds REAL, pass_td REAL, rush_yds REAL, rec_yds REAL, rec REAL, rr_yds REAL, td REAL,
+    PRIMARY KEY (player_id, game_id)
+);""").replace("""    status_text TEXT
+);""", """    status_text TEXT,
+    season INTEGER, week INTEGER, kick_date TEXT, espn_id TEXT
+);""", 1)
+NFL_TABLES = {"game_logs", "players", "nfl_situation", "nfl_defense", "nfl_mates_out"}
+
 # Raw nba_api result sets, stored with pandas.to_sql(if_exists="replace").
 STAT_TABLES = {
     "synergy",              # all 8 SynergyPlayTypes calls concatenated; cols PLAY_TYPE, TYPE_GROUPING, LEVEL ('P'|'T')
@@ -96,9 +115,15 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def db_path():
+    """Each sport keeps its own file: NBA data/cache.db, NFL data/nfl.db."""
+    return NFL_DB_PATH if sport.is_nfl() else DB_PATH
+
+
 def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     return con
 
@@ -118,7 +143,7 @@ MIGRATIONS = [("props", "is_alt", "INTEGER DEFAULT 0")]
 
 def init_db() -> None:
     with db() as con:
-        con.executescript(SCHEMA)
+        con.executescript(NFL_SCHEMA if sport.is_nfl() else SCHEMA)
         for table, col, decl in MIGRATIONS:
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
@@ -139,7 +164,8 @@ def replace_rows(table: str, rows: list[dict], where: str | None = None, params:
 
 
 def write_df(name: str, df: pd.DataFrame) -> None:
-    assert name in STAT_TABLES or name.removeprefix("prev_") in STAT_TABLES | {"game_logs"}, name
+    allowed = NFL_TABLES if sport.is_nfl() else STAT_TABLES | {"game_logs"}
+    assert name in allowed or name.removeprefix("prev_") in allowed, name
     with db() as con:
         df.to_sql(name, con, if_exists="replace", index=False)
 

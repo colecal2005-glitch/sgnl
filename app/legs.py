@@ -8,14 +8,16 @@ from __future__ import annotations
 import argparse
 import sys
 
-from app import store
+from app import sport, store
 from app.config import MIN_AVG_MINUTES_L10, TOP_K
 from app.edge import TIER_RANK, edge_for, meets
 from app.hitrates import hit_rates
-from app.mismatches import ORDER, Context, get
+from app.mismatches import ORDER, Context, get, markets as sport_markets
 
 ALL_MARKETS = ["pts", "reb", "ast", "3pm", "pra"]
-MARKET_LABEL = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "3pm": "3PT made", "pra": "Pts+Reb+Ast"}
+MARKET_LABEL = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "3pm": "3PT made", "pra": "Pts+Reb+Ast",
+                "pass_yds": "Passing yards", "pass_td": "Passing TDs", "rush_yds": "Rushing yards",
+                "rec_yds": "Receiving yards", "rec": "Receptions", "rr_yds": "Rush+Rec yards", "td": "Anytime TD"}
 
 
 def market_supported(res, market: str) -> bool:
@@ -65,7 +67,8 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
     min_edge filters on the line-relative edge tier (app/edge.py): any | lean | solid | strong.
     """
     scorer = get(mismatch)
-    allowed = set(markets or ALL_MARKETS) & scorer.markets
+    allowed = set(markets or sport_markets()) & scorer.markets
+    market_ok = getattr(scorer, "market_ok", None)
     props = store.query("SELECT * FROM props WHERE player_id IS NOT NULL"
                         + ("" if include_alt else " AND COALESCE(is_alt, 0) = 0"))
     slate = {g["game_id"] for g in ctx.games}            # only this slate date's games
@@ -79,12 +82,13 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             diag["dropped_market"] += 1
             continue
         res = scores.get(int(p["player_id"]))
-        if not res or not res.qualifies or not market_supported(res, p["market"]):
+        if not res or not res.qualifies or not market_supported(res, p["market"]) \
+                or (market_ok and not market_ok(res, p["market"])):
             diag["dropped_no_mismatch"] += 1
             continue
         logs = ctx.player_logs(p["player_id"])
         hr = hit_rates(logs, p["market"], p["line"], today=ctx.date_et)
-        if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < MIN_AVG_MINUTES_L10:
+        if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < (MIN_AVG_MINUTES_L10 if not sport.is_nfl() else sport.tuning().min_role):
             diag["dropped_minutes_or_out"] += 1
             continue
         edge = edge_for(ctx, scorer, p["player_id"], p["market"], p["line"], p["over_odds"])

@@ -14,7 +14,7 @@ from app import store
 from app.config import ROOT
 from app.data import draftkings, kalshi
 
-CREDITS_PER_GAME = 10          # 5 markets + 5 alt ladders, one bookmaker
+CREDITS_PER_GAME = 10          # NBA: 5 markets + 5 alt ladders, one bookmaker (NFL: draftkings.credits_per_game())
 
 
 def source_setting() -> str:
@@ -42,8 +42,14 @@ def odds_credits_left() -> int | None:
 
 
 def refresh_lines(force: bool = False, date_et: str | None = None) -> dict:
+    from app import sport
     from app.data import nba
-    date_et = date_et or nba.today_et().isoformat()
+    if not date_et:
+        if sport.is_nfl():
+            from app.nfl.data import slate_key
+            date_et = slate_key()
+        else:
+            date_et = nba.today_et().isoformat()
     mode = source_setting()
     if mode == "kalshi":
         return kalshi.refresh_props(date_et)
@@ -51,7 +57,7 @@ def refresh_lines(force: bool = False, date_et: str | None = None) -> dict:
         return draftkings.refresh_props(force=force, date_et=date_et)
     n_games = store.query("SELECT COUNT(*) AS n FROM games WHERE game_date=?", (date_et,))[0]["n"]
     left = odds_credits_left()
-    need = max(1, n_games) * CREDITS_PER_GAME
+    need = max(1, n_games) * (draftkings.credits_per_game() if sport.is_nfl() else CREDITS_PER_GAME)
     if left is not None and left < need:
         r = kalshi.refresh_props(date_et)
         r["message"] += f" (DraftKings skipped: {left} Odds API credits left, slate needs ~{need})"

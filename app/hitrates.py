@@ -5,9 +5,11 @@ from datetime import date
 
 import pandas as pd
 
-from app.config import STALE_DAYS
 
-STAT_COL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pra"}
+STAT_COL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pra",
+            # NFL (app/nfl): its game_logs carry one column per bet type
+            "pass_yds": "pass_yds", "pass_td": "pass_td", "rush_yds": "rush_yds", "rec_yds": "rec_yds",
+            "rec": "rec", "rr_yds": "rr_yds", "td": "td"}
 WINDOWS = (5, 10, 20)
 
 
@@ -17,8 +19,10 @@ def hit_rates(logs: pd.DataFrame, market: str, line: float, today: str | None = 
     Returns {"l5": .8, "l5_n": 5, "l10": ..., "l20": ..., "last20": [newest..oldest values], "small_sample": bool, "avg_min_l10": float}.
     Rate is computed on what's available if fewer than N games.
     """
-    if "pra" not in logs.columns:
+    if "pra" not in logs.columns and "pts" in logs.columns:
         logs = logs.assign(pra=logs["pts"] + logs["reb"] + logs["ast"])
+    from app import sport
+    stale_days = sport.tuning().stale_days
     vals = logs[STAT_COL[market]].tolist()
     out: dict = {}
     for n in WINDOWS:
@@ -34,5 +38,5 @@ def hit_rates(logs: pd.DataFrame, market: str, line: float, today: str | None = 
         out["days_since_last"] = (date.fromisoformat(today) - date.fromisoformat(out["last_game_date"])).days
     else:
         out["days_since_last"] = None
-    out["stale"] = bool(out["days_since_last"] is not None and out["days_since_last"] > STALE_DAYS)
+    out["stale"] = bool(out["days_since_last"] is not None and out["days_since_last"] > stale_days)
     return out

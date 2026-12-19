@@ -1,0 +1,203 @@
+"""NFL as a second sport: sport switching, the feature builder, the four signals, lines and live parsing."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from app import sport, store
+from app.config import DB_PATH, NFL_DB_PATH
+
+
+# ---------------------------------------------------------------- sport switching
+def test_sport_picks_database_and_tuning():
+    assert sport.get() == "nba" and store.db_path() == store.DB_PATH
+    with sport.use("nfl"):
+        assert sport.is_nfl() and store.db_path() == NFL_DB_PATH
+        assert sport.tuning().baseline_games == 8 and sport.tuning().min_role == 35
+    assert sport.get() == "nba" and sport.tuning().baseline_games == 10
+    assert DB_PATH != NFL_DB_PATH
+    with pytest.raises(ValueError):
+        sport.set_("mlb")
+
+
+def test_registry_and_markets_follow_sport():
+    from app import mismatches
+    nba = mismatches.order()
+    with sport.use("nfl"):
+        assert mismatches.order() == ["pass_d", "run_d", "mate_out", "script_high"]
+        assert "rec_yds" in mismatches.markets() and "pts" not in mismatches.markets()
+        assert set(mismatches.registry()) == set(mismatches.order())
+    assert mismatches.order() == nba and "pnr" in nba
+
+
+def test_api_sport_param():
+    from fastapi.testclient import TestClient
+    from app.api import app
+    c = TestClient(app)
+    assert c.get("/api/sport").json()["sport"] == "nba"
+    j = c.get("/api/sport?sport=nfl").json()
+    assert j["sport"] == "nfl" and j["role_unit"] == "snap %" and "td" in j["markets"]
+    assert c.get("/api/sport?sport=cricket").status_code == 400
+    assert c.get("/api/leg?sport=nfl&player_id=1&market=pts&line=1&mismatch=pass_d").status_code == 400
+
+
+# ---------------------------------------------------------------- edge: situation lift
+def _logs(vals, sim):
+    n = len(vals)
+    return pd.DataFrame({"game_id": [f"g{i}" for i in range(n)], "game_date": [f"2026-10-{i + 1:02d}" for i in range(n)],
+                         "opp_abbr": ["S" if s else "X" for s in sim], "rec_yds": vals, "min": [70.0] * n})
+
+
+def test_situation_lift_moves_chance_in_logit_space():
+    from app.edge import compute_edge
+    logs = _logs([40, 60, 45, 55, 50, 70, 35, 65, 50, 52] * 2, [i % 2 == 0 for i in range(20)])
+    with sport.use("nfl"):
+        base = compute_edge(logs, "rec_yds", 49.5, -110, lambda d: d["opp_abbr"] == "S", "sim")
+        up = compute_edge(logs, "rec_yds", 49.5, -110, lambda d: d["opp_abbr"] == "S", "sim", situation_lift=0.2)
+    p0, p1 = base["our_chance"], up["our_chance"]
+    assert p1 > p0
+    lo = np.log(p0 / (1 - p0)) + 0.2
+    assert p1 == pytest.approx(1 / (1 + np.exp(-lo)), abs=0.002)
+    assert up["situation_lift"] == 0.2 and "role_gap" in up
+
+
+# ---------------------------------------------------------------- feature builder
+def _stats(rows):
+    base = {"season_type": "REG", "position": "WR", "player_display_name": "A", "season": 2025, "team": "KC",
+            "opponent_team": "LV", "attempts": 0, "passing_yards": 0, "passing_tds": 0, "sacks_suffered": 0, "carries": 0,
+            "rushing_yards": 0, "rushing_tds": 0, "receptions": 0, "targets": 0, "receiving_yards": 0, "receiving_tds": 0,
+            "special_teams_tds": 0, "receiving_air_yards": 0}
+    return pd.DataFrame([{**base, **r} for r in rows])
+
+
+def test_player_games_adds_zero_stat_snap_games():
+    from app.nfl.features import player_games
+    stats = _stats([{"player_id": "00-0000001", "week": 1, "game_id": "G1", "receptions": 5, "targets": 7,
+                     "receiving_yards": 60, "receiving_tds": 1}])
+    snaps = pd.DataFrame([
+        {"pfr_player_id": "P1", "game_id": "G1", "offense_snaps": 50, "offense_pct": 0.8, "position": "WR",
+         "player": "A", "team": "KC", "opponent": "LV", "season": 2025, "week": 1, "game_type": "REG"},
+        {"pfr_player_id": "P1", "game_id": "G2", "offense_snaps": 30, "offense_pct": 0.5, "position": "WR",
+         "player": "A", "team": "KC", "opponent": "DEN", "season": 2025, "week": 2, "game_type": "REG"}])
+    players = pd.DataFrame([{"pfr_id": "P1", "gsis_id": "00-0000001"}])
+    pg = player_games(stats, snaps, players).sort_values("week")
+    assert list(pg["game_id"]) == ["G1", "G2"]
+    g2 = pg.iloc[1]
+    assert g2["rec_yds"] == 0 and g2["td"] == 0 and g2["min"] == 50.0      # played, caught nothing: a real 0
+    assert pg.iloc[0]["td"] == 1 and pg.iloc[0]["rr_yds"] == 60 and pg.iloc[0]["player_id"] == 1
+
+
+def test_defense_ranks_use_only_earlier_weeks():
+    from app.nfl.features import FACETS, defense_ranks
+    rows = []
+    for season in (2024, 2025):
+        for week in (1, 2, 3):
+            for team, v in (("AAA", 100.0), ("BBB", 50.0)):
+                val = 500.0 if (season, week, team) == (2025, 3, "BBB") else v   # BBB blows up in week 3
+                rows.append({"season": season, "week": week, "defense": team, **{f: val for f in FACETS},
+                             "plays": 60.0, "rz_allowed": 3.0})
+    d = defense_ranks(pd.DataFrame(rows), k=4).set_index(["season", "week", "team"])
+    f = "WR_rec_yds"
+    # week 3's pre-game number doesn't know about week 3; week 4's does
+    assert d.loc[(2025, 3, "BBB"), f] == pytest.approx(50.0)
+    assert d.loc[(2025, 4, "BBB"), f] > 50.0
+    assert d.loc[(2025, 3, "AAA"), f + "_pct"] == 1.0
+
+
+# ---------------------------------------------------------------- signals
+class _Ctx:
+    def __init__(self, status=None, shares=None, players=None):
+        self.status = status or {}
+        self.__dict__["_nfl_shares"] = shares
+        self.players = players
+        self.gsis_of = {}
+        self.mates_out_hist = pd.DataFrame(columns=["game_id", "team", "gsis_out", "role"])
+
+
+def test_key_teammate_out_only_for_matching_bet_types():
+    from app.nfl import signals
+    shares = pd.DataFrame({"team_abbr": ["KC", "KC"], "games": [10, 10], "tgt_share": [0.27, 0.05],
+                           "carry_share": [0.0, 0.55]}, index=pd.Index([1, 2], name="player_id"))
+    players = pd.DataFrame({"player_id": [1, 2], "name": ["Wideout", "Back"]})
+    ctx = _Ctx(status={1: "Out", 2: "Questionable"}, shares=shares, players=players)
+    mates = signals._key_mates_out(ctx)
+    assert [m["name"] for m in mates["KC"]] == ["Wideout"] and mates["KC"][0]["role"] == "target"
+    res = signals.ScoreResult(player_id=3, team_abbr="KC", opp_abbr="LV", score=0, player_pct=None,
+                              defense_pct=None, qualifies=True, reason="")
+    res.__dict__["mates"] = mates["KC"]
+    ok = signals.MATE_OUT.__dict__["market_ok"]
+    assert ok(res, "rec") and ok(res, "rec_yds") and not ok(res, "rush_yds")
+
+
+def test_similar_games_masks():
+    from app.nfl import signals
+    logs = pd.DataFrame({"game_id": ["a", "b", "c"], "position": "WR", "team_abbr": "KC",
+                         "implied": [27.0, 20.0, 24.5], "opp_WR_rec_yds_pct": [0.9, 0.5, 0.7]})
+    m, label = signals.SCRIPT_HIGH.similar_games(None, 1, logs)
+    assert list(m) == [True, False, True] and "24.5" in label
+
+    class C:
+        players = pd.DataFrame({"player_id": [1], "position": ["WR"]})
+    m, label = signals.PASS_D.similar_games(C(), 1, logs)
+    assert list(m) == [True, False, True] and "WRs" in label
+    assert signals.SITUATION_LIFT["pass_d"]["pass_yds"] == pytest.approx(0.21)
+    assert signals.PASS_D.situation_lift is signals.SITUATION_LIFT["pass_d"]
+
+
+# ---------------------------------------------------------------- lines
+def test_kalshi_nfl_event_tickers_and_aliases():
+    from app.data import kalshi
+    games = [{"game_id": "2026_15_NE_KC", "home_abbr": "KC", "away_abbr": "NE", "kick_date": "2026-12-21"},
+             {"game_id": "2026_15_LA_JAX", "home_abbr": "JAX", "away_abbr": "LA", "kick_date": "2026-12-20"}]
+    with sport.use("nfl"):
+        codes = kalshi.slate_codes("2026-12-17", games)
+        assert codes == {"26DEC21", "26DEC20"}
+        assert kalshi._series()["KXNFLRECYDS"] == "rec_yds"
+        mk = lambda t, n, ya, yb, na: {"event_ticker": t, "title": f"Rashee Rice: {n}+ receiving yards",  # noqa: E731
+                                       "yes_sub_title": f"Rashee Rice: {n}+", "yes_ask_dollars": ya,
+                                       "yes_bid_dollars": yb, "no_ask_dollars": na}
+        rows = kalshi.normalize([("rec_yds", mk("KXNFLRECYDS-26DEC21NEKC", 60, "0.52", "0.48", "0.50")),
+                                 ("rec_yds", mk("KXNFLRECYDS-26DEC20LARJAC", 40, "0.52", "0.48", "0.50")),
+                                 ("rec_yds", mk("KXNFLRECYDS-26DEC14NEKC", 60, "0.52", "0.48", "0.50"))],
+                                "2026-12-17", games, "t", codes)
+    got = {(r["home_abbr"], r["away_abbr"], r["line"]) for r in rows}
+    assert got == {("KC", "NE", 59.5), ("JAX", "LA", 39.5)}                 # LAR->LA, JAC->JAX; last week's dropped
+
+
+def test_draftkings_nfl_anytime_td_and_teams():
+    from app.data import draftkings
+    ev = {"id": "e1", "home_team": "Kansas City Chiefs", "away_team": "Los Angeles Rams", "bookmakers": [{
+        "key": "draftkings", "markets": [
+            {"key": "player_anytime_td", "outcomes": [
+                {"name": "Yes", "description": "Rashee Rice", "price": 140},
+                {"name": "No", "description": "Rashee Rice", "price": -175}]},
+            {"key": "player_reception_yds", "outcomes": [
+                {"name": "Over", "description": "Rashee Rice", "point": 62.5, "price": -115},
+                {"name": "Under", "description": "Rashee Rice", "point": 62.5, "price": -105}]}]}]}
+    with sport.use("nfl"):
+        rows = draftkings.normalize_event(ev, "t")
+        assert draftkings.credits_per_game() >= 7
+    by = {r["market"]: r for r in rows}
+    assert by["td"]["line"] == 0.5 and by["td"]["over_odds"] == 140 and by["td"]["under_odds"] == -175
+    assert by["rec_yds"]["home_abbr"] == "KC" and by["rec_yds"]["away_abbr"] == "LA"
+
+
+# ---------------------------------------------------------------- live
+def test_espn_nfl_box_parsing():
+    from app.nfl import live
+    head = {"espnId": "9", "gameStatus": 2, "gameStatusText": "Q3 4:12", "period": 3, "gameClock": "PT04M12.00S",
+            "homeTeam": {"teamTricode": "KC", "score": 17}, "awayTeam": {"teamTricode": "NE", "score": 10}}
+    raw = {"boxscore": {"players": [{"team": {"abbreviation": "KC"}, "statistics": [
+        {"name": "receiving", "keys": ["receptions", "receivingYards", "yardsPerReception", "receivingTouchdowns",
+                                       "longReception", "receivingTargets"],
+         "athletes": [{"athlete": {"id": "4426515", "displayName": "Rashee Rice"}, "stats": ["6", "71", "11.8", "1", "22", "8"]}]},
+        {"name": "rushing", "keys": ["rushingAttempts", "rushingYards", "yardsPerRushAttempt", "rushingTouchdowns", "longRushing"],
+         "athletes": [{"athlete": {"id": "4426515", "displayName": "Rashee Rice"}, "stats": ["1", "-2", "-2.0", "0", "-2"]}]},
+    ]}]}}
+    b = live.box(raw, head, {"4426515": 77})
+    p = b["homeTeam"]["players"][0]
+    assert p["personId"] == 77
+    st = p["statistics"]
+    assert st["rec"] == 6 and st["recYds"] == 71 and st["rushYds"] == -2
+    assert sum(st[k] for k in live.STAT["rr_yds"]) == 69 and sum(st[k] for k in live.STAT["td"]) == 1
+    assert live.elapsed(3, 4.2) == pytest.approx(40.8)
+    assert live.elapsed(5, 6.0) == pytest.approx(64.0)

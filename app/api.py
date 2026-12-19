@@ -10,14 +10,46 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import store
-from app.config import ROOT
-from app.mismatches import ORDER, Context, registry
+from app import sport, store
+from app.config import NFL_DB_PATH, ROOT
+from app.mismatches import Context, context, markets, order, registry
 
 log = logging.getLogger("parlay")
 app = FastAPI(title="NBA Parlay Builder")
 WEB = ROOT / "web"
 SOURCES = ("nba", "injuries", "lineups", "odds")
+NFL_SOURCES = ("nfl", "injuries", "odds")
+
+
+class SportMiddleware:
+    """Pure ASGI: read ?sport=nba|nfl (default nba) and set it for the whole request, so every module
+    (store.connect picks the sport's database) sees it. Unknown values are a 400."""
+
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        from urllib.parse import parse_qs
+        q = parse_qs(scope.get("query_string", b"").decode())
+        name = (q.get("sport") or ["nba"])[0].lower()
+        if name not in sport.SPORTS:
+            resp = JSONResponse(status_code=400, content={"detail": f"sport must be one of {', '.join(sport.SPORTS)}"})
+            return await resp(scope, receive, send)
+        tok = sport.set_(name)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            sport._current.reset(tok)
+
+
+app.add_middleware(SportMiddleware)
+
+
+def _sports_on() -> list[str]:
+    """Background jobs run for the NBA always, and for the NFL once its data has been built."""
+    return ["nba"] + (["nfl"] if NFL_DB_PATH.exists() else [])
 
 
 @app.on_event("startup")
@@ -32,16 +64,19 @@ _SNAP_LOCK = __import__("threading").Lock()
 
 
 def _auto_snapshot() -> None:
-    """Log tonight's singles for the results test, once, before the first tip."""
+    """Log tonight's singles for the results test, once, before the first tip (NFL: once per game day)."""
     if not _SNAP_LOCK.acquire(blocking=False):
         return
     try:
         from app import tracker
-        r = tracker.ensure_snapshot()
-        if r:
-            log.info("results snapshot: %s", r.get("message"))
-    except Exception:  # noqa: BLE001
-        log.exception("results snapshot failed")
+        for sp in _sports_on():
+            with sport.use(sp):
+                try:
+                    r = tracker.ensure_snapshot()
+                    if r:
+                        log.info("results snapshot (%s): %s", sp, r.get("message"))
+                except Exception:  # noqa: BLE001
+                    log.exception("results snapshot failed (%s)", sp)
     finally:
         _SNAP_LOCK.release()
 
@@ -51,12 +86,14 @@ def _grade_loop() -> None:
     from app import live
     from app.data import nba
     while True:
-        try:
-            n = live.grade_picks(nba.today_et().isoformat())
-            if n:
-                log.info("auto picks: graded %d from final box scores", n)
-        except Exception:  # noqa: BLE001
-            log.exception("auto pick grading failed")
+        for sp in _sports_on():
+            with sport.use(sp):
+                try:
+                    n = live.grade_picks(nba.today_et().isoformat())
+                    if n:
+                        log.info("auto picks (%s): graded %d from final box scores", sp, n)
+                except Exception:  # noqa: BLE001
+                    log.exception("auto pick grading failed (%s)", sp)
         time.sleep(60)
 
 
@@ -75,7 +112,7 @@ async def _any_error(_req, exc: Exception):
 def _freshness(date: str | None = None) -> dict:
     st = store.refresh_status()
     out = {s: st.get(s, {"source": s, "last_ok": None, "status": "never", "message": "not pulled yet"})
-           for s in SOURCES}
+           for s in (NFL_SOURCES if sport.is_nfl() else SOURCES)}
     if date and f"odds@{date}" in st:           # DK lines are per date: show the chosen slate's pull
         out["odds"] = {**st[f"odds@{date}"], "source": "odds"}
     return out
@@ -94,19 +131,43 @@ def _check_date(date: str | None) -> str | None:
 
 @app.get("/api/dates")
 def dates() -> dict:
-    """Today and tomorrow (US/Eastern) plus how many games / DK props are cached for each."""
+    """Today and tomorrow (US/Eastern) plus how many games / DK props are cached for each.
+    NFL: this week and next week (a slate is keyed by its first game day)."""
     import datetime as dt
 
-    today = Context().date_et
-    days = [today, (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()]
+    today = context().date_et
+    if sport.is_nfl():
+        later = [r["game_date"] for r in store.query(
+            "SELECT DISTINCT game_date FROM games WHERE game_date>? ORDER BY game_date LIMIT 1", (today,))]
+        days, labels = [today, *later], ["This week", "Next week"]
+    else:
+        days, labels = [today, (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()], ["Today", "Tomorrow"]
     out = []
     for i, d in enumerate(days):
-        games = store.query("SELECT game_id FROM games WHERE game_date=?", (d,))
+        games = store.query("SELECT * FROM games WHERE game_date=?", (d,))
         ids = [g["game_id"] for g in games]
         n_props = store.query(f"SELECT COUNT(*) n FROM props WHERE game_id IN ({','.join('?' * len(ids))})",
                               tuple(ids))[0]["n"] if ids else 0
-        out.append({"date": d, "label": "Today" if i == 0 else "Tomorrow", "games": len(ids), "props": n_props})
+        row = {"date": d, "label": labels[i], "games": len(ids), "props": n_props}
+        if sport.is_nfl() and games:
+            row.update(week=games[0].get("week"), last=max(g.get("kick_date") or d for g in games))
+        out.append(row)
     return {"dates": out}
+
+
+@app.get("/api/sport")
+def sport_info() -> dict:
+    """What the UI needs to label things for the chosen sport."""
+    t = sport.tuning()
+    nfl = sport.is_nfl()
+    out = {"sport": sport.get(), "markets": markets(), "recent_n": t.recent_n, "recent_label": t.recent_label,
+           "baseline_games": t.baseline_games, "min_role": t.min_role,
+           "role_unit": "snap %" if nfl else "min", "slate_word": "week" if nfl else "night",
+           "sources": list(NFL_SOURCES if nfl else SOURCES)}
+    if nfl:
+        from app.data import lines
+        out["lines_setting"] = lines.source_setting()
+    return out
 
 
 # ---------------------------------------------------------------- routes
@@ -117,14 +178,14 @@ def health() -> dict:
 
 @app.get("/api/slate")
 def slate(date: str | None = None) -> dict:
-    ctx = Context(_check_date(date))
+    ctx = context(_check_date(date))
     counts = {r["game_id"]: r["n"] for r in store.query(
         "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL AND COALESCE(is_alt,0)=0 GROUP BY game_id")}
     alts = {r["game_id"]: r["n"] for r in store.query(
         "SELECT game_id, COUNT(*) n FROM props WHERE player_id IS NOT NULL AND is_alt=1 GROUP BY game_id")}
     games = [{
         "game_id": g["game_id"], "away": g["away_abbr"], "home": g["home_abbr"],
-        "tip_utc": g["tip_utc"], "status_text": g["status_text"],
+        "tip_utc": g["tip_utc"], "status_text": g["status_text"], "kick_date": g.get("kick_date"),
         "n_props": counts.get(g["game_id"], 0), "n_alt": alts.get(g["game_id"], 0),
         "has_props": counts.get(g["game_id"], 0) > 0,
     } for g in ctx.games]
@@ -136,11 +197,23 @@ def mismatches() -> list[dict]:
     reg = registry()
     return [{"key": k, "label": reg[k].label, "group": reg[k].group, "markets": sorted(reg[k].markets),
              "player_side": reg[k].player_side, "defense_side": reg[k].defense_side,
-             "data_source": reg[k].data_source, "plain": reg[k].plain} for k in ORDER]
+             "data_source": reg[k].data_source, "plain": reg[k].plain,
+             "situation_lift": getattr(reg[k], "situation_lift", None)} for k in order()]
 
 
-MismatchKey = Literal["pnr", "roll", "rim", "three", "reb", "defout", "usage",
-                      "pace", "playmaker", "iso", "transition", "post"]
+MismatchKey = str        # checked against the chosen sport's registry (_check_keys)
+
+
+def _check_keys(keys: list[str]) -> None:
+    bad = [k for k in keys if k not in registry()]
+    if bad:
+        raise HTTPException(400, f"unknown signal {', '.join(bad)} for {sport.get().upper()}")
+
+
+def _check_market(m: str) -> str:
+    if m not in markets():
+        raise HTTPException(400, f"unknown bet type {m} for {sport.get().upper()}; choose from {', '.join(markets())}")
+    return m
 
 
 class TargetHit(BaseModel):
@@ -158,8 +231,7 @@ class BuildReq(BaseModel):
     # "safest" = likeliest legs that still beat their price (odds/hit targets ignored in both)
     target_mode: Literal["recommended", "targets", "best_value", "safest", "singles"] = "targets"
     date: str | None = None           # slate date YYYY-MM-DD (US/Eastern); default today
-    markets: list[Literal["pts", "reb", "ast", "3pm", "pra"]] = Field(
-        default_factory=lambda: ["pts", "reb", "ast", "3pm", "pra"])
+    markets: list[str] = Field(default_factory=list)      # empty = every bet type of the sport
     target_odds: float = 500
     target_legs: int = Field(3, ge=2, le=6)
     target_hit: TargetHit = Field(default_factory=TargetHit)
@@ -176,9 +248,13 @@ def build(req: BuildReq) -> dict:
         raise HTTPException(400, "target_odds must be American odds (e.g. +500 or -150)")
     if not req.mismatch and not req.mismatches:
         raise HTTPException(400, "pick at least one mismatch")
+    _check_keys([*([req.mismatch] if req.mismatch else []), *req.mismatches])
+    for m in req.markets:
+        _check_market(m)
     t0 = time.perf_counter()
     payload = req.model_dump()
-    res = run_build(payload, Context(_check_date(req.date)))
+    payload["markets"] = payload["markets"] or markets()
+    res = run_build(payload, context(_check_date(req.date)))
     res["elapsed_s"] = round(time.perf_counter() - t0, 2)
     res["request"] = payload
     res["freshness"] = _freshness(req.date)
@@ -186,11 +262,13 @@ def build(req: BuildReq) -> dict:
 
 
 @app.get("/api/leg")
-def leg(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line: float,
+def leg(player_id: int, market: str, line: float,
         mismatch: MismatchKey, odds: float | None = None, date: str | None = None) -> dict:
     from app.evidence import leg_evidence
 
-    return leg_evidence(Context(_check_date(date)), player_id, market, line, mismatch, odds)
+    _check_market(market)
+    _check_keys([mismatch])
+    return leg_evidence(context(_check_date(date)), player_id, market, line, mismatch, odds)
 
 
 _CTX: dict = {}
@@ -198,17 +276,17 @@ _CTX: dict = {}
 
 def _ctx(date: str | None) -> Context:
     """Reuse one Context per slate date for 2 minutes, so stepping a line up/down stays fast."""
-    key = date or "today"
+    key = (sport.get(), date or "today")
     hit = _CTX.get(key)
     if hit and time.monotonic() - hit[0] < 120:
         return hit[1]
-    ctx = Context(date)
+    ctx = context(date)
     _CTX[key] = (time.monotonic(), ctx)
     return ctx
 
 
 @app.get("/api/line")
-def line(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], line: float,
+def line(player_id: int, market: str, line: float,
          mismatch: MismatchKey, date: str | None = None) -> dict:
     """Reprice one prop at any line: DK's price if it offers that line (main or alt), else no price,
     plus our chance, the edge, hit rates and the matchup split at that line. `ladder` lists every
@@ -218,6 +296,8 @@ def line(player_id: int, market: Literal["pts", "reb", "ast", "3pm", "pra"], lin
     from app.mismatches import get
     from app.search import expected_roi
 
+    _check_market(market)
+    _check_keys([mismatch])
     ctx = _ctx(_check_date(date))
     ids = [g["game_id"] for g in ctx.games]
     rows = store.query(
@@ -291,7 +371,7 @@ def board_live() -> dict:
     """In-game numbers for every board leg still waiting; legs in final games are graded on the spot."""
     from app import live
     from app.data import nba
-    return live.board_live(nba.today_et().isoformat())
+    return live.board_live(nba.today_et().isoformat())   # (sport comes from ?sport=)
 
 
 @app.delete("/api/board/{entry_id}")

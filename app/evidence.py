@@ -32,9 +32,13 @@ def game_log_rows(logs: pd.DataFrame, market: str, line: float, n: int = 20) -> 
     rows = []
     for r in logs.head(n).itertuples():
         v = float(getattr(r, col))
-        rows.append({"game_date": r.game_date, "opp": r.opp_abbr, "home": bool(r.home),
-                     "min": round(float(r.min), 1), "value": v, "over": v > line,
-                     "pts": r.pts, "reb": r.reb, "ast": r.ast, "fg3m": r.fg3m})
+        row = {"game_date": r.game_date, "opp": r.opp_abbr, "home": bool(r.home),
+               "min": round(float(r.min), 1), "value": v, "over": v > line}
+        for k in ("pts", "reb", "ast", "fg3m", "pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "td", "week"):
+            if hasattr(r, k):
+                x = getattr(r, k)
+                row[k] = None if pd.isna(x) else (int(x) if k == "week" else float(x))
+        rows.append(row)
     return rows
 
 
@@ -45,7 +49,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
 
     scorer = get(mismatch)
     logs = ctx.player_logs(player_id)
-    if "pra" not in logs.columns:
+    if "pra" not in logs.columns and "pts" in logs.columns:
         logs = logs.assign(pra=logs["pts"] + logs["reb"] + logs["ast"])
     col = STAT_COL[market]
     team = logs["team_abbr"].iloc[0] if len(logs) else None
@@ -61,12 +65,13 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     other = logs[~logs["game_id"].isin(similar_ids)]
 
     splits = [
-        _split(logs, col, line, "All games this season"),
-        {**_split(sim, col, line, (edge.get("similar_label") or "similar games").capitalize()), "similar": True},
+        _split(logs, col, line, "All games (this season and last)" if "week" in logs.columns else "All games this season"),
+        {**_split(sim, col, line, (lambda t: t[:1].upper() + t[1:])(edge.get("similar_label") or "similar games")), "similar": True},
         _split(other, col, line, "All other games"),
     ]
     if opp:
-        splits.append(_split(logs[logs["opp_abbr"] == opp], col, line, f"vs {opp} this season"))
+        splits.append(_split(logs[logs["opp_abbr"] == opp], col, line,
+                             f"vs {opp}" + ("" if "week" in logs.columns else " this season")))
     home_tonight = next((g["home_abbr"] == team for g in ctx.games if team in (g["home_abbr"], g["away_abbr"])), None)
     if home_tonight is not None:
         splits.append(_split(logs[logs["home"] == int(home_tonight)], col, line,

@@ -17,9 +17,12 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
     """
     import datetime as dt
 
+    from app import sport
     from app.data import injuries, lines, nba
 
     store.init_db()
+    if sport.is_nfl():
+        return _refresh_nfl(force, date)
     today = nba.today_et()
     day = dt.date.fromisoformat(date) if date else today
     steps = [("nba", lambda: nba.refresh_nba(force=force)),
@@ -30,6 +33,25 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
               ("lineups", lambda: injuries.refresh_lineups(day)),
               ("odds", lambda: lines.refresh_lines(force=force, date_et=day.isoformat()))]
     out: dict[str, dict] = {}
+    for name, fn in steps:
+        try:
+            res = fn()
+            out[name] = {"ok": bool(res.get("ok")), "message": res.get("message", "")}
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            msg = f"{type(exc).__name__}: {exc}"
+            store.mark_refresh(name, False, msg)
+            out[name] = {"ok": False, "message": msg}
+    return out
+
+
+def _refresh_nfl(force: bool, date: str | None) -> dict[str, dict]:
+    """NFL: nflverse stats/schedule/injuries (one step, 12h cache), then that week's lines."""
+    from app.data import lines
+    from app.nfl import data as nfl
+    out: dict[str, dict] = {}
+    steps = [("nfl", lambda: nfl.refresh_nfl(force=force)),
+             ("odds", lambda: lines.refresh_lines(force=force, date_et=date or nfl.slate_key()))]
     for name, fn in steps:
         try:
             res = fn()

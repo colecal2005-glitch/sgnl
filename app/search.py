@@ -17,7 +17,7 @@ from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_DIFF_PCT, REC_MIN_
                         BM_MAX, EDGE_SHRINK_GAMES)
 from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
-from app.mismatches import ORDER, Context
+from app.mismatches import ORDER, Context, context as sport_context, markets as sport_markets
 
 MAX_COMBOS_PER_SIZE = 300_000   # above this, shrink the leg pool for that size (prune)
 MIN_LEGS, MAX_LEGS = 2, 7
@@ -399,10 +399,10 @@ def requested_mismatches(req: dict) -> list[str]:
 
 def build(req: dict, ctx: Context | None = None) -> dict:
     """Full pipeline for /api/build. req keys as in the brief section 7, plus `mismatches: [...]`."""
-    ctx = ctx or Context()
+    ctx = ctx or sport_context()
     keys = requested_mismatches(req)
     all_legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
-                                  req.get("markets") or ALL_MARKETS, k=10_000,
+                                  req.get("markets") or sport_markets(), k=10_000,
                                   include_alt=bool(req.get("include_alt", True)),
                                   min_edge=req.get("min_edge") or DEFAULT_MIN_EDGE)
     from app.legs import top_groups

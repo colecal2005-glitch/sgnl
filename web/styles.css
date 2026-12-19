@@ -59,6 +59,10 @@ button, select, input { font: inherit; color: inherit; }
 .tb-inner { max-width: 1320px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 22px; min-height: 48px; }
 .wordmark { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
 .wordmark svg { fill: var(--accent); }
+.sport-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; gap: 2px; }
+.sport-btn { border: 0; background: none; cursor: pointer; padding: 3px 11px; border-radius: 999px; color: var(--muted); font: 600 12px/1.4 inherit; letter-spacing: .04em; }
+.sport-btn:hover { color: var(--ink); }
+.sport-btn.on { background: var(--ink); color: var(--bg, #fff); }
 .tabs { display: flex; align-self: stretch; gap: 2px; }
 .tab {
   background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; padding: 0 12px; color: var(--muted);

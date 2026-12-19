@@ -3,6 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "cache.db"
+NFL_DB_PATH = ROOT / "data" / "nfl.db"   # the NFL side keeps its own file (app/sport.py)
 
 SEASON = "2026-27"
 SEASON_TYPE = "Regular Season"
