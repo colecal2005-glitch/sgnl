@@ -1166,6 +1166,11 @@
         " · ", "$1 each: " + (s.roi >= 0 ? "+" : "") + fmtPct(s.roi, 1) + " " + what));
   }
 
+  // Positions open their analysis: the pick as of the slate it was taken on (NFL: that week's sheet)
+  function openPosition(e, l) {
+    openDrawer(Object.assign({}, l, { slate_date: e.slate_date }), l.mismatch || null);
+  }
+
   function boardResults() {
     loadBoard(false);
     if (!board.liveTimer) pollLive();
@@ -1205,9 +1210,15 @@
 
     wrap.appendChild(h("h4", { class: "rs-h" }, "All positions"));
     wrap.appendChild(h("div", { class: "bd-list" }, d.entries.map(function (e) {
-      return h("article", { class: "bd-entry " + (e.result || "wait"), id: "pos-" + e.id },
+      var single = e.kind !== "parlay" && e.legs[0];
+      return h("article", { class: "bd-entry " + (e.result || "wait") + (single ? " clickable" : ""), id: "pos-" + e.id,
+          title: single ? "Click for the full analysis" : null,
+          onclick: single ? function (ev) { if (!ev.target.closest("button, a")) openPosition(e, e.legs[0]); } : null },
         h("div", { class: "bd-head" },
-          h("div", { class: "bd-title" }, h("strong", null, e.kind === "parlay" ? e.name : (e.legs[0] ? e.legs[0].player_name : e.name)),
+          h("div", { class: "bd-title" }, e.kind !== "parlay" && e.legs[0]
+              ? h("button", { type: "button", class: "bd-open", title: "Open the analysis", onclick: function () { openPosition(e, e.legs[0]); } },
+                  h("strong", null, e.legs[0].player_name), h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " ›"))
+              : h("strong", null, e.name),
             h("span", { class: "muted small" }, " " + fmtGameDate(e.slate_date) + (e.kind === "parlay" ? " · " + e.n_legs + " legs" : ""))),
           entryStatus(e)),
         h("div", { class: "bd-nums small" },
@@ -1219,10 +1230,13 @@
           !e.locked && e.result == null ? h("button", { type: "button", class: "link-btn danger", disabled: !!board.busy["rm" + e.id],
             onclick: function () { removeFromBoard(e.id); } }, "Remove") : null),
         h("div", { class: "bd-legs" }, e.legs.map(function (l) {
-          return h("div", { class: "bd-leg" + (l.result === "void" ? " void" : "") },
-            h("span", { class: "bd-leg-name" }, e.kind === "parlay" ? l.player_name : "", e.kind === "parlay" ? " " : "",
+          return h("div", { class: "bd-leg clickable" + (l.result === "void" ? " void" : ""),
+              onclick: function (ev) { if (!ev.target.closest("button, a")) { ev.stopPropagation(); openPosition(e, l); } } },
+            h("button", { type: "button", class: "bd-leg-name bd-open", title: "Open the analysis", onclick: function () { openPosition(e, l); } },
+              e.kind === "parlay" ? h("strong", null, l.player_name + " ") : null,
               "O " + l.line + " " + marketShort(l.market), h("span", { class: "muted small" }, " " + l.team_abbr + " v " + l.opp_abbr +
-                " · " + (l.estimated ? "est. " : "") + fmtOdds(l.over_odds) + " · model " + fmtPct(l.our_chance))),
+                " · " + (l.estimated ? "est. " : "") + fmtOdds(l.over_odds) + " · model " + fmtPct(l.our_chance)),
+              h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " See analysis ›")),
             liveCell(e, l));
         })));
     })));
@@ -2265,12 +2279,12 @@
     body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Pulling the evidence, the record and the price…"));
     $("drawer-close").focus();
 
-    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch].join("|");
+    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch, leg.slate_date || ""].join("|");
     var token = ++drawerToken;
     var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
     if (leg.over_odds != null) q.odds = leg.over_odds;
     else if (leg.edge && leg.edge.est_odds != null) q.odds = leg.edge.est_odds;
-    if (state.date || state.slateDate) q.date = state.date || state.slateDate;
+    if (leg.slate_date || state.date || state.slateDate) q.date = leg.slate_date || state.date || state.slateDate;
     var p = legCache[key] ? Promise.resolve(legCache[key]) : api("/api/leg?" + new URLSearchParams(q).toString());
     p.then(function (data) {
       legCache[key] = data;

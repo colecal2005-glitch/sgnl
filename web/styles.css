@@ -843,3 +843,15 @@ details.fold-inline > summary { font-size: 12px; color: var(--ink-2); display: f
 .room-t { color: var(--muted); }
 .game-line .mu-part.wx { color: var(--mk-wx); font-weight: 600; }
 .game-line .mu-part + .mu-part::before { content: "·"; margin-right: 8px; color: var(--muted); }
+
+/* ---- positions open their analysis */
+.bd-open { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.bd-open:hover strong, .bd-open:focus-visible strong { text-decoration: underline; text-underline-offset: 3px; }
+.bd-leg-name.bd-open { border-radius: 6px; }
+.bd-leg-name.bd-open:hover { background: var(--hover); }
+.bd-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bd-entry.clickable, .bd-leg.clickable { cursor: pointer; }
+.bd-entry.clickable:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bd-leg.clickable:hover { background: var(--hover); }
+.bd-open-ico { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent-bg);
+  color: var(--accent); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
