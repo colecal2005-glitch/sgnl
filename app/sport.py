@@ -50,8 +50,8 @@ class Tuning:
 
 TUNING = {
     "nba": Tuning(baseline_games=10, recent_n=20, recent_label="Last 20", min_role=15, stale_days=7),
-    # NFL: 17-game seasons, one game a week. The form window runs back into last season (see docs/nfl-signals.md).
-    "nfl": Tuning(baseline_games=8, recent_n=20, recent_label="Last 20 (2 seasons)", min_role=35, stale_days=16),
+    # NFL: one game a week, this season only (the user's call: last season's roles and teams are too different).
+    "nfl": Tuning(baseline_games=8, recent_n=20, recent_label="This season", min_role=35, stale_days=16),
 }
 
 

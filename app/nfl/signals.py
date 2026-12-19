@@ -1,6 +1,6 @@
 """The NFL signals that held up in the 2023-2025 backtest (docs/nfl-signals.md). Same Scorer contract as
 app/mismatches: score(ctx) -> {player_id: ScoreResult} for this week's players, similar_games(ctx, pid,
-logs) -> which of his past games (this season and last) looked like this week.
+logs) -> which of his past games this season looked like this week.
 
     pass_d       the opponent is in the softest third at what it allows through the air to his position
     run_d        ...on the ground

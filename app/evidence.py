@@ -65,7 +65,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     other = logs[~logs["game_id"].isin(similar_ids)]
 
     splits = [
-        _split(logs, col, line, "All games (this season and last)" if "week" in logs.columns else "All games this season"),
+        _split(logs, col, line, "All games this season"),
         {**_split(sim, col, line, (lambda t: t[:1].upper() + t[1:])(edge.get("similar_label") or "similar games")), "similar": True},
         _split(other, col, line, "All other games"),
     ]

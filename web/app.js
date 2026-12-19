@@ -185,8 +185,10 @@
   // NFL: the slate is a week, not a night. One place rewrites the NBA wording in text and tooltips.
   var NFL_WORDS = [[/\btonight's\b/g, "this week's"], [/\bTonight's\b/g, "This week's"], [/\btonight\b/g, "this week"],
     [/\bTonight\b/g, "This week"], [/\bfirst tip\b/g, "first kickoff"], [/\bbefore tip\b/g, "before kickoff"],
-    [/\bhas tipped\b/g, "has kicked off"], [/\bMinutes\b/g, "Snap %"], [/\bsimilar games this season\b/g, "similar games (this season and last)"],
-    [/\bhis own games this season\b/g, "his own games this season and last"], [/\beach day before\b/g, "each game day before"],
+    [/\bhas tipped\b/g, "has kicked off"], [/\bMinutes\b/g, "Snap %"], [/\beach day before\b/g, "each game day before"],
+    // NFL uses this season only: at most 17 games, so "last 20" means "this season"
+    [/\bLast 20 65%\+/g, "Season 65%+"], [/\bhis last 20 games\b/g, "his games this season"], [/\bLast 20 games\b/g, "This season's games"],
+    [/\bLast 20\b/g, "This season"],
     // NFL lines may come from Kalshi or DraftKings: say "the book" in the shared help text
     [/\bDraftKings'/g, "the book's"], [/\bDraftKings\b/g, "the book"], [/\bDK's\b/g, "the book's"], [/\bat DK prices\b/g, "at the book's prices"]];
   function words(t) {
@@ -1728,7 +1730,7 @@
         chip("Similar 85%+", state.simLineOnly, function () { state.simLineOnly = !state.simLineOnly; render(); },
           { title: "Only picks that cleared tonight's exact line in 85% or more of his similar games this season" }),
         chip("Last 20 65%+", state.l20Only, function () { state.l20Only = !state.l20Only; render(); },
-          { title: "Only picks he's gone over in 13 or more of his last 20 games (65%+)" + (NFL ? ", counting back into last season" : "") }),
+          { title: NFL ? "Only picks he's gone over in 65%+ of his games this season" : "Only picks he's gone over in 13 or more of his last 20 games (65%+)" }),
         h("div", { class: "view-toggle", role: "group", "aria-label": "Layout" },
           [["cards", "Cards"], ["table", "Table"]].map(function (o) {
             return h("button", { type: "button", "aria-pressed": String(state.singlesView === o[0]), onclick: function () { state.singlesView = o[0]; render(); } }, o[1]);

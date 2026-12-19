@@ -225,3 +225,10 @@ ticks for the three things that change an NFL player's numbers the most, so you 
   during the game. This comes from Open-Meteo's historical forecast for the 3 hours from kickoff, fetched once
   per game. 2+ mm agreed with the official game weather notes on 13 of 15 games.
 The marks don't change the model's numbers. The model's own lineup and caution handling (above) is about this week.
+
+### This season only
+At the user's request, the NFL model uses only this season's games: his usual, the "last 20" (now "this season",
+at most 17 games), the similar games, hit rates, teammates in and out, and the game marks. The backtest above was
+run with a window reaching into last season. With fewer games, more picks carry a "small sample" tag and fewer
+reach Validated (17 instead of 29 in week 15 of 2026). The database still holds last season, so going back is a
+one-line change in `NFLContext.logs` (`app/nfl/context.py`).

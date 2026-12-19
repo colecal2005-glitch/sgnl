@@ -1,7 +1,6 @@
 """NFLContext: the NBA Context's interface over the NFL tables, so legs / edge / search / tracker run as-is.
 
-The slate is a week (keyed by its first game day). `logs` hold this season and last (17 games a
-season is too few on its own), newest first; `min` is offensive snap share.
+The slate is a week (keyed by its first game day). `logs` hold this season only, newest first; `min` is offensive snap share.
 """
 from __future__ import annotations
 
@@ -37,8 +36,11 @@ class NFLContext(Context):
             df = store.read_df("game_logs")
         except Exception:  # noqa: BLE001  (not built yet)
             return pd.DataFrame(columns=["player_id", "game_id", "game_date", "opp_abbr", "min"])
-        # only games before this slate (a past week's sheet must not see its own results)
+        # only games before this slate (a past week's sheet must not see its own results), this season only
         df = df[df["game_date"] < self.date_et] if len(df) else df
+        if len(df):
+            season = self.week[0] if self.week else int(df["season"].max())
+            df = df[df["season"] == season]
         return df.sort_values(["game_date", "game_id"], ascending=False)
 
     @cached_property
@@ -50,7 +52,7 @@ class NFLContext(Context):
         return self.players.set_index("player_id")
 
     def raw_player_logs(self, player_id: int) -> pd.DataFrame:
-        """Every game he played (this season and last), newest first."""
+        """Every game he played this season, newest first."""
         g = self._by_player.get(int(player_id))
         return g if g is not None else self.logs.iloc[0:0]
 
@@ -100,7 +102,8 @@ class NFLContext(Context):
     @cached_property
     def mates_out_hist(self) -> pd.DataFrame:
         try:
-            return store.read_df("nfl_mates_out")
+            df = store.read_df("nfl_mates_out")
+            return df[df["season"] == self.week[0]] if self.week and "season" in df else df
         except Exception:  # noqa: BLE001
             return pd.DataFrame(columns=["game_id", "team", "gsis_out", "role"])
 
