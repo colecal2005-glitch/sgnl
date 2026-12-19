@@ -1406,6 +1406,30 @@
     return h("span", { class: "badge warn", title: "He played " + Math.round(g) + " more points of snap share in the similar games than in his other games, so part of that gap is a bigger role, not the matchup." }, "bigger role");
   }
 
+  // NFL usage in and out (app/nfl/lineup.py) and this week's cautions (app/nfl/cautions.py)
+  function lastName(n) { var p = String(n || "").split(" "); return p[p.length - 1]; }
+  function lineupBadges(leg) {
+    if (!NFL) return null;
+    var e = (leg && leg.edge) || {}, lu = e.lineup, out = [];
+    if (lu && lu.back && lu.n_dropped) {
+      var who = lu.back.map(function (b) { return b.name; }).join(" and ");
+      out.push(h("span", { class: "badge warn", title: who + " is expected back. He averaged " + fmtNum(lu.avg_dropped, 1) + " in the " + lu.n_dropped +
+        " games without " + (lu.back.length > 1 ? "them" : "him") + " and " + fmtNum(lu.avg_kept, 1) + " otherwise, so the model leaves those games out." },
+        lu.back.map(function (b) { return lastName(b.name); }).join(", ") + " back · " + fmtNum(lu.avg_dropped, 1) + "→" + fmtNum(lu.avg_kept, 1)));
+    }
+    if (lu && lu.out && lu.out.length) {
+      var names = lu.out.map(function (m) { return m.name; }).join(" and ");
+      out.push(h("span", { class: "badge warn", title: lu.out_mode === "without"
+          ? names + " is out. The model uses only his " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + "."
+          : names + " is out and he has only " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + ": nobody knows the new usage yet, so our chance leans on the market." },
+        lu.out.map(function (m) { return lastName(m.name); }).join(", ") + " out" + (lu.out_mode === "without" ? " · " + lu.n_without + "g without" : "")));
+    }
+    (e.cautions || []).forEach(function (c) {
+      out.push(h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label));
+    });
+    return out.length ? out : null;
+  }
+
   function legRow(leg, opts) {
     opts = opts || {};
     var name = leg.player_name || leg.player_name_raw || "Player " + leg.player_id;
@@ -1443,7 +1467,7 @@
           h("div", { class: "leg-player" }, opts.rank ? h("span", { class: "rank" }, rank2(opts.rank)) : null, h("span", { class: "leg-name" }, name),
             h("span", { class: "leg-team" }, leg.team_abbr + " v " + leg.opp_abbr),
             injuryBadge(leg.injury_status),
-            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg)),
+            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg), lineupBadges(leg)),
           h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)),
             h("span", { class: "leg-odds" + (leg.over_odds == null ? " none" : "") }, leg.over_odds != null ? fmtOdds(leg.over_odds) : "no " + BK() + " line"),
             leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line" }, "Alt") : null)),
@@ -1783,7 +1807,7 @@
       h("div", { class: "c c-player" },
         h("div", { class: "p-name" }, name, proven ? h("span", { class: "val", title: PROVEN_HELP }, "V") : null),
         h("div", { class: "sub" }, leg.team_abbr + " v " + leg.opp_abbr, injuryBadge(leg.injury_status),
-          leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg))),
+          leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg), lineupBadges(leg))),
       h("div", { class: "c c-bet", onclick: stopEv },
         h("div", { class: "bet-line" }, lineStepper(leg, function (d) { stepBrowseLine(base, d); }, state.lineLoading[k]),
           h("span", { class: "mk" }, marketShort(leg.market))),
@@ -2211,9 +2235,34 @@
     }
   }
 
+  // NFL: what changed this week around him (teammates in / out) and what the game will force (cautions)
+  function lineupSection(d) {
+    if (!NFL) return null;
+    var e = d.edge || {}, lu = d.lineup || e.lineup || {}, items = [];
+    if (lu.back && lu.n_dropped) {
+      items.push(h("li", null, h("b", null, lu.back.map(function (b) { return b.name; }).join(" and ") + " back. "),
+        "He averaged " + fmtNum(lu.avg_dropped, 1) + " in the " + lu.n_dropped + " games without " + (lu.back.length > 1 ? "them" : "him") +
+        " and " + fmtNum(lu.avg_kept, 1) + " with " + (lu.back.length > 1 ? "them" : "him") + ". Those games are left out of every number below (greyed in the game log)."));
+    }
+    if (lu.out && lu.out.length) {
+      var names = lu.out.map(function (m) { return m.name; }).join(" and ");
+      items.push(h("li", null, h("b", null, names + " out. "), lu.out_mode === "without"
+        ? "The numbers below use only his " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + (lu.avg_without != null ? " (" + fmtNum(lu.avg_without, 1) + " vs " + fmtNum(lu.avg_with, 1) + " with)" : "") + "."
+        : "He has " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + ", too few to know the new usage" +
+          (e.market_pull ? ", so our chance is pulled halfway to the market." : ".")));
+    }
+    (e.cautions || []).forEach(function (c) {
+      items.push(h("li", null, h("b", null, c.label + ": "), c.detail + ". " + c.why + " Lowers our chance (measured on 2023-2025)."));
+    });
+    if (!items.length) return null;
+    return h("section", { class: "d-section" }, secHead("", "This week's lineup and cautions", null), h("ul", { class: "plain-list" }, items));
+  }
+
   function renderDrawerBody(leg, d) {
     var body = clear($("drawer-body"));
     body.appendChild(heroSection(leg, d));
+    var lc = lineupSection(d);
+    if (lc) body.appendChild(lc);
     body.appendChild(whySection(d));
     body.appendChild(stepsSection(d));
     body.appendChild(splitsSection(d));
@@ -2368,8 +2417,8 @@
       " The small bronze tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
       var over = g.value != null && g.value > line;
-      return h("tr", { class: g.similar ? "sim-row" : null },
-        h("td", null, fmtGameDate(g.game_date)),
+      return h("tr", { class: g.similar ? "sim-row" : g.left_out ? "muted" : null, title: g.left_out ? "Left out of the model: the lineup was different from this week's" : null },
+        h("td", null, fmtGameDate(g.game_date), g.left_out ? h("small", null, " (left out)") : null),
         h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Similar game", "aria-label": "similar game" }, "●") : null),
         h("td", { class: "r" }, fmtNum(g.min, 0)),
         h("td", { class: "r" }, fmtNum(g.value)),
@@ -2409,10 +2458,11 @@
       var y0 = y(val), hgt = Math.max(1.5, padT + ih - y0);
       var opp = (g.home ? "" : "@") + g.opp;
       var dim = anySim && !g.similar;
-      var grp = s("g", { opacity: dim ? 0.5 : 1 },
+      var grp = s("g", { opacity: g.left_out ? 0.22 : dim ? 0.5 : 1 },
         s("title", null, fmtGameDate(g.game_date) + " · " + (g.home ? "vs " : "@ ") + g.opp + " · " + fmtNum(g.min, 0) + (NFL ? "% of snaps · " : " min · ") +
           fmtNum(g.value) + " " + marketShort(market) + (over ? " (over)" : " (under)") +
-          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · similar game" : "")));
+          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · similar game" : "") +
+          (g.left_out ? " · left out: the lineup was different from this week's" : "")));
       if (g.similar) {
         grp.appendChild(s("rect", { x: (cx - slot / 2 + 1).toFixed(1), y: padT, width: (slot - 2).toFixed(1), height: ih, rx: 1,
           style: { fill: "var(--sig-bg)" } }));

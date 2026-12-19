@@ -48,7 +48,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     from app.edge import STAT_NAME, edge_for, with_usual
 
     scorer = get(mismatch)
-    logs = ctx.player_logs(player_id)
+    logs = ctx.player_logs_for(player_id, market) if hasattr(ctx, "player_logs_for") else ctx.player_logs(player_id)
     if "pra" not in logs.columns and "pts" in logs.columns:
         logs = logs.assign(pra=logs["pts"] + logs["reb"] + logs["ast"])
     col = STAT_COL[market]
@@ -79,9 +79,13 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
 
     # game log with each game's pre-game "usual" and whether it was a game like tonight
     u = with_usual(logs, market).set_index("game_id")
-    glog = game_log_rows(logs, market, line)
-    for g, r in zip(glog, logs.head(len(glog)).itertuples()):
+    # NFL: show every game he played, marking the ones the model left out because the lineup differed
+    shown = ctx.raw_player_logs(player_id) if hasattr(ctx, "raw_player_logs") else logs
+    kept_ids = set(logs["game_id"])
+    glog = game_log_rows(shown, market, line)
+    for g, r in zip(glog, shown.head(len(glog)).itertuples()):
         g["similar"] = r.game_id in similar_ids
+        g["left_out"] = r.game_id not in kept_ids
         uv = u["usual"].get(r.game_id)
         g["usual"] = None if uv is None or uv != uv else round(float(uv), 1)
 
@@ -94,6 +98,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
         "mismatch": mismatch, "mismatch_label": scorer.label, "mismatch_plain": scorer.plain,
         "tonight_def_pct": scorer.defense_pcts(ctx).get(opp),
         "edge": edge,
+        "lineup": edge.get("lineup"),
         "game_log": glog,
         "splits": splits,
         "score": None if res is None else res.to_dict(),

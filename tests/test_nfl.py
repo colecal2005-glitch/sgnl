@@ -201,3 +201,68 @@ def test_espn_nfl_box_parsing():
     assert sum(st[k] for k in live.STAT["rr_yds"]) == 69 and sum(st[k] for k in live.STAT["td"]) == 1
     assert live.elapsed(3, 4.2) == pytest.approx(40.8)
     assert live.elapsed(5, 6.0) == pytest.approx(64.0)
+
+
+# ---------------------------------------------------------------- lineup (usage in and out) and cautions
+class _LCtx:
+    """A team with a WR1 (A, id 1) who missed weeks 4-6, a WR2 (B, id 2) and a starting QB (Q, id 3)."""
+    def __init__(self, b_rec, status=None):
+        rows = []
+        for wk in range(1, 11):
+            gid = f"G{wk}"
+            date = f"2026-10-{wk:02d}"
+            a_out = 4 <= wk <= 6
+            if not a_out:
+                rows.append((1, gid, date, wk, "WR", 9, 0, 0, 6))
+            rows.append((2, gid, date, wk, "WR", 9 if a_out else 5, 0, 0, b_rec(wk, a_out)))
+            rows.append((3, gid, date, wk, "QB", 0, 0, 35, 0))
+            rows.append((4, gid, date, wk, "RB", 2, 15, 0, 1))
+        self.logs = pd.DataFrame(rows, columns=["player_id", "game_id", "game_date", "week", "position", "targets",
+                                                "carries", "pass_att", "rec"]).assign(season=2026, team_abbr="KC")
+        self.logs = self.logs.sort_values("game_date", ascending=False)
+        self.players = pd.DataFrame({"player_id": [1, 2, 3, 4], "team_abbr": "KC", "name": ["A A", "B B", "Q Q", "R R"]})
+        self.status = status or {}
+        self.games = []
+        self.game_of_team = {"KC": "GX"}
+        self.situation = pd.DataFrame({"spread": [-8.0]}, index=["KC"])
+
+    def raw(self, pid):
+        return self.logs[self.logs["player_id"] == pid]
+
+
+def test_teammate_back_drops_spike_games_only():
+    from app.nfl import lineup
+    spiky = _LCtx(lambda wk, a_out: 9 if a_out else 4)
+    logs, info = lineup.model_logs(spiky, 2, spiky.raw(2), market="rec")
+    assert set(logs["game_id"]) == {f"G{w}" for w in (1, 2, 3, 7, 8, 9, 10)}
+    assert [b["name"] for b in info["back"]] == ["A A"]
+    d = lineup.describe(info, spiky.raw(2), "rec")
+    assert d["avg_dropped"] == 9 and d["avg_kept"] == 4
+    flat = _LCtx(lambda wk, a_out: 4)                    # no spike: keep every game
+    logs, info = lineup.model_logs(flat, 2, flat.raw(2), market="rec")
+    assert len(logs) == 10 and "back" not in info
+
+
+def test_teammate_out_without_history_is_uncertain_and_qb_change_cautions():
+    from app.nfl import cautions, lineup
+    ctx = _LCtx(lambda wk, a_out: 4, status={3: "Out"})   # the starting QB is out; no games without him
+    logs, info = lineup.model_logs(ctx, 2, ctx.raw(2), market="rec_yds")
+    assert info["out"] == [{"name": "Q Q", "role": "qb"}] and info["out_mode"] == "uncertain"
+    cs = cautions.for_player(ctx, 2, "td", info)
+    assert {c["key"] for c in cs} == {"dog7", "qb_change"}        # 8-point underdog + backup QB
+    assert cautions.total(cs) == pytest.approx(-0.41)
+    assert cautions.total([{"lift": -0.6}, {"lift": -0.5}]) == cautions.MAX_TOTAL
+    rush = cautions.for_player(ctx, 4, "rush_yds", {})
+    assert [c["key"] for c in rush] == ["dog3_run"]
+
+
+def test_market_pull_and_one_big_game_guard():
+    from app.edge import compute_edge
+    logs = _logs([40, 60, 45, 55, 50, 200, 35, 65, 50, 52] * 2, [i % 2 == 1 for i in range(20)])
+    with sport.use("nfl"):
+        e0 = compute_edge(logs, "rec_yds", 49.5, -110, lambda d: d["opp_abbr"] == "S", "sim")
+        e1 = compute_edge(logs, "rec_yds", 49.5, -110, lambda d: d["opp_abbr"] == "S", "sim", market_pull=0.5)
+    book = e0["book_chance"]
+    assert abs(e1["our_chance"] - book) == pytest.approx(abs(e0["our_chance"] - book) / 2, abs=0.002)
+    # the similar games' gap comes from two 200-yard games; without the best one it shrinks
+    assert e0["gap_without_best"] < e0["matchup_diff"]

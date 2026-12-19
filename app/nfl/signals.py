@@ -70,7 +70,8 @@ def _season_shares(ctx) -> pd.DataFrame:
 
 
 def _pos(ctx, pid: int) -> str | None:
-    p = ctx.players.set_index("player_id")
+    from app.nfl.lineup import pidx
+    p = pidx(ctx)
     return p["position"].get(int(pid)) if int(pid) in p.index else None
 
 
@@ -122,8 +123,9 @@ def _defense_scorer(kind: str):
         if not len(vdf):
             return out
         vdf["pct"] = vdf.groupby("pos")["v"].transform(percentile)
+        team_of = players.set_index("player_id")["team_abbr"]
         for r in vdf.itertuples():
-            team = players.set_index("player_id")["team_abbr"].get(r.pid)
+            team = team_of.get(r.pid)
             opp = ctx.opponent.get(team)
             f = _facet(kind, r.pos)
             if not f or opp is None or f + "_pct" not in d.columns or opp not in d.index:
@@ -189,7 +191,8 @@ def _key_mates_out(ctx) -> dict[str, list[dict]]:
     if key in ctx.__dict__:
         return ctx.__dict__[key]
     shares = _season_shares(ctx)
-    names = ctx.players.set_index("player_id")["name"]
+    from app.nfl.lineup import pidx
+    names = pidx(ctx)["name"]
     out: dict[str, list[dict]] = {}
     for pid, st in ctx.status.items():
         if st not in ("Out", "Doubtful") or pid not in shares.index:
@@ -264,6 +267,8 @@ MATE_OUT = Scorer(
     data_source="nflverse injury report + weekly stats (games each teammate missed)",
     plain="A teammate who gets a big share of the ball is out, and he's picked up the slack in the games that teammate missed.")
 MATE_OUT.__dict__["market_ok"] = _mate_market_ok
+# this signal compares games with and without the out teammate itself, so the lineup layer leaves those in
+MATE_OUT.__dict__["lineup_exempt"] = frozenset({"target", "carry"})
 
 
 # ---------------------------------------------------------------- high team total

@@ -18,7 +18,7 @@ log = logging.getLogger("parlay")
 app = FastAPI(title="NBA Parlay Builder")
 WEB = ROOT / "web"
 SOURCES = ("nba", "injuries", "lineups", "odds")
-NFL_SOURCES = ("nfl", "injuries", "odds")
+NFL_SOURCES = ("nfl", "injuries", "weather", "odds")
 
 
 class SportMiddleware:
@@ -308,7 +308,10 @@ def line(player_id: int, market: str, line: float,
     odds = dk["over_odds"] if dk else None
     est = None if dk else estimate_book(ctx.player_logs(player_id), market, line, ladder)
     edge = edge_for(ctx, get(mismatch), player_id, market, line, odds, est)
-    hr = hit_rates(ctx.player_logs(player_id), market, line, today=ctx.date_et)
+    plogs = ctx.player_logs_for(player_id, market) if hasattr(ctx, "player_logs_for") else ctx.player_logs(player_id)
+    hr = hit_rates(plogs, market, line, today=ctx.date_et)
+    from app.hitrates import use_last_played
+    use_last_played(hr, ctx, player_id, ctx.date_et)
     out = {"player_id": player_id, "market": market, "line": line, "over_odds": odds,
            "is_alt": bool(dk["is_alt"]) if dk else False, "prop_id": dk["prop_id"] if dk else None,
            "priced": dk is not None, "edge": edge, "edge_tier": edge["tier"], "ladder": ladder, **hr}

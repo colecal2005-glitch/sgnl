@@ -40,3 +40,17 @@ def hit_rates(logs: pd.DataFrame, market: str, line: float, today: str | None = 
         out["days_since_last"] = None
     out["stale"] = bool(out["days_since_last"] is not None and out["days_since_last"] > stale_days)
     return out
+
+
+def use_last_played(hr: dict, ctx, player_id: int, today: str | None) -> dict:
+    """NFL: the model's games can leave out his most recent ones (lineup changes); "hasn't played in N days"
+    must still count from the last game he actually played."""
+    lp = getattr(ctx, "last_played", None)
+    if lp is None:
+        return hr
+    last = lp(player_id)
+    hr["last_game_date"] = last
+    hr["days_since_last"] = (date.fromisoformat(today) - date.fromisoformat(last)).days if last and today else None
+    from app import sport
+    hr["stale"] = bool(hr["days_since_last"] is not None and hr["days_since_last"] > sport.tuning().stale_days)
+    return hr

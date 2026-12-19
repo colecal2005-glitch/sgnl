@@ -48,9 +48,11 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
 def _refresh_nfl(force: bool, date: str | None) -> dict[str, dict]:
     """NFL: nflverse stats/schedule/injuries (one step, 12h cache), then that week's lines."""
     from app.data import lines
+    from app.nfl import cautions
     from app.nfl import data as nfl
     out: dict[str, dict] = {}
     steps = [("nfl", lambda: nfl.refresh_nfl(force=force)),
+             ("weather", lambda: cautions.refresh_weather(date or nfl.slate_key())),
              ("odds", lambda: lines.refresh_lines(force=force, date_et=date or nfl.slate_key()))]
     for name, fn in steps:
         try:

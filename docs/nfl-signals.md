@@ -174,3 +174,43 @@ the NFL "Last 20": by mid-season it's this season's games plus the end of last s
   the market's de-vigged price on real lines, is the real test.
 - Route type, coverage and weather forecasts aren't in free data.
 - Only regular-season games are used.
+
+## Usage in and out, and cautions (added after the first build)
+
+Measured on 2023-2025 with `scripts/nfl_cautions.py` (results in `docs/nfl_cautions.json`, 25,346 player-games).
+"Drop" is the change in how often he cleared his usual, in points.
+
+### Teammates in and out (`app/nfl/lineup.py`)
+- **Key teammates** are the team's top target-share (18%+) and carry-share (40%+) players this season, plus the
+  starting QB (60%+ of the team's attempts over its last 4 games).
+- **Teammate back.** If a key teammate missed games this season and is expected to play this week, and the player's
+  numbers for this bet type spiked in those games (25%+ above his other games, and at least 10 yards, 1 catch or
+  0.2 TDs more), those games are left out of everything: his usual, his last 20, the similar games and the hit rates.
+  This applies only if 6+ games remain. On history, leaving them out made predictions better in exactly those cases
+  (rec_yds error 24.9 → 24.3, rush_yds 26.7 → 25.4, td 0.55 → 0.48). Leaving them out when nothing spiked, or for
+  QBs, made predictions worse, so those games stay in. The card shows "Washington back · 8.0→4.2".
+- **Teammate out.** If a key teammate is out this week and the player has 4+ games without him, only those games are
+  used. If he has fewer, nobody knows the new usage yet, and our chance is pulled halfway to the market's.
+- Example (week 15): Jakobi Meyers' 3 games without Parker Washington averaged 8.0 catches against 4.2 otherwise.
+  With those games left out, his over 3.5 catches drops from 77% to 54%.
+
+### Cautions for this week's game (`app/nfl/cautions.py`)
+These only lower our chance, by the full measured effect (a signal's boost gets half its effect).
+| Caution | When | Bet types it lowers (drop, z) |
+|---|---|---|
+| Big underdog | his team is a 7+ point underdog | rec_yds −6.3 (z −3.4, every season), rr_yds −14.0 (−4.1), pass_yds −10.3 (−2.2), td −4.6 (−2.4) |
+| Underdog: fewer carries | 3+ point underdog | rush_yds −7.9 (−3.6, every season) |
+| Wind or cold | open-air stadium, forecast wind 15+ mph or 25°F or colder | pass_yds −15.3 (−3.0), rec_yds −8.5 (−3.5), rec −4.6, td −4.2, pass_td |
+| Rain or snow | open-air stadium, 50%+ chance of rain/snow at kickoff | rec_yds −9.2 (−3.7), rec −6.3 (−2.5), td −5.2 (−2.0), pass_td −9.9 |
+| Backup QB | the team's usual starter is out | td −5.8 (−3.7), rec_yds −3.0 (−1.9) |
+
+Cautions stack but cap at −0.8 log-odds. Weather comes from Open-Meteo's free forecast (no key) for the kickoff hours
+at each open-air home stadium. It refreshes with the NFL data. Rushing showed no weather effect, so it gets none.
+
+### What we tested and did not use
+- **Leaving outlier games (bad weather, blowouts, early exits) out of his usual** made predictions worse for every bet
+  type (rec_yds error 25.0 → 26.1). One odd game is still information about him. So the model handles outliers by
+  adjusting for this week's conditions instead, plus one guard: in the NFL, a signal only counts as **Validated**
+  if its gap still holds without his single best similar game.
+- Favorites do a bit better (rush_yds +5.8 when favored by 3-6.5, td +3.5). That is mostly what the "high implied
+  total" signal already covers, so it is not added again.

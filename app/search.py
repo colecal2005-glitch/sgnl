@@ -292,6 +292,9 @@ def is_true_mismatch(l: dict) -> bool:
     from app.edge import meets
     e = l.get("edge") or {}
     n = e.get("n_similar") or 0
+    from app import sport
+    if sport.is_nfl() and (e.get("gap_without_best") or 0) <= 0:
+        return False            # NFL: a gap that one big game made isn't validated
     return (leg_edge(l) > 0 and meets(l.get("edge_tier", "None"), "solid")
             and not l.get("stale") and l.get("injury_status") not in ("Questionable", "Doubtful")
             and n >= BM_MIN_GAMES

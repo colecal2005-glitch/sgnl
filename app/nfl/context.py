@@ -42,6 +42,41 @@ class NFLContext(Context):
         return df.sort_values(["game_date", "game_id"], ascending=False)
 
     @cached_property
+    def _by_player(self) -> dict[int, pd.DataFrame]:
+        return {int(k): g for k, g in self.logs.groupby("player_id", sort=False)} if len(self.logs) else {}
+
+    @cached_property
+    def player_index(self) -> pd.DataFrame:
+        return self.players.set_index("player_id")
+
+    def raw_player_logs(self, player_id: int) -> pd.DataFrame:
+        """Every game he played (this season and last), newest first."""
+        g = self._by_player.get(int(player_id))
+        return g if g is not None else self.logs.iloc[0:0]
+
+    def model_logs(self, player_id: int, exempt_roles: frozenset = frozenset(),
+                   market: str | None = None) -> tuple[pd.DataFrame, dict]:
+        """His games that match this week's lineup for this bet type (app/nfl/lineup.py), and what changed."""
+        from app.nfl.lineup import model_logs
+        cache = self.__dict__.setdefault("_model_logs", {})
+        key = (int(player_id), exempt_roles, market)
+        if key not in cache:
+            cache[key] = model_logs(self, int(player_id), self.raw_player_logs(player_id), exempt_roles, market)
+        return cache[key]
+
+    def player_logs(self, player_id: int) -> pd.DataFrame:
+        """The games the model uses (any bet type): out-teammate handling only."""
+        return self.model_logs(player_id)[0]
+
+    def player_logs_for(self, player_id: int, market: str) -> pd.DataFrame:
+        """The games the model uses for one bet type (adds the teammate-back spike filter)."""
+        return self.model_logs(player_id, market=market)[0]
+
+    def last_played(self, player_id: int) -> str | None:
+        r = self.raw_player_logs(player_id)
+        return str(r["game_date"].iloc[0]) if len(r) else None
+
+    @cached_property
     def week(self) -> tuple[int, int] | None:
         r = store.query("SELECT season, week FROM games WHERE game_date=? LIMIT 1", (self.date_et,))
         return (int(r[0]["season"]), int(r[0]["week"])) if r else None

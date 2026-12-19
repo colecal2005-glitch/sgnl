@@ -11,7 +11,7 @@ import sys
 from app import sport, store
 from app.config import MIN_AVG_MINUTES_L10, TOP_K
 from app.edge import TIER_RANK, edge_for, meets
-from app.hitrates import hit_rates
+from app.hitrates import hit_rates, use_last_played
 from app.mismatches import ORDER, Context, get, markets as sport_markets
 
 ALL_MARKETS = ["pts", "reb", "ast", "3pm", "pra"]
@@ -86,8 +86,10 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
                 or (market_ok and not market_ok(res, p["market"])):
             diag["dropped_no_mismatch"] += 1
             continue
-        logs = ctx.player_logs(p["player_id"])
+        logs = ctx.player_logs_for(p["player_id"], p["market"]) if hasattr(ctx, "player_logs_for") \
+            else ctx.player_logs(p["player_id"])
         hr = hit_rates(logs, p["market"], p["line"], today=ctx.date_et)
+        use_last_played(hr, ctx, p["player_id"], ctx.date_et)
         if ctx.is_out(p["player_id"]) or hr["avg_min_l10"] < (MIN_AVG_MINUTES_L10 if not sport.is_nfl() else sport.tuning().min_role):
             diag["dropped_minutes_or_out"] += 1
             continue
