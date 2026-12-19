@@ -1410,26 +1410,46 @@
 
   // NFL usage in and out (app/nfl/lineup.py) and this week's cautions (app/nfl/cautions.py)
   function lastName(n) { var p = String(n || "").split(" "); return p[p.length - 1]; }
-  function lineupBadges(leg) {
+  // His room (app/nfl/lineup.py): the starting QB and the regulars at his position, in or out this week
+  function roomWho(m) {
+    var st = m.status === "in" ? (m.injury === "Questionable" ? "in (Q)" : "in") : (m.injury ? m.injury.toLowerCase() : "out");
+    return (m.role === "qb" ? "QB " : "") + m.name + " " + st;
+  }
+  function roomMates(lu) { return ((lu && lu.room) || []).filter(function (m) { return m.matters; }); }
+  function lineupBadges(leg) {             // table rows: short badges
     if (!NFL) return null;
     var e = (leg && leg.edge) || {}, lu = e.lineup, out = [];
-    if (lu && lu.back && lu.n_dropped) {
-      var who = lu.back.map(function (b) { return b.name; }).join(" and ");
-      out.push(h("span", { class: "badge warn", title: who + " is expected back. He averaged " + fmtNum(lu.avg_dropped, 1) + " in the " + lu.n_dropped +
-        " games without " + (lu.back.length > 1 ? "them" : "him") + " and " + fmtNum(lu.avg_kept, 1) + " otherwise, so the model leaves those games out." },
-        lu.back.map(function (b) { return lastName(b.name); }).join(", ") + " back · " + fmtNum(lu.avg_dropped, 1) + "→" + fmtNum(lu.avg_kept, 1)));
-    }
-    if (lu && lu.out && lu.out.length) {
-      var names = lu.out.map(function (m) { return m.name; }).join(" and ");
-      out.push(h("span", { class: "badge warn", title: lu.out_mode === "without"
-          ? names + " is out. The model uses only his " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + "."
-          : names + " is out and he has only " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + ": nobody knows the new usage yet, so our chance leans on the market." },
-        lu.out.map(function (m) { return lastName(m.name); }).join(", ") + " out" + (lu.out_mode === "without" ? " · " + lu.n_without + "g without" : "")));
-    }
+    if (lu && lu.mode === "unclear") out.push(h("span", { class: "badge bad", title: "Only " + lu.n_match + " of his " + lu.n_all +
+      " games had this week's room. Our chance leans on the market." }, "lineup unclear"));
+    else if (lu && lu.mode === "matched") out.push(h("span", { class: "badge warn", title: "Using only his " + lu.n_match +
+      " games with this week's room." }, "room matched " + lu.n_match + "/" + lu.n_all));
     (e.cautions || []).forEach(function (c) {
       out.push(h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label));
     });
     return out.length ? out : null;
+  }
+  function roomLine(leg) {                 // cards: the first line, before any signal
+    if (!NFL) return null;
+    var e = (leg && leg.edge) || {}, lu = e.lineup, mk = marketShort(leg.market);
+    var mates = roomMates(lu);
+    var cautions = (e.cautions || []).map(function (c) {
+      return h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label);
+    });
+    if (!mates.length && !cautions.length) return null;
+    var head = !lu ? null : lu.mode === "unclear"
+      ? h("span", { class: "badge bad", title: "Too few games with this week's room to know how the work splits, so our chance is pulled halfway to the market." },
+          "Lineup unclear · " + lu.n_match + " of " + lu.n_all + " games match")
+      : lu.mode === "matched"
+        ? h("span", { class: "badge warn", title: "Only his games with this week's room count: his usual, hit rates and similar games." },
+            "Room matched · " + lu.n_match + " of " + lu.n_all + " games · " + fmtNum(lu.avg_match, 1) + " vs " + fmtNum(lu.avg_all, 1) + " all")
+        : null;
+    return h("div", { class: "room-line" },
+      h("span", { class: "room-k" }, "Room"), head,
+      mates.map(function (m) {
+        return h("span", { class: "room-m", title: m.name + ": he averaged " + fmtNum(m.avg_with, 1) + " " + mk + " in " + m.n_with + " games with him and " +
+            fmtNum(m.avg_without, 1) + " in " + m.n_without + " without." },
+          h("b", null, roomWho(m)), " · " + fmtNum(m.avg_with, 1) + " with (" + m.n_with + "g), " + fmtNum(m.avg_without, 1) + " without (" + m.n_without + "g)");
+      }), cautions);
   }
 
   function legRow(leg, opts) {
@@ -1469,7 +1489,7 @@
           h("div", { class: "leg-player" }, opts.rank ? h("span", { class: "rank" }, rank2(opts.rank)) : null, h("span", { class: "leg-name" }, name),
             h("span", { class: "leg-team" }, leg.team_abbr + " v " + leg.opp_abbr),
             injuryBadge(leg.injury_status),
-            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg), lineupBadges(leg)),
+            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg)),
           h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)),
             h("span", { class: "leg-odds" + (leg.over_odds == null ? " none" : "") }, leg.over_odds != null ? fmtOdds(leg.over_odds) : "no " + BK() + " line"),
             leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line" }, "Alt") : null)),
@@ -1477,6 +1497,7 @@
           e && e.our_chance != null ? h("span", { class: "leg-chance", title: "Model probability he goes over" }, fmtPct(e.our_chance), h("small", null, "model")) : null,
           e && e.book_chance != null ? h("span", { class: "leg-book", title: "The probability DraftKings' price implies, margin removed" }, fmtPct(e.book_chance) + " market") : null,
           e && e.edge_pts != null ? h("span", { class: "edge-pill " + (e.edge_pts > 0 ? "up" : "dn"), title: "Model minus market, in percentage points" }, signedPts(e.edge_pts) + " edge") : null)),
+      roomLine(leg),
       why ? h("div", { class: "leg-why" + (worse ? " worse" : "") },
         primary ? h("span", { class: "badge mm-tag", title: "Signal: " + ((mismatchByKey(primary.key) || {}).label || "") }, mmShort(primary.key)) : null,
         others.length ? h("span", { class: "badge mm-more", title: "Also: " + others.map(function (j) { return mmShort(j.key); }).join(", ") }, "+" + others.length) : null,
@@ -1560,7 +1581,7 @@
   // NFL marks on past games (app/nfl/gameflags.py): QB out, a starter at his position out, extreme weather
   var MARKS = [
     { key: "qb", name: "QB out", color: "var(--mk-qb)" },
-    { key: "pos", name: "Starter at his position out", short: "Same-position starter out", color: "var(--mk-pos)" },
+    { key: "pos", name: "A regular at his position out", short: "Position mate out", color: "var(--mk-pos)" },
     { key: "wx", name: "Extreme weather", color: "var(--mk-wx)" }];
   function markKeys(flags) { var o = {}; (flags || []).forEach(function (f) { o[f.key] = f.label; }); return o; }
   function markLegend(flagsList, cls) {
@@ -1607,7 +1628,7 @@
     });
     var ly = y(line).toFixed(1);
     svg.appendChild(s("line", { x1: 0, x2: W, y1: ly, y2: ly, "stroke-width": 1, style: { stroke: "var(--ink)" }, opacity: 0.55 }));
-    var markHelp = anyMark ? " Ticks above a bar: purple = his QB was out, orange = a starter at his position was out, teal = extreme weather." : "";
+    var markHelp = anyMark ? " Ticks above a bar: purple = his QB was out, orange = a regular at his position was out, teal = extreme weather." : "";
     if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight." + markHelp }, svg);
     var strip = h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight. Dashed line = tonight's line." + markHelp },
       svg,
@@ -2265,24 +2286,21 @@
   // NFL: what changed this week around him (teammates in / out) and what the game will force (cautions)
   function lineupSection(d) {
     if (!NFL) return null;
-    var e = d.edge || {}, lu = d.lineup || e.lineup || {}, items = [];
-    if (lu.back && lu.n_dropped) {
-      items.push(h("li", null, h("b", null, lu.back.map(function (b) { return b.name; }).join(" and ") + " back. "),
-        "He averaged " + fmtNum(lu.avg_dropped, 1) + " in the " + lu.n_dropped + " games without " + (lu.back.length > 1 ? "them" : "him") +
-        " and " + fmtNum(lu.avg_kept, 1) + " with " + (lu.back.length > 1 ? "them" : "him") + ". Those games are left out of every number below (greyed in the game log)."));
-    }
-    if (lu.out && lu.out.length) {
-      var names = lu.out.map(function (m) { return m.name; }).join(" and ");
-      items.push(h("li", null, h("b", null, names + " out. "), lu.out_mode === "without"
-        ? "The numbers below use only his " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + (lu.avg_without != null ? " (" + fmtNum(lu.avg_without, 1) + " vs " + fmtNum(lu.avg_with, 1) + " with)" : "") + "."
-        : "He has " + lu.n_without + " games without " + (lu.out.length > 1 ? "them" : "him") + ", too few to know the new usage" +
-          (e.market_pull ? ", so our chance is pulled halfway to the market." : ".")));
-    }
+    var e = d.edge || {}, lu = d.lineup || e.lineup || {}, items = [], mk = marketShort(d.market);
+    if (lu.mode === "unclear") items.push(h("li", null, h("b", null, "Lineup unclear. "), "Only " + lu.n_match + " of his " + lu.n_all +
+      " games had this week's room, too few to know how the work splits. All his games stay in, and our chance is pulled halfway to the market."));
+    if (lu.mode === "matched") items.push(h("li", null, h("b", null, "Room matched. "), "Only his " + lu.n_match + " games with this week's room count (" +
+      fmtNum(lu.avg_match, 1) + " " + mk + " a game, vs " + fmtNum(lu.avg_all, 1) + " in all " + lu.n_all + "). The others are greyed in the game log."));
+    (lu.room || []).forEach(function (m) {
+      items.push(h("li", { class: m.matters ? null : "muted" }, h("b", null, roomWho(m) + ". "),
+        fmtNum(m.avg_with, 1) + " " + mk + " in " + m.n_with + " games with him, " + fmtNum(m.avg_without, 1) + " in " + m.n_without + " without" +
+        (m.matters ? "." : ": no real difference, so it doesn't change his numbers.")));
+    });
     (e.cautions || []).forEach(function (c) {
       items.push(h("li", null, h("b", null, c.label + ": "), c.detail + ". " + c.why + " Lowers our chance (measured on 2023-2025)."));
     });
     if (!items.length) return null;
-    return h("section", { class: "d-section" }, secHead("", "This week's lineup and cautions", null), h("ul", { class: "plain-list" }, items));
+    return h("section", { class: "d-section" }, secHead("", "His room this week (QB and his position)", null), h("ul", { class: "plain-list" }, items));
   }
 
   function renderDrawerBody(leg, d) {

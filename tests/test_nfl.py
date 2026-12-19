@@ -113,21 +113,6 @@ class _Ctx:
         self.mates_out_hist = pd.DataFrame(columns=["game_id", "team", "gsis_out", "role"])
 
 
-def test_key_teammate_out_only_for_matching_bet_types():
-    from app.nfl import signals
-    shares = pd.DataFrame({"team_abbr": ["KC", "KC"], "games": [10, 10], "tgt_share": [0.27, 0.05],
-                           "carry_share": [0.0, 0.55]}, index=pd.Index([1, 2], name="player_id"))
-    players = pd.DataFrame({"player_id": [1, 2], "name": ["Wideout", "Back"]})
-    ctx = _Ctx(status={1: "Out", 2: "Questionable"}, shares=shares, players=players)
-    mates = signals._key_mates_out(ctx)
-    assert [m["name"] for m in mates["KC"]] == ["Wideout"] and mates["KC"][0]["role"] == "target"
-    res = signals.ScoreResult(player_id=3, team_abbr="KC", opp_abbr="LV", score=0, player_pct=None,
-                              defense_pct=None, qualifies=True, reason="")
-    res.__dict__["mates"] = mates["KC"]
-    ok = signals.MATE_OUT.__dict__["market_ok"]
-    assert ok(res, "rec") and ok(res, "rec_yds") and not ok(res, "rush_yds")
-
-
 def test_similar_games_masks():
     from app.nfl import signals
     logs = pd.DataFrame({"game_id": ["a", "b", "c"], "position": "WR", "team_abbr": "KC",
@@ -205,24 +190,29 @@ def test_espn_nfl_box_parsing():
 
 # ---------------------------------------------------------------- lineup (usage in and out) and cautions
 class _LCtx:
-    """A team with a WR1 (A, id 1) who missed weeks 4-6, a WR2 (B, id 2) and a starting QB (Q, id 3)."""
+    """KC this season: WR A (id 1) missed weeks 4-6, WR B (id 2), QB Q (id 3) starts all but week 3 (backup
+    QB X, id 5), RB R (id 4)."""
     def __init__(self, b_rec, status=None):
         rows = []
         for wk in range(1, 11):
-            gid = f"G{wk}"
-            date = f"2026-10-{wk:02d}"
+            gid, date = f"G{wk}", f"2026-10-{wk:02d}"
             a_out = 4 <= wk <= 6
             if not a_out:
-                rows.append((1, gid, date, wk, "WR", 9, 0, 0, 6))
-            rows.append((2, gid, date, wk, "WR", 9 if a_out else 5, 0, 0, b_rec(wk, a_out)))
-            rows.append((3, gid, date, wk, "QB", 0, 0, 35, 0))
-            rows.append((4, gid, date, wk, "RB", 2, 15, 0, 1))
-        self.logs = pd.DataFrame(rows, columns=["player_id", "game_id", "game_date", "week", "position", "targets",
-                                                "carries", "pass_att", "rec"]).assign(season=2026, team_abbr="KC")
-        self.logs = self.logs.sort_values("game_date", ascending=False)
-        self.players = pd.DataFrame({"player_id": [1, 2, 3, 4], "team_abbr": "KC", "name": ["A A", "B B", "Q Q", "R R"]})
+                rows.append((1, "A A", gid, date, wk, "WR", 9, 0, 0, 6, 80))
+            rows.append((2, "B B", gid, date, wk, "WR", 9 if a_out else 5, 0, 0, b_rec(wk, a_out), 75))
+            rows.append((3, "Q Q", gid, date, wk, "QB", 0, 0, 2 if wk == 3 else 35, 0, 100))
+            if wk == 3:
+                rows.append((5, "X X", gid, date, wk, "QB", 0, 0, 33, 0, 95))
+            rows.append((4, "R R", gid, date, wk, "RB", 2, 15, 0, 1, 70))
+        self.logs = pd.DataFrame(rows, columns=["player_id", "name", "game_id", "game_date", "week", "position",
+                                                "targets", "carries", "pass_att", "rec", "min"]).assign(
+            season=2026, team_abbr="KC").sort_values("game_date", ascending=False)
+        self.players = pd.DataFrame({"player_id": [1, 2, 3, 4, 5], "team_abbr": "KC",
+                                     "name": ["A A", "B B", "Q Q", "R R", "X X"],
+                                     "position": ["WR", "WR", "QB", "RB", "QB"]})
         self.status = status or {}
         self.games = []
+        self.opponent = {"KC": "LV"}
         self.game_of_team = {"KC": "GX"}
         self.situation = pd.DataFrame({"spread": [-8.0]}, index=["KC"])
 
@@ -230,30 +220,46 @@ class _LCtx:
         return self.logs[self.logs["player_id"] == pid]
 
 
-def test_teammate_back_drops_spike_games_only():
+def test_room_matches_this_weeks_lineup():
     from app.nfl import lineup
-    spiky = _LCtx(lambda wk, a_out: 9 if a_out else 4)
+    spiky = _LCtx(lambda wk, a_out: 9 if a_out else 4)      # B catches 9 when A is out, 4 with him
+    room = {m["name"]: m for m in lineup.room(spiky, "KC")}
+    assert room["A A"]["absent"] == {"G4", "G5", "G6"} and room["Q Q"]["absent"] == {"G3"}
+    assert room["Q Q"]["role"] == "qb" and "X X" not in room
     logs, info = lineup.model_logs(spiky, 2, spiky.raw(2), market="rec")
-    assert set(logs["game_id"]) == {f"G{w}" for w in (1, 2, 3, 7, 8, 9, 10)}
-    assert [b["name"] for b in info["back"]] == ["A A"]
-    d = lineup.describe(info, spiky.raw(2), "rec")
-    assert d["avg_dropped"] == 9 and d["avg_kept"] == 4
-    flat = _LCtx(lambda wk, a_out: 4)                    # no spike: keep every game
+    # A is back and matters; the week-3 backup-QB game never matches this week either
+    assert set(logs["game_id"]) == {f"G{w}" for w in (1, 2, 7, 8, 9, 10)}
+    assert info["mode"] == "matched" and info["n_match"] == 6
+    a = next(m for m in info["room"] if m["name"] == "A A")
+    assert a["matters"] and a["avg_with"] == 4 and a["avg_without"] == 9
+    flat = _LCtx(lambda wk, a_out: 4)                          # B's numbers don't move with A: A's games stay
     logs, info = lineup.model_logs(flat, 2, flat.raw(2), market="rec")
-    assert len(logs) == 10 and "back" not in info
+    assert set(logs["game_id"]) == {f"G{w}" for w in range(1, 11)} - {"G3"}
+    assert not next(m for m in info["room"] if m["name"] == "A A")["matters"]
+    assert lineup.model_logs(spiky, 2, spiky.raw(2))[1] == {}    # no bet type: no matching
 
 
-def test_teammate_out_without_history_is_uncertain_and_qb_change_cautions():
-    from app.nfl import cautions, lineup
-    ctx = _LCtx(lambda wk, a_out: 4, status={3: "Out"})   # the starting QB is out; no games without him
-    logs, info = lineup.model_logs(ctx, 2, ctx.raw(2), market="rec_yds")
-    assert info["out"] == [{"name": "Q Q", "role": "qb"}] and info["out_mode"] == "uncertain"
+def test_room_unclear_when_qb_out_and_position_mate_out_signal():
+    from app.nfl import cautions, lineup, signals
+    ctx = _LCtx(lambda wk, a_out: 4, status={3: "Out"})       # starting QB out: only 1 game (week 3) without him
+    logs, info = lineup.model_logs(ctx, 2, ctx.raw(2), market="rec")
+    assert info["mode"] == "unclear" and len(logs) == 10
     cs = cautions.for_player(ctx, 2, "td", info)
     assert {c["key"] for c in cs} == {"dog7", "qb_change"}        # 8-point underdog + backup QB
     assert cautions.total(cs) == pytest.approx(-0.41)
     assert cautions.total([{"lift": -0.6}, {"lift": -0.5}]) == cautions.MAX_TOTAL
-    rush = cautions.for_player(ctx, 4, "rush_yds", {})
-    assert [c["key"] for c in rush] == ["dog3_run"]
+    assert [c["key"] for c in cautions.for_player(ctx, 4, "rush_yds", {})] == ["dog3_run"]
+    # position-mate out signal: WR A ruled out -> WR B qualifies for catches, not rushing
+    ctx2 = _LCtx(lambda wk, a_out: 4, status={1: "Out"})
+    mates = signals._key_mates_out(ctx2)
+    assert [m["name"] for m in mates["KC"]] == ["A A"] and mates["KC"][0]["role"] == "WR"
+    res = signals.ScoreResult(player_id=2, team_abbr="KC", opp_abbr="LV", score=0, player_pct=None,
+                              defense_pct=None, qualifies=True, reason="")
+    res.__dict__["mates"] = mates["KC"]
+    ok = signals.MATE_OUT.__dict__["market_ok"]
+    assert ok(res, "rec") and ok(res, "rec_yds") and not ok(res, "rush_yds")
+    m, label = signals._mate_similar(ctx2, 2, ctx2.raw(2))
+    assert set(ctx2.raw(2)[m.values]["game_id"]) == {"G4", "G5", "G6"} and "A A" in label
 
 
 def test_market_pull_and_one_big_game_guard():
@@ -269,32 +275,15 @@ def test_market_pull_and_one_big_game_guard():
 
 
 def test_game_marks_qb_position_weather():
-    from app.nfl import gameflags
-    rows = []
-    for wk in range(1, 9):
-        gid, date = f"G{wk}", f"2026-10-{wk:02d}"
-        rows.append((10, "Me Me", gid, date, "WR", 80))
-        if wk not in (6, 7, 8):              # the other starting WR misses the last 3 games (still on the team)
-            rows.append((11, "Other Wr", gid, date, "WR", 85))
-    L = pd.DataFrame(rows, columns=["player_id", "name", "game_id", "game_date", "position", "min"]).assign(
-        season=2026, team_abbr="JAX")
-
-    class C:
-        logs = L
-        players = pd.DataFrame({"player_id": [10, 11], "team_abbr": ["JAX", "JAX"]})
-    ctx = C()
-    starter = {(f"G{w}", "JAX"): ("q1", "Starter") for w in range(1, 9)}
-    starter[("G3", "JAX")] = ("q2", "Backup")
-    ctx.__dict__["_gameflags"] = {}
     import unittest.mock as um
-    with um.patch.object(gameflags.store, "query", side_effect=lambda sql, *a: (
-            [{"game_id": g, "team": tm, "qb_gsis": q, "qb_name": n} for (g, tm), (q, n) in starter.items()]
-            if "nfl_game_qb" in sql else
-            [{"game_id": "G7", "home": "JAX", "wind": 22.0, "temp": 50.0, "precip": 0.0, "snow": 0.0},
-             {"game_id": "G2", "home": "JAX", "wind": 5.0, "temp": 60.0, "precip": 0.5, "snow": 0.0}])):
-        got = {r["game_id"]: {f["key"] for f in gameflags.for_game(ctx, r)}
-               for r in L[L["player_id"] == 10].to_dict("records")}
-    assert got["G3"] == {"qb"}
-    assert got["G6"] == {"pos"} and got["G8"] == {"pos"}
-    assert got["G7"] == {"pos", "wx"}
+    from app.nfl import gameflags
+    ctx = _LCtx(lambda wk, a_out: 4)
+    with um.patch.object(gameflags.store, "query", side_effect=lambda sql, *a: [
+            {"game_id": "G7", "home": "KC", "wind": 22.0, "temp": 50.0, "precip": 0.0, "snow": 0.0},
+            {"game_id": "G2", "home": "KC", "wind": 5.0, "temp": 60.0, "precip": 0.5, "snow": 0.0}]):
+        got = {r["game_id"]: {f["key"] for f in gameflags.for_game(ctx, r)} for r in ctx.raw(2).to_dict("records")}
+        labels = [f["label"] for f in gameflags.for_game(ctx, ctx.raw(2)[ctx.raw(2)["game_id"] == "G3"].iloc[0])]
+    assert got["G3"] == {"qb"} and labels == ["QB out: Q Q (X X started)"]
+    assert got["G4"] == {"pos"} and got["G6"] == {"pos"}
+    assert got["G7"] == {"wx"}
     assert got["G1"] == set() and got["G2"] == set()     # light rain isn't extreme

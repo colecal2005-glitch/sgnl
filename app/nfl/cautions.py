@@ -145,8 +145,9 @@ def for_player(ctx, player_id: int, market: str, lineup_info: dict | None = None
             add("wind_cold", f"forecast {w['wind']:.0f} mph wind, {w['temp']:.0f}F at kickoff")
         if (w["precip_prob"] or 0) >= WET_PROB and (w["precip"] or 0) >= WET_MM:
             add("wet", f"{w['precip_prob']:.0f}% chance of rain or snow at kickoff")
-    for m in (lineup_info or {}).get("out", []):
-        if m["role"] == "qb":
+    from app.nfl.lineup import my_room
+    for m in my_room(ctx, int(player_id)):
+        if m["role"] == "qb" and m["status"] != "in":
             add("qb_change", f"{m['name']} is out")
     return out
 

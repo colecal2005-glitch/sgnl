@@ -288,9 +288,9 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
         from app.nfl.cautions import for_player, total
         logs, info = ctx.model_logs(player_id, exempt, STAT_COL.get(market, market))
         lineup = describe(info, ctx.raw_player_logs(player_id), STAT_COL.get(market, market))
-        # unknown new usage (a key target/carry teammate out, few games without him): lean on the market.
-        # A QB change has its own measured caution instead.
-        if info.get("out_mode") == "uncertain" and any(m["role"] != "qb" for m in info.get("out", [])):
+        # lineup unclear (too few games with this week's room): lean on the market. A QB change alone has its
+        # own measured caution instead.
+        if info.get("mode") == "unclear" and any(m["matters"] and m["role"] != "qb" for m in info.get("room", [])):
             pull = UNCERTAIN_PULL
         cautions = for_player(ctx, int(player_id), market, info)
         lift += total(cautions)

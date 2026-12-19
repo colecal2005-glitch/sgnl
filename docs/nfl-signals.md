@@ -232,3 +232,25 @@ at most 17 games), the similar games, hit rates, teammates in and out, and the g
 run with a window reaching into last season. With fewer games, more picks carry a "small sample" tag and fewer
 reach Validated (17 instead of 29 in week 15 of 2026). The database still holds last season, so going back is a
 one-line change in `NFLContext.logs` (`app/nfl/context.py`).
+
+### His room comes first (replaces "Teammates in and out" above)
+Seattle's backfield showed the gap: three RBs trading carries, Zach Charbonnet missing weeks 1-7 and Emanuel Wilson
+weeks 8-12. The old rule only tracked teammates with 40%+ of the carries, and counted absences from a player's
+first game, so Charbonnet's seven missed games never counted. Now (`app/nfl/lineup.py`):
+- **Room** = the starting QB (by the box score: most pass attempts) plus the regulars at his position this season:
+  RBs with 20%+ of the carries or 35%+ of the snaps, WRs with 12%+ of the targets or 50%+ of the snaps, TEs with
+  10%+ / 50%+. Absences count from week 1.
+- **Matching:** for each room member whose status this week (in, or out/IR) differs from some of his games, his
+  numbers for the bet type are compared with and without that member. If they move by 15%+ (and at least 10 yards,
+  1 catch or 0.2 TDs, over 2+ games), or the member is the starting QB, the games that don't match this week's room
+  are left out of everything, as long as 4+ remain.
+- **Lineup unclear:** with fewer than 4 matching games, all games stay in and our chance is pulled halfway to the
+  market. Wilson (Charbonnet back, Price out) has 2 matching games of 9, so his over 59.5 rushing yards went from the
+  #1 pick to a market-leaning 45%.
+- The card's first line is the room: each member who matters, in or out, with his averages with and without them.
+- The **teammate-out signal** now fires for any room regular at his position ruled Out or Doubtful (it was 18%+ of
+  the targets or 40%+ of the carries), comparing his games without that teammate.
+- The game marks use the same room. QB marks come from box scores, because nflverse's starting-QB columns were
+  wrong for 2026 (they listed Drew Lock as Seattle's starter in weeks 3-6; Sam Darnold threw every pass).
+- Not yet backtested: these thresholds are judgment calls. The earlier 2023-2025 measurement supports leaving out
+  games where his numbers moved with a teammate. It doesn't cover the smaller-share RBs and WRs added here.

@@ -186,31 +186,21 @@ RUN_D = Scorer(
 
 # ---------------------------------------------------------------- key teammate out
 def _key_mates_out(ctx) -> dict[str, list[dict]]:
-    """team -> key players ruled Out (or Doubtful) this week, with their role and share."""
+    """team -> room regulars (app/nfl/lineup.py: RBs, WRs, TEs who share the work) ruled Out or Doubtful this week."""
     key = "_nfl_mates"
     if key in ctx.__dict__:
         return ctx.__dict__[key]
-    shares = _season_shares(ctx)
-    from app.nfl.lineup import pidx
-    names = pidx(ctx)["name"]
+    from app.nfl.lineup import room
     out: dict[str, list[dict]] = {}
-    for pid, st in ctx.status.items():
-        if st not in ("Out", "Doubtful") or pid not in shares.index:
-            continue
-        s = shares.loc[pid]
-        if s["games"] < 2:
-            continue
-        role = "target" if s["tgt_share"] >= KEY_TGT else ("carry" if s["carry_share"] >= KEY_CARRY else None)
-        if not role:
-            continue
-        out.setdefault(s["team_abbr"], []).append({"player_id": int(pid), "gsis": ctx.gsis_of.get(int(pid)),
-                                                    "name": names.get(int(pid)), "role": role, "status": st,
-                                                    "share": float(s["tgt_share"] if role == "target" else s["carry_share"])})
+    for team in set(ctx.opponent):
+        for m in room(ctx, team):
+            if m["role"] != "qb" and m["injury"] in ("Out", "Doubtful"):
+                out.setdefault(team, []).append({**m, "status": m["injury"]})
     ctx.__dict__[key] = out
     return out
 
 
-ROLE_MARKETS = {"target": {"rec", "rec_yds"}, "carry": {"rush_yds"}}
+ROLE_MARKETS = {"RB": {"rush_yds"}, "WR": {"rec", "rec_yds"}, "TE": {"rec", "rec_yds"}}
 
 
 def _mate_score(ctx) -> dict[int, ScoreResult]:
@@ -222,20 +212,19 @@ def _mate_score(ctx) -> dict[int, ScoreResult]:
     shares = _season_shares(ctx)
     for r in players.itertuples():
         pid = int(r.player_id)
-        ms = [m for m in mates.get(r.team_abbr, []) if m["player_id"] != pid]
+        ms = [m for m in mates.get(r.team_abbr, []) if m["player_id"] != pid and m["role"] == r.position]
         if not ms or ctx.is_out(pid):
             continue
-        roles = {m["role"] for m in ms}
-        if r.position == "QB" or (roles == {"carry"} and r.position != "RB"):
-            continue
-        sh = shares.get("tgt_share", pd.Series(dtype=float)).get(pid) if len(shares) else None
+        sh = shares.get("tgt_share" if r.position != "RB" else "carry_share", pd.Series(dtype=float)).get(pid) \
+            if len(shares) else None
         top = max(ms, key=lambda m: m["share"])
         res = ScoreResult(
             player_id=pid, team_abbr=r.team_abbr, opp_abbr=ctx.opponent.get(r.team_abbr), score=0.0,
             player_pct=None, defense_pct=None, qualifies=True,
-            reason=f"{top['name']} ({top['share']:.0%} of the team's {'targets' if top['role'] == 'target' else 'carries'}) "
-                   f"is {top['status'].lower()}" + (f", plus {len(ms) - 1} more" if len(ms) > 1 else ""),
-            player_metrics=[_metric("His share of team targets", sh, "%")] if sh is not None and not pd.isna(sh) else [],
+            reason=f"{top['name']} ({top['share']:.0%} of the team's {'targets' if top['kind'] == 'target' else 'carries'}"
+                   f" in his games) is {top['status'].lower()}" + (f", plus {len(ms) - 1} more" if len(ms) > 1 else ""),
+            player_metrics=[_metric("His share of team " + ("carries" if r.position == "RB" else "targets"), sh, "%")]
+            if sh is not None and not pd.isna(sh) else [],
             notes=[f"out: {m['name']}" for m in ms])
         res.__dict__["mates"] = ms
         out[pid] = res
@@ -244,31 +233,32 @@ def _mate_score(ctx) -> dict[int, ScoreResult]:
 
 def _mate_similar(ctx, pid: int, logs: pd.DataFrame):
     team = logs["team_abbr"].iloc[0] if len(logs) else None
-    ms = [m for m in _key_mates_out(ctx).get(team, []) if m["player_id"] != int(pid)]
+    pos = logs["position"].iloc[0] if len(logs) and "position" in logs else None
+    ms = [m for m in _key_mates_out(ctx).get(team, []) if m["player_id"] != int(pid) and m["role"] == pos]
     if not ms:
         return pd.Series(False, index=logs.index), "games without the injured teammate"
-    h = ctx.mates_out_hist
-    gids = set(h[h["gsis_out"].isin({m["gsis"] for m in ms})]["game_id"])
+    gids = set().union(*(m["absent"] for m in ms))
     who = " or ".join(m["name"] for m in ms[:2]) + (" (and others)" if len(ms) > 2 else "")
     return logs["game_id"].isin(gids), f"games without {who}"
 
 
 def _mate_market_ok(res: ScoreResult, market: str) -> bool:
     roles = {m["role"] for m in res.__dict__.get("mates", [])}
-    return any(market in ROLE_MARKETS[r] for r in roles)
+    return any(market in ROLE_MARKETS.get(r, ()) for r in roles)
 
 
 MATE_OUT = Scorer(
-    key="mate_out", label="Key teammate out", group="Personnel",
+    key="mate_out", label="Teammate at his position out", group="Personnel",
     markets={"rec", "rec_yds", "rush_yds"}, score=_mate_score, defense_pcts=lambda ctx: {},
     similar_games=_mate_similar,
-    player_side="A teammate with 18%+ of the targets (or 40%+ of the carries) is ruled out; his looks go somewhere.",
+    player_side="A regular at his position (an RB with 20%+ of the carries, a WR with 12%+ of the targets, a TE with 10%+) "
+                "is ruled out; his work goes somewhere.",
     defense_side="No defense side: the signal is who's missing.",
     data_source="nflverse injury report + weekly stats (games each teammate missed)",
-    plain="A teammate who gets a big share of the ball is out, and he's picked up the slack in the games that teammate missed.")
+    plain="Someone who shares his job is out, and he's picked up the slack in the games that teammate missed.")
 MATE_OUT.__dict__["market_ok"] = _mate_market_ok
 # this signal compares games with and without the out teammate itself, so the lineup layer leaves those in
-MATE_OUT.__dict__["lineup_exempt"] = frozenset({"target", "carry"})
+MATE_OUT.__dict__["lineup_exempt"] = frozenset({"RB", "WR", "TE"})
 
 
 # ---------------------------------------------------------------- high team total
