@@ -3,42 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NBA Parlay Builder</title>
+  <title>Signals</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/web/styles.css?v=live1">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,800&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/web/styles.css?v=signals4">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">◆</span>
-      <div>
-        <h1>NBA Parlay Builder</h1>
-        <div id="slate-date" class="muted small"></div>
-        <div id="date-switch" class="date-switch" role="group" aria-label="Slate date"></div>
+    <div class="tb-inner">
+      <div class="wordmark" aria-label="Signals">
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="10" width="3" height="7"/><rect x="7.5" y="5" width="3" height="12"/><rect x="14" y="1" width="3" height="16"/></svg>
+        <span>Signals</span>
+      </div>
+      <nav class="tabs" role="tablist" id="tabs" aria-label="Sections"></nav>
+      <div class="tb-right">
+        <div id="freshness" class="freshness" aria-live="polite">Checking data…</div>
+        <button id="refresh-btn" class="btn btn-sm" type="button">
+          <span class="spinner" aria-hidden="true"></span><span class="label">Refresh data</span>
+        </button>
       </div>
     </div>
-    <div class="topbar-right">
-      <div id="freshness" class="freshness" aria-live="polite">Loading data status…</div>
-      <button id="refresh-btn" class="btn btn-ghost" type="button">
-        <span class="spinner" aria-hidden="true"></span><span class="label">Refresh</span>
-      </button>
-    </div>
   </header>
+  <div class="slatebar">
+    <div class="sb-inner">
+      <span id="slate-date" class="dateline"></span>
+      <div id="date-switch" class="date-switch" role="group" aria-label="Slate date"></div>
+    </div>
+  </div>
   <div id="notice" class="notice" hidden></div>
 
   <main class="layout">
-    <section class="panel step-panel" aria-label="Build steps">
-      <nav class="tabs" role="tablist" id="tabs"></nav>
+    <section class="step-panel" aria-label="Main">
       <div id="step-body" class="step-body"></div>
-      <div class="step-nav">
-        <button id="back-btn" class="btn btn-ghost" type="button">Back</button>
+      <div class="step-nav" hidden>
+        <button id="back-btn" class="btn" type="button">Back</button>
         <button id="next-btn" class="btn btn-primary" type="button">Next</button>
       </div>
     </section>
 
-    <aside class="panel slip" id="slip-panel" aria-label="My parlays">
+    <aside class="slip" id="slip-panel" aria-label="Parlays">
       <div id="slip"></div>
     </aside>
   </main>
@@ -48,12 +52,12 @@
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
     <div class="drawer-head">
-      <div id="drawer-title-wrap" class="drawer-title-wrap"><h2 id="drawer-title">Leg details</h2></div>
-      <button id="drawer-close" class="icon-btn" type="button" aria-label="Close details">✕</button>
+      <div id="drawer-title-wrap" class="drawer-title-wrap"><h2 id="drawer-title">Signal</h2></div>
+      <button id="drawer-close" class="icon-btn" type="button" aria-label="Close">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
-  <script src="/web/app.js?v=live1"></script>
+  <script src="/web/app.js?v=signals4"></script>
 </body>
 </html>
