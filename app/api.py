@@ -5,7 +5,7 @@ import logging
 import time
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -385,6 +385,125 @@ def board_live() -> dict:
 def board_remove(entry_id: int) -> dict:
     from app import board
     return board.remove(entry_id)
+
+
+# ------------------------------------------------------------------ Kalshi account (your own key, this computer only)
+def _local_only(request: Request, write: bool = False) -> None:
+    """Account data and orders only for a browser on this computer: never through the share link (the
+    Cloudflare tunnel adds cf-* / forwarding headers), and orders need a same-origin header that a
+    random website can't send without a CORS preflight this app never approves."""
+    h = request.headers
+    host = request.client.host if request.client else ""
+    tunneled = any(k in h for k in ("cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded"))
+    if tunneled or host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Your Kalshi account is only available on the computer running the app, not through a shared link.")
+    if write:
+        origin = h.get("origin")
+        if h.get("x-signals-trade") != "1" or (origin and origin.split("://", 1)[-1] != h.get("host")):
+            raise HTTPException(403, "Order refused: it didn't come from this app's page.")
+
+
+def _kalshi_call(fn, *a):
+    from app.data import kalshi_trade as kt
+    try:
+        return fn(*a)
+    except kt.NotConfigured as e:
+        raise HTTPException(409, str(e))
+    except kt.KalshiError as e:
+        raise HTTPException(502 if e.status >= 500 else 400, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/kalshi/market")
+def kalshi_market(request: Request, date: str, market: str, line: float, player_name: str,
+                  team: str | None = None, opp: str | None = None) -> dict:
+    """The Kalshi market for a position, its order book, and (on this computer, if connected) your position there."""
+    from app.data import kalshi_trade as kt
+    st = kt.status()
+    try:
+        _local_only(request)
+        local = True
+    except HTTPException:
+        local = False
+    out = {"connected": st["configured"] and local, "env": st["env"], "local": local,
+           "problem": None if local else "Trading and your account are only available on the computer running the app."}
+    if local and not st["configured"]:
+        out["problem"] = st["problem"]
+    m = kt.find_market(_check_date(date) or date, market, line, player_name, team, opp)
+    if not m:
+        out["market"] = None
+        return out
+    out["market"] = {"ticker": m["ticker"], "title": m.get("title"), "status": m.get("status"),
+                     "close_time": m.get("close_time"), "yes_bid": m.get("yes_bid_dollars"), "yes_ask": m.get("yes_ask_dollars"),
+                     "last_price": m.get("last_price_dollars"), "volume": m.get("volume_fp") or m.get("volume"),
+                     "exchange_index": m.get("exchange_index")}
+    out["book"] = kt.orderbook(m["ticker"])
+    if out["connected"]:
+        try:
+            out["account"] = _kalshi_call(kt.account, m["ticker"], m.get("exchange_index"))
+        except HTTPException as e:
+            out["account_error"] = e.detail
+    return out
+
+
+class KalshiOrderIn(BaseModel):
+    ticker: str
+    action: Literal["buy", "sell"]
+    count: float = Field(gt=0)
+    price: float = Field(gt=0, lt=1)
+    tif: Literal["good_till_canceled", "immediate_or_cancel"] = "good_till_canceled"
+
+
+@app.post("/api/kalshi/order")
+def kalshi_order(request: Request, body: KalshiOrderIn) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.place_order, body.ticker, body.action, body.count, body.price, body.tif)
+    log.info("Kalshi %s order %s %s x%s @ %s -> %s", kt.env(), body.action, body.ticker, body.count, body.price, res.get("order_id"))
+    return {"env": kt.env(), **res}
+
+
+@app.get("/api/kalshi/holdings")
+def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "month", "all"] = "today", date: str | None = None) -> dict:
+    """What you hold on Kalshi behind each position on the board (this computer only; empty through a share link)."""
+    from app import board
+    from app.data import kalshi_trade as kt
+    try:
+        _local_only(request)
+    except HTTPException:
+        return {"connected": False, "holdings": {}}
+    if not kt.status()["configured"]:
+        return {"connected": False, "holdings": {}}
+    d = board.results(period, _check_date(date))
+    legs = [{"key": f"{e['id']}:{l.get('idx', i)}", "slate_date": e["slate_date"], **{k: l.get(k) for k in
+             ("player_name", "market", "line", "team_abbr", "opp_abbr")}}
+            for e in d.get("entries", []) if e.get("result") is None for i, l in enumerate(e.get("legs", []))]
+    res = _kalshi_call(kt.holdings, legs)
+    return {"connected": True, **res}
+
+
+class KalshiMoveIn(BaseModel):
+    amount: float = Field(gt=0)
+    from_shard: int = Field(ge=0, le=100)
+    to_shard: int = Field(ge=0, le=100)
+
+
+@app.post("/api/kalshi/move")
+def kalshi_move(request: Request, body: KalshiMoveIn) -> dict:
+    """Move your own cash between Kalshi pots (exchange shards), e.g. into the pot a market trades in (NBA props: 3, NFL props: 0)."""
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.move_cash, body.amount, body.from_shard, body.to_shard)
+    log.info("Kalshi %s move $%.2f pot %s -> %s -> %s", kt.env(), body.amount, body.from_shard, body.to_shard, res.get("transfer_id"))
+    return {"env": kt.env(), **res}
+
+
+@app.delete("/api/kalshi/order/{order_id}")
+def kalshi_cancel(request: Request, order_id: str, ticker: str) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    return _kalshi_call(kt.cancel_order, order_id, ticker)
 
 
 @app.get("/")

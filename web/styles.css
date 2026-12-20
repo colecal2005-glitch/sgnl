@@ -855,3 +855,50 @@ details.fold-inline > summary { font-size: 12px; color: var(--ink-2); display: f
 .bd-leg.clickable:hover { background: var(--hover); }
 .bd-open-ico { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent-bg);
   color: var(--accent); font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+
+/* ---- Kalshi order book + ticket */
+.kx-btn { margin-left: 8px; padding: 2px 9px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-2);
+  font: 600 12px var(--sans); cursor: pointer; }
+.kx-btn:hover { border-color: var(--sig); color: var(--sig); }
+.kx-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.kx-head .spacer { flex: 1; }
+.badge.kx-live { background: var(--dn-bg); color: var(--dn); }
+.kx-book { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.kx-side { border: 1px solid var(--rule); border-radius: 10px; padding: 8px; background: var(--surface); }
+.kx-side-h { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 4px; }
+.kx-lvl { display: grid; grid-template-columns: 44px 1fr auto; width: 100%; gap: 6px; padding: 4px 6px; border: 0; border-radius: 6px; background: none;
+  color: var(--ink); font: 500 13px var(--mono, monospace); cursor: pointer; text-align: left; }
+.kx-lvl:hover { background: var(--hover); }
+.kx-side.ask .kx-p { color: var(--up); } .kx-side.bid .kx-p { color: var(--dn); }
+.kx-q { text-align: right; } .kx-o { font-size: 11.5px; }
+.kx-empty { padding: 6px; }
+.kx-acct, .kx-ticket { margin-top: 14px; border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; background: var(--surface); }
+.kx-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; font-size: 13.5px; }
+.kx-orders { margin-top: 8px; border-top: 1px solid var(--rule-soft); padding-top: 8px; }
+.kx-seg { margin-bottom: 10px; }
+.kx-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.kx-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+.kx-fields input, .kx-fields select { padding: 7px 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--ink); font: 500 14px var(--sans); min-width: 0; }
+.kx-go { width: 100%; justify-content: center; margin-top: 6px; }
+.kx-confirm { margin-top: 8px; padding: 10px 12px; border: 2px solid var(--sig); border-radius: 10px; display: grid; gap: 4px; font-size: 13.5px; }
+.kx-confirm.live { border-color: var(--dn); }
+.kx-env { font-weight: 700; color: var(--sig); } .kx-confirm.live .kx-env { color: var(--dn); }
+.kx-confirm-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.kx-msg { margin: 10px 0; padding: 8px 10px; border-radius: 8px; background: var(--hover); font-size: 13px; }
+.kx-msg.good { background: var(--up-bg); color: var(--up); } .kx-msg.bad { background: var(--dn-bg); color: var(--dn); }
+@media (max-width: 520px) { .kx-book, .kx-fields { grid-template-columns: 1fr; } }
+.kx-move { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--hover); display: grid; gap: 8px; }
+.kx-move-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kx-move-row .spacer { flex: 1; }
+.kx-move-row input { width: 90px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--ink); font: 500 14px var(--sans); }
+
+/* ---- Kalshi holding under a position leg */
+.bd-leg { flex-wrap: wrap; }
+.kh { flex-basis: 100%; display: grid; grid-template-columns: auto repeat(5, minmax(0, 1fr)); gap: 4px 14px; align-items: start;
+  margin: 8px 0 2px; padding: 8px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--sig); border-radius: 0 10px 10px 0; background: var(--bg); }
+.kh-tag { align-self: center; font: 700 10px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--sig); }
+.kh-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.kh-v { font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.kh-v.pos { color: var(--up); } .kh-v.neg { color: var(--dn); }
+.kh-s { font-size: 11.5px; color: var(--muted); }
+@media (max-width: 760px) { .kh { grid-template-columns: repeat(3, minmax(0, 1fr)); } .kh-tag { grid-column: 1 / -1; } }
