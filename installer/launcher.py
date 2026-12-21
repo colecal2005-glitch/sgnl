@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ PY = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 VERSION_FILE = HOME / "version.txt"
 PORT = int(os.environ.get("SGNL_PORT") or 8000)
 UA = {"User-Agent": "sgnl-launcher", "Accept": "application/vnd.github+json"}
+RESTART: dict = {}       # set when an update replaced this launcher: hand over to the new one
 
 
 def say(msg: str) -> None:
@@ -111,6 +113,29 @@ def fetch(src: str, dest: Path, label: str) -> None:
     tmp.replace(dest)
 
 
+def needs_data(db: Path) -> bool:
+    """True when a data file is missing or empty (opening a tab early can leave a blank file behind)."""
+    if not db.exists() or db.stat().st_size < 64 * 1024:
+        return True
+    try:
+        with sqlite3.connect(db) as c:
+            return not c.execute("SELECT 1 FROM games LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return True
+
+
+def get_seed(url: str | None, db: Path, label: str, fallback: str) -> None:
+    if not url or not needs_data(db):
+        return
+    say(f"Downloading starter {label} data (first time only)...")
+    try:
+        if db.exists():
+            db.unlink()
+        fetch(url, db, f"{label} data")
+    except Exception as e:
+        say(f"  Couldn't get starter {label} data ({e}); {fallback}")
+
+
 # ------------------------------------------------------------------ install / update
 def ensure_venv() -> None:
     if PY.exists():
@@ -158,7 +183,10 @@ def update(cfg: dict) -> None:
                 install_packages()
             # the next start uses the newest launcher too
             if (APP / "installer" / "launcher.py").exists():
-                shutil.copyfile(APP / "installer" / "launcher.py", HOME / "launcher.py")
+                new_l = (APP / "installer" / "launcher.py").read_bytes()
+                if new_l != (HOME / "launcher.py").read_bytes():
+                    (HOME / "launcher.py").write_bytes(new_l)
+                    RESTART["launcher"] = True
             if (APP / "installer" / "sgnl.ico").exists():
                 shutil.copyfile(APP / "installer" / "sgnl.ico", HOME / "sgnl.ico")
             VERSION_FILE.write_text(info["tag"], encoding="utf-8")
@@ -169,18 +197,8 @@ def update(cfg: dict) -> None:
                 (HOME / "app.old").rename(APP)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-    if not (DATA / "cache.db").exists() and info.get("seed"):
-        say("Downloading starter NBA data (first time only)...")
-        try:
-            fetch(info["seed"], DATA / "cache.db", "NBA data")
-        except Exception as e:
-            say(f"  Couldn't get starter data ({e}); SGNL will build it from NBA.com instead (slower).")
-    if not (DATA / "nfl.db").exists() and info.get("seed_nfl"):
-        say("Downloading starter NFL data (first time only)...")
-        try:
-            fetch(info["seed_nfl"], DATA / "nfl.db", "NFL data")
-        except Exception as e:
-            say(f"  Couldn't get starter NFL data ({e}); the NFL tab will build it on its first refresh.")
+    get_seed(info.get("seed"), DATA / "cache.db", "NBA", "SGNL will build it from NBA.com instead (slower).")
+    get_seed(info.get("seed_nfl"), DATA / "nfl.db", "NFL", "the NFL tab will build it on its first refresh.")
 
 
 # ------------------------------------------------------------------ run
@@ -224,8 +242,18 @@ def main() -> int:
         say(f"SGNL is already running. Opening http://localhost:{PORT}")
         webbrowser.open(f"http://localhost:{PORT}")
         return 0
+    if "--after-update" in sys.argv:
+        try:
+            info = latest(cfg)
+        except Exception:
+            info = None
+        if info:
+            get_seed(info.get("seed"), DATA / "cache.db", "NBA", "SGNL will build it from NBA.com instead (slower).")
+            get_seed(info.get("seed_nfl"), DATA / "nfl.db", "NFL", "the NFL tab will build it on its first refresh.")
     if "--no-update" not in sys.argv:
         update(cfg)
+        if RESTART:   # this file was just replaced: let the new launcher finish the job (starter data, start-up)
+            return subprocess.call([sys.executable, str(HOME / "launcher.py"), "--no-update", "--after-update"])
     if not (APP / "run.py").exists():
         say("SGNL isn't installed yet and the download didn't work. Check your internet connection and open SGNL again.")
         pause("Press Enter to close.")
