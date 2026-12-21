@@ -32,9 +32,13 @@ def game_log_rows(logs: pd.DataFrame, market: str, line: float, n: int = 20) -> 
     rows = []
     for r in logs.head(n).itertuples():
         v = float(getattr(r, col))
-        rows.append({"game_date": r.game_date, "opp": r.opp_abbr, "home": bool(r.home),
-                     "min": round(float(r.min), 1), "value": v, "over": v > line,
-                     "pts": r.pts, "reb": r.reb, "ast": r.ast, "fg3m": r.fg3m})
+        row = {"game_date": r.game_date, "opp": r.opp_abbr, "home": bool(r.home),
+               "min": round(float(r.min), 1), "value": v, "over": v > line}
+        for k in ("pts", "reb", "ast", "fg3m", "pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "td", "week"):
+            if hasattr(r, k):
+                x = getattr(r, k)
+                row[k] = None if pd.isna(x) else (int(x) if k == "week" else float(x))
+        rows.append(row)
     return rows
 
 
@@ -44,8 +48,8 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     from app.edge import STAT_NAME, edge_for, with_usual
 
     scorer = get(mismatch)
-    logs = ctx.player_logs(player_id)
-    if "pra" not in logs.columns:
+    logs = ctx.player_logs_for(player_id, market) if hasattr(ctx, "player_logs_for") else ctx.player_logs(player_id)
+    if "pra" not in logs.columns and "pts" in logs.columns:
         logs = logs.assign(pra=logs["pts"] + logs["reb"] + logs["ast"])
     col = STAT_COL[market]
     team = logs["team_abbr"].iloc[0] if len(logs) else None
@@ -62,11 +66,12 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
 
     splits = [
         _split(logs, col, line, "All games this season"),
-        {**_split(sim, col, line, (edge.get("similar_label") or "similar games").capitalize()), "similar": True},
+        {**_split(sim, col, line, (lambda t: t[:1].upper() + t[1:])(edge.get("similar_label") or "similar games")), "similar": True},
         _split(other, col, line, "All other games"),
     ]
     if opp:
-        splits.append(_split(logs[logs["opp_abbr"] == opp], col, line, f"vs {opp} this season"))
+        splits.append(_split(logs[logs["opp_abbr"] == opp], col, line,
+                             f"vs {opp}" + ("" if "week" in logs.columns else " this season")))
     home_tonight = next((g["home_abbr"] == team for g in ctx.games if team in (g["home_abbr"], g["away_abbr"])), None)
     if home_tonight is not None:
         splits.append(_split(logs[logs["home"] == int(home_tonight)], col, line,
@@ -74,9 +79,19 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
 
     # game log with each game's pre-game "usual" and whether it was a game like tonight
     u = with_usual(logs, market).set_index("game_id")
-    glog = game_log_rows(logs, market, line)
-    for g, r in zip(glog, logs.head(len(glog)).itertuples()):
+    # NFL: show every game he played, marking the ones the model left out because the lineup differed
+    shown = ctx.raw_player_logs(player_id) if hasattr(ctx, "raw_player_logs") else logs
+    kept_ids = set(logs["game_id"])
+    glog = game_log_rows(shown, market, line)
+    flag = None
+    if hasattr(ctx, "raw_player_logs"):
+        from app.nfl.gameflags import for_game
+        flag = for_game
+    for g, r, rd in zip(glog, shown.head(len(glog)).itertuples(), shown.head(len(glog)).to_dict("records")):
         g["similar"] = r.game_id in similar_ids
+        if flag:
+            g["flags"] = flag(ctx, rd)
+        g["left_out"] = r.game_id not in kept_ids
         uv = u["usual"].get(r.game_id)
         g["usual"] = None if uv is None or uv != uv else round(float(uv), 1)
 
@@ -102,6 +117,7 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
         "mismatch": mismatch, "mismatch_label": scorer.label, "mismatch_plain": scorer.plain,
         "tonight_def_pct": scorer.defense_pcts(ctx).get(opp),
         "edge": edge,
+        "lineup": edge.get("lineup"),
         "game_log": glog,
         "splits": splits,
         "score": None if res is None else res.to_dict(),

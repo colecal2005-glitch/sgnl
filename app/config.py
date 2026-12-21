@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # your own data (NBA cache, positions, settings, Kalshi key): <project>/data, or SGNL_DATA from the desktop launcher
 DATA_DIR = Path(os.environ.get("SGNL_DATA") or ROOT / "data")
 DB_PATH = DATA_DIR / "cache.db"
+NFL_DB_PATH = DATA_DIR / "nfl.db"   # the NFL side keeps its own file (app/sport.py)
 APP_VERSION = os.environ.get("SGNL_VERSION") or "dev"
 
 SEASON = "2026-27"

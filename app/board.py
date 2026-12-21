@@ -216,6 +216,10 @@ def results(period: str = "all", date: str | None = None) -> dict:
     init()
     today = nba.today_et().isoformat()
     if period == "today":
+        from app import sport
+        if sport.is_nfl():
+            from app.nfl.data import slate_key
+            today = slate_key()
         start = end = label = today
     else:
         start, end, label = period_range(period, date, today)

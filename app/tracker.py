@@ -20,7 +20,7 @@ import math
 import sys
 from datetime import datetime, timezone
 
-from app import store
+from app import sport, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pick_log (
@@ -61,17 +61,21 @@ def book_fair(over_odds: float, vig: float | None) -> float:
 
 
 # ------------------------------------------------------------------ snapshot
-def snapshot(date: str | None = None, n: int = 80) -> dict:
+def snapshot(date: str | None = None, n: int = 80, only_games: set[str] | None = None) -> dict:
     """Log the singles list exactly as the Browse > All singles tab builds it. Priced lines only.
-    Re-running before tip replaces that night's log (latest prices); after grading it refuses."""
-    from app.mismatches import ORDER, Context
+    Re-running before tip replaces that night's log (latest prices); after grading it refuses.
+
+    NFL: a week's games kick off over several days, so a snapshot only replaces the picks of games
+    that haven't started (or just `only_games`); picks already logged for started games stay."""
+    from app.mismatches import context, order
     from app.search import build
     init()
-    ctx = Context(date)
+    ctx = context(date)
     date = ctx.date_et
-    if store.query("SELECT 1 FROM pick_log WHERE slate_date=? AND result IS NOT NULL LIMIT 1", (date,)):
+    nfl = sport.is_nfl()
+    if not nfl and store.query("SELECT 1 FROM pick_log WHERE slate_date=? AND result IS NOT NULL LIMIT 1", (date,)):
         return {"ok": False, "message": f"{date} is already graded; not overwriting."}
-    res = build({"mismatches": list(ORDER), "target_odds": 300, "target_legs": 2, "target_hit": {},
+    res = build({"mismatches": list(order()), "target_odds": 300, "target_legs": 2, "target_hit": {},
                  "mode": "recommended", "min_edge": "lean"}, ctx)
     vig = main_line_vig(date)
     started = {g["game_id"] for g in ctx.games if g.get("tip_utc") and g["tip_utc"] <= store.now_iso()}
@@ -83,6 +87,8 @@ def snapshot(date: str | None = None, n: int = 80) -> dict:
             continue
         if l.get("game_id") in started:
             skipped["started"] += 1
+            continue
+        if only_games is not None and l.get("game_id") not in only_games:
             continue
         v = vig.get((l["player_id"], l["market"]))
         ls = e.get("last_season") or {}
@@ -99,26 +105,50 @@ def snapshot(date: str | None = None, n: int = 80) -> dict:
         })
         if len(rows) == n:
             break
-    store.replace_rows("pick_log", rows, "slate_date=?", (date,))
+    if nfl:
+        keep = started if only_games is None else (
+            {g["game_id"] for g in ctx.games} - set(only_games))
+        ph = ",".join("?" * len(keep))
+        where = "slate_date=? AND result IS NULL" + (f" AND game_id NOT IN ({ph})" if keep else "")
+        store.replace_rows("pick_log", rows, where, (date, *keep))
+    else:
+        store.replace_rows("pick_log", rows, "slate_date=?", (date,))
     return {"ok": True, "message": f"{date}: logged {len(rows)} picks", "skipped": skipped, "n": len(rows)}
 
 
 # ------------------------------------------------------------------ grade
-STAT_SQL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pts+reb+ast"}
+STAT_SQL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pts+reb+ast",
+            **{m: m for m in ("pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td")}}
+
+
+def today() -> str:
+    from app.data import nba
+    return nba.today_et().isoformat()
+
+
+def pull_box_scores() -> None:
+    """Fresh box scores for grading: one NBA request, or the nflverse weekly stats for the NFL."""
+    if sport.is_nfl():
+        from app.nfl.data import refresh_stats_for_grading
+        refresh_stats_for_grading()
+    else:
+        from app.data import nba
+        nba._pull_game_logs()
 
 
 def grade(date: str | None = None, refresh: bool = True) -> dict:
     """Pull fresh box scores (game logs), then mark each pick hit / miss / void (didn't play)."""
-    from app.data import nba
     init()
-    date = date or nba.today_et().isoformat()
+    date = date or today()
     picks = store.query("SELECT * FROM pick_log WHERE slate_date=?", (date,))
     if not picks:
         return {"ok": False, "message": f"no picks logged for {date}"}
     if refresh:
-        nba._pull_game_logs()                      # box scores only (one request)
+        pull_box_scores()                          # box scores only (one request)
+    gids = sorted({p["game_id"] for p in picks if p["game_id"]})
     done = {r["game_id"] for r in store.query(
-        "SELECT DISTINCT game_id FROM game_logs WHERE game_date=?", (date,))}
+        f"SELECT DISTINCT game_id FROM game_logs WHERE game_id IN ({','.join('?' * len(gids))})", tuple(gids))} \
+        if gids else set()
     counts = {"hit": 0, "miss": 0, "void": 0, "pending": 0}
     with store.db() as con:
         for p in picks:
@@ -217,21 +247,20 @@ def report(date: str | None = None) -> dict:
 # ------------------------------------------------------------------ app hooks (Results tab)
 def grade_all() -> dict:
     """Grade every slate that still has ungraded picks, pulling box scores once."""
-    from app.data import nba
     init()
-    today = nba.today_et().isoformat()
+    today_ = today()
     dates = [r["slate_date"] for r in store.query(
-        "SELECT DISTINCT slate_date FROM pick_log WHERE result IS NULL AND slate_date<=? ORDER BY slate_date", (today,))]
+        "SELECT DISTINCT slate_date FROM pick_log WHERE result IS NULL AND slate_date<=? ORDER BY slate_date", (today_,))]
     from app import board
     board.init()
     board_waiting = store.query("SELECT 1 FROM board_leg l JOIN board_entry e ON e.id=l.entry_id "
-                                "WHERE l.result IS NULL AND e.slate_date<=? LIMIT 1", (today,))
+                                "WHERE l.result IS NULL AND e.slate_date<=? LIMIT 1", (today_,))
     if not dates and not board_waiting:
         return {"ok": True, "message": "Everything logged is already graded.", "dates": []}
-    nba._pull_game_logs()
+    pull_box_scores()
     out = [grade(d, refresh=False) for d in dates]
     if board_waiting:
-        out.append(board.grade(today))
+        out.append(board.grade(today_))
     store.mark_refresh("results", True, "; ".join(r["message"] for r in out))
     return {"ok": True, "message": "; ".join(r["message"] for r in out), "dates": dates}
 
@@ -239,10 +268,12 @@ def grade_all() -> dict:
 def ensure_snapshot(date: str | None = None) -> dict | None:
     """Log the night's singles once per date, automatically: only if nothing is logged yet, DK lines
     are in, and no game has tipped (so every pick is a true before-the-game call)."""
-    from app.mismatches import Context
+    from app.mismatches import context
     init()
-    ctx = Context(date)
+    ctx = context(date)
     d = ctx.date_et
+    if sport.is_nfl():
+        return _ensure_nfl_snapshot(ctx)
     if store.query("SELECT 1 FROM pick_log WHERE slate_date=? LIMIT 1", (d,)) or not ctx.games:
         return None
     first_tip = min((g["tip_utc"] for g in ctx.games if g.get("tip_utc")), default=None)
@@ -256,12 +287,46 @@ def ensure_snapshot(date: str | None = None) -> dict | None:
     return snapshot(d)
 
 
+NFL_LEAD_H = 24          # log a game day's NFL picks from 24 hours before its first kickoff
+
+
+def _ensure_nfl_snapshot(ctx) -> dict | None:
+    """NFL: log each game day (Thu / Sun / Mon) once, between 24 hours before its first kickoff and that
+    kickoff, so the picks see that week's injury report; earlier game days' picks stay as logged."""
+    from datetime import datetime, timedelta, timezone
+    now = store.now_iso()
+    soon = (datetime.now(timezone.utc) + timedelta(hours=NFL_LEAD_H)).strftime("%Y-%m-%dT%H:%M:%S")
+    days: dict[str, list[dict]] = {}
+    for g in ctx.games:
+        days.setdefault(g.get("kick_date") or ctx.date_et, []).append(g)
+    for day in sorted(days):
+        gs = days[day]
+        tips = sorted(g["tip_utc"] for g in gs if g.get("tip_utc"))
+        if not tips or tips[0] <= now:
+            continue                                   # that day has started (or no kickoff time yet)
+        if tips[0][:19] > soon:
+            return None                                # next game day is more than a day away
+        ids = [g["game_id"] for g in gs]
+        ph = ",".join("?" * len(ids))
+        if store.query(f"SELECT 1 FROM pick_log WHERE slate_date=? AND game_id IN ({ph}) LIMIT 1", (ctx.date_et, *ids)):
+            return None
+        if not store.query(f"SELECT COUNT(*) n FROM props WHERE game_id IN ({ph})", tuple(ids))[0]["n"]:
+            return None
+        return snapshot(ctx.date_et, only_games=set(ids))
+    return None
+
+
 def period_range(period: str, date: str | None, today: str) -> tuple[str, str, str]:
     """-> (start, end, label). day = one slate (default yesterday); week = Monday..today;
     month = the 1st..today; all = everything."""
     import datetime as dt
     t = dt.date.fromisoformat(today)
     if period == "day":
+        if sport.is_nfl() and not date:
+            # the latest week with something graded (or the current week)
+            r = store.query("SELECT MAX(slate_date) d FROM pick_log WHERE result IS NOT NULL AND slate_date<=?", (today,))
+            from app.nfl.data import slate_key
+            date = (r[0]["d"] if r and r[0]["d"] else None) or slate_key(t)
         d = date or (t - dt.timedelta(days=1)).isoformat()
         return d, d, d
     if period == "week":
@@ -274,10 +339,8 @@ def period_range(period: str, date: str | None, today: str) -> tuple[str, str, s
 
 
 def results(period: str = "day", date: str | None = None) -> dict:
-    from app.data import nba
     init()
-    today = nba.today_et().isoformat()
-    start, end, label = period_range(period, date, today)
+    start, end, label = period_range(period, date, today())
     picks = store.query("SELECT * FROM pick_log WHERE slate_date BETWEEN ? AND ? ORDER BY slate_date, our_chance DESC",
                         (start, end))
     s = score(picks)

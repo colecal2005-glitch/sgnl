@@ -1,4 +1,7 @@
-"""Trading on your own Kalshi account from the Positions tab.
+"""Trading on your own Kalshi account from the Positions tab (NBA and NFL).
+
+NFL: the app's seven bet types are all listed on Kalshi as "Name: N+" ladders (see kalshi.NFL_SERIES);
+anytime TD is the "1+" rung of KXNFLTD. A slate is a week, so markets are matched over every kickoff date.
 
 Reading the order book uses Kalshi's public market data and needs nothing. Your balance, positions and
 orders need an API key you create on kalshi.com (Account -> API keys) and put in `.env` yourself:
@@ -130,21 +133,38 @@ def _norm(s: str) -> str:
     return " ".join(w for w in s.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
 
 
-def _date_markets(date_et: str) -> list:
-    hit = _markets_cache.get(date_et)
+def _slate_codes(date_et: str) -> set[str]:
+    """Kalshi date codes for a slate. NBA: the one date. NFL: a slate is a week keyed by one date, and Kalshi
+    dates each game by its own kickoff day, so every kickoff date of that week's games."""
+    from app import sport, store
+    if not sport.is_nfl():
+        return {kalshi.date_code(date_et)}
+    try:
+        games = store.query("SELECT kick_date FROM games WHERE game_date=?", (date_et,))
+    except Exception:
+        games = []
+    return kalshi.slate_codes(date_et, [dict(g) for g in games])
+
+
+def _date_markets(date_et: str) -> tuple[list, set[str]]:
+    from app import sport
+    key = f"{sport.get()}:{date_et}"
+    hit = _markets_cache.get(key)
     if hit and time.time() - hit[0] < 60:
         return hit[1]
+    codes = _slate_codes(date_et)
     with httpx.Client(timeout=20) as c:
-        ms = kalshi.fetch_markets(date_et, c)
-    _markets_cache[date_et] = (time.time(), ms)
-    return ms
+        ms = kalshi.fetch_markets(date_et, c, codes)
+    _markets_cache[key] = (time.time(), (ms, codes))
+    return ms, codes
 
 
 def find_market(date_et: str, market: str, line: float, player_name: str, team: str | None, opp: str | None) -> dict | None:
     """The Kalshi market that is the same bet as Over `line` for this player and stat on that date."""
     want_n, who = int(round(line + 0.5)), _norm(player_name)
     teams = {t for t in (team, opp) if t}
-    for mk, m in _date_markets(date_et):
+    ms, codes = _date_markets(date_et)
+    for mk, m in ms:
         if mk != market:
             continue
         name, _, n = (m.get("yes_sub_title") or "").rpartition(": ")
@@ -156,8 +176,8 @@ def find_market(date_et: str, market: str, line: float, player_name: str, team: 
         except ValueError:
             continue
         if teams:
-            code = (m.get("event_ticker") or "").split(f"-{kalshi.date_code(date_et)}", 1)[-1]
-            pair = kalshi._teams(code, teams | {"__"})
+            ev = kalshi.EVENT_RE.search(m.get("event_ticker") or "")
+            pair = kalshi._teams(ev[2], teams | {"__"}) if ev and ev[1] in codes else None
             if pair is None and len(teams) == 2:
                 continue
         return m
@@ -215,7 +235,8 @@ def account(ticker: str | None = None, shard: int | None = None) -> dict:
 
 def _account(ticker: str | None = None, shard: int | None = None) -> dict:
     """Kalshi keeps cash per exchange shard ("index"); an order can only spend the cash on its market's shard.
-    NBA props trade on shard 3 (Sports), so the useful number is that shard's cash, not the account total."""
+    NBA props trade on shard 3 (Sports); NFL props list their own shard (exchange_index on the market, 0 when
+    checked in Dec 2026). The useful number is that shard's cash, not the account total."""
     bal = _call("GET", "/portfolio/balance")
     total = float(bal.get("balance_dollars") or (bal.get("balance", 0) / 100))
     per = {}

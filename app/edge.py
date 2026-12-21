@@ -37,7 +37,9 @@ from app.config import (BASELINE_GAMES, EDGE_L20_WEIGHT, EDGE_MARKET_GAMES, EDGE
                         EDGE_SOLID_PTS, EDGE_STRONG_DIFF, EDGE_STRONG_PTS)
 from app.hitrates import STAT_COL
 
-STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast"}
+STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast",
+             "pass_yds": "passing yards", "pass_td": "passing TDs", "rush_yds": "rushing yards",
+             "rec_yds": "receiving yards", "rec": "catches", "rr_yds": "rush+rec yards", "td": "touchdowns"}
 TIERS = ("None", "Lean", "Solid", "Strong")
 
 # What "games like tonight" means for each mismatch, in plain words (the 10 teams = top third of 30).
@@ -57,8 +59,12 @@ TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 FRIENDLY_THIRD = 2 / 3
 
 
-def with_usual(logs: pd.DataFrame, market: str, n: int = BASELINE_GAMES) -> pd.DataFrame:
-    """Chronological logs with `stat`, `usual` (avg of prior n games, needs >= 3) and `beat`."""
+def with_usual(logs: pd.DataFrame, market: str, n: int | None = None) -> pd.DataFrame:
+    """Chronological logs with `stat`, `usual` (avg of prior n games, needs >= 3) and `beat`.
+    n defaults to the sport's baseline (NBA BASELINE_GAMES = 10, NFL 8)."""
+    if n is None:
+        from app import sport
+        n = sport.tuning().baseline_games if sport.is_nfl() else BASELINE_GAMES
     col = STAT_COL[market]
     df = logs.sort_values("game_date").copy()
     if col not in df.columns:  # pra
@@ -100,18 +106,25 @@ def tier_for(edge_pts: float | None, n: int, diff_pct: float | None = None) -> s
 
 
 def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float | None, similar_mask_fn,
-                 similar_label: str, est_book: float | None = None) -> dict:
+                 similar_label: str, est_book: float | None = None, situation_lift: float = 0.0,
+                 market_pull: float = 0.0) -> dict:
     """similar_mask_fn(df) -> bool Series on df.index. Returns the edge dict (see module doc).
     over_odds=None: a line DK doesn't offer. Our chance then leans on his all-games record instead of
     the price, edge_pts is None, and `fair_odds` says what price would be break-even.
     est_book: for an unpriced line, our estimate of the chance DK would price it at (see estimate_book);
-    used as the market prior so moving the line up or down changes our chance smoothly."""
+    used as the market prior so moving the line up or down changes our chance smoothly.
+    situation_lift: log-odds added to our chance because tonight's situation itself moves his numbers
+    (NFL signals; measured in scripts/nfl_backtest.py). 0 for every NBA signal.
+    market_pull: share of the way our chance moves to the market's (NFL: a key teammate is out and he
+    has too few games without him to know the new usage). 0 for the NBA."""
+    from app import sport
+    recent_n = sport.tuning().recent_n
     df = with_usual(logs, market)
     stat = STAT_NAME[market]
     if df.empty:
         return {"tier": "None", "edge": None, "edge_pct": None, "edge_pts": None, "n_similar": 0,
                 "summary": ["Not enough games to judge this one."], "verdict": "No edge: not enough games."}
-    recent = df["stat"].tail(BASELINE_GAMES)
+    recent = df["stat"].tail(sport.tuning().baseline_games if sport.is_nfl() else BASELINE_GAMES)
     usual_now = float(recent.mean())
     n_base = len(recent)
     gap = line - usual_now
@@ -140,17 +153,27 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     diff_pct = diff / max(line, 0.5) if diff is not None else None
 
     # Tonight's exact line in the similar games vs his other games (the whole season, not just the last 20).
+    # Outlier guard (shown, and used by the NFL "Validated" rule): the gap without his single best similar game.
+    gap_wo_best = None
+    if len(sim_all) >= 3 and avg_oth is not None:
+        s_sorted = sim_all["stat"].sort_values()
+        gap_wo_best = float(s_sorted.iloc[:-1].mean()) - avg_oth
     sim_line_n, oth_line_n = len(sim_all), len(oth_all)
     sim_line_hits = int((sim_all["stat"] > line).sum())
     oth_line_hits = int((oth_all["stat"] > line).sum())
 
-    # His last 20 games at tonight's exact line.
-    last20 = df["stat"].tail(20)
+    # His last 20 games at tonight's exact line (the sport's form window).
+    last20 = df["stat"].tail(recent_n)
     n20, hits20 = len(last20), int((last20 > line).sum())
 
     w = EDGE_L20_WEIGHT
     our = ((beats + EDGE_SHRINK_GAMES * p_all + EDGE_MARKET_GAMES * prior + w * hits20)
            / (n + EDGE_SHRINK_GAMES + EDGE_MARKET_GAMES + w * n20))
+    if situation_lift:
+        o = min(max(our, 1e-4), 1 - 1e-4)
+        our = 1 / (1 + math.exp(-(math.log(o / (1 - o)) + situation_lift)))
+    if market_pull:
+        our = our + market_pull * (prior - our)
     edge_pts = (our - book) if priced else None
     tier = tier_for(edge_pts, len(sim_all), diff_pct)
 
@@ -187,6 +210,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
 
     return {
         "tier": tier,
+        "market_pull": market_pull,
         "edge_pts": None if edge_pts is None else round(edge_pts, 4),   # our chance - book chance
         "our_chance": round(our, 4),
         "book_chance": None if book is None else round(book, 4),
@@ -217,6 +241,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "avg_similar": None if avg_sim is None else round(avg_sim, 2),
         "avg_other": None if avg_oth is None else round(avg_oth, 2),
         "matchup_diff": None if diff is None else round(diff, 2),
+        "gap_without_best": None if gap_wo_best is None else round(gap_wo_best, 2),
         "matchup_diff_pct": None if diff_pct is None else round(diff_pct, 4),
         "hits20": hits20,
         "n20": n20,
@@ -225,6 +250,12 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "oth_line_hits": oth_line_hits, "oth_line_n": oth_line_n,
         "oth_line_rate": round(oth_line_hits / oth_line_n, 3) if oth_line_n else None,
         "similar_game_ids": list(sim_all["game_id"]) if "game_id" in sim_all else [],
+        "situation_lift": round(situation_lift, 4) if situation_lift else None,
+        # Role check (the NBA lesson: a similar-vs-other gap caused by a bigger role misleads):
+        # how much more he played in the similar games than in the others (minutes, or NFL snap %).
+        "role_gap": (round(float(sim_all["min"].mean() - oth_all["min"].mean()), 1)
+                     if "min" in df and len(sim_all) and len(oth_all) and sim_all["min"].notna().any()
+                     and oth_all["min"].notna().any() else None),
     }
 
 
@@ -249,8 +280,23 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
              est_book: float | None = None) -> dict:
     """Edge for one prop under one mismatch, using the scorer's similar_games hook if it has one."""
     cache = ctx.__dict__.setdefault("_edge_masks", {})
-    logs = ctx.player_logs(player_id)
-    key = (scorer.key, int(player_id))
+    lift = (getattr(scorer, "situation_lift", None) or {}).get(market, 0.0)
+    lineup, pull = None, 0.0
+    if hasattr(ctx, "model_logs"):           # NFL: only games that match this week's lineup
+        from app.nfl.lineup import UNCERTAIN_PULL, describe
+        exempt = frozenset(getattr(scorer, "lineup_exempt", ()) or ())
+        from app.nfl.cautions import for_player, game_facts, total
+        logs, info = ctx.model_logs(player_id, exempt, STAT_COL.get(market, market))
+        lineup = describe(info, ctx.raw_player_logs(player_id), STAT_COL.get(market, market))
+        # lineup unclear (too few games with this week's room): lean on the market. A QB change alone has its
+        # own measured caution instead.
+        if info.get("mode") == "unclear" and any(m["matters"] and m["role"] != "qb" for m in info.get("room", [])):
+            pull = UNCERTAIN_PULL
+        cautions = for_player(ctx, int(player_id), market, info)
+        lift += total(cautions)
+    else:
+        logs = ctx.player_logs(player_id)
+    key = (scorer.key, int(player_id), market if hasattr(ctx, "model_logs") else None)
     if key not in cache:
         if scorer.similar_games is not None:
             mask, label = scorer.similar_games(ctx, int(player_id), logs)
@@ -262,7 +308,15 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
                                           SIMILAR_LABEL.get(scorer.key, "games against the 10 teams weakest at defending this"))
         cache[key] = (set(logs.loc[mask.reindex(logs.index).fillna(False).astype(bool), "game_id"]), label)
     ids, label = cache[key]
-    e = compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book)
+    e = compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book, lift, pull)
+    if lineup:
+        e["lineup"] = lineup
+    if hasattr(ctx, "model_logs"):
+        e["cautions"] = cautions
+        gk = ("_game_facts", int(player_id))
+        if gk not in ctx.__dict__:
+            ctx.__dict__[gk] = game_facts(ctx, int(player_id))
+        e["game"] = ctx.__dict__[gk]
     lkey = ("_last_season", scorer.key, int(player_id), market)
     if lkey not in ctx.__dict__:
         ctx.__dict__[lkey] = last_season_for(ctx, scorer, int(player_id), market)

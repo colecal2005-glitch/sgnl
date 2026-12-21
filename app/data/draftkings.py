@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from nba_api.stats.static import teams as nba_teams
 
-from app import store
+from app import sport, store
 from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN, DK_REFRESH_MINUTES, INCLUDE_ALT_LINES
 
 BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
@@ -37,6 +37,42 @@ ET = ZoneInfo("America/New_York")
 # Odds API team names that differ from nba_api's full_name.
 TEAM_ALIASES = {"Los Angeles Clippers": "LAC", "LA Clippers": "LAC"}
 
+# ---- NFL (americanfootball_nfl). Anytime TD is a Yes/No market with no line: stored as Over 0.5.
+NFL_BASE = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
+NFL_MARKETS = {
+    "player_pass_yds": "pass_yds", "player_pass_tds": "pass_td", "player_rush_yds": "rush_yds",
+    "player_reception_yds": "rec_yds", "player_receptions": "rec", "player_rush_reception_yds": "rr_yds",
+    "player_anytime_td": "td",
+}
+NFL_ALT_MARKETS = {f"{k}_alternate": v for k, v in NFL_MARKETS.items() if k != "player_anytime_td"}
+NFL_TEAMS = {  # Odds API full names -> nflverse abbreviations
+    "Arizona Cardinals": "ARI", "Atlanta Falcons": "ATL", "Baltimore Ravens": "BAL", "Buffalo Bills": "BUF",
+    "Carolina Panthers": "CAR", "Chicago Bears": "CHI", "Cincinnati Bengals": "CIN", "Cleveland Browns": "CLE",
+    "Dallas Cowboys": "DAL", "Denver Broncos": "DEN", "Detroit Lions": "DET", "Green Bay Packers": "GB",
+    "Houston Texans": "HOU", "Indianapolis Colts": "IND", "Jacksonville Jaguars": "JAX", "Kansas City Chiefs": "KC",
+    "Las Vegas Raiders": "LV", "Los Angeles Chargers": "LAC", "Los Angeles Rams": "LA", "Miami Dolphins": "MIA",
+    "Minnesota Vikings": "MIN", "New England Patriots": "NE", "New Orleans Saints": "NO", "New York Giants": "NYG",
+    "New York Jets": "NYJ", "Philadelphia Eagles": "PHI", "Pittsburgh Steelers": "PIT", "San Francisco 49ers": "SF",
+    "Seattle Seahawks": "SEA", "Tampa Bay Buccaneers": "TB", "Tennessee Titans": "TEN", "Washington Commanders": "WAS",
+}
+
+
+def _base() -> str:
+    return NFL_BASE if sport.is_nfl() else BASE
+
+
+def _markets() -> dict[str, str]:
+    return NFL_MARKETS if sport.is_nfl() else MARKETS
+
+
+def _alt_markets() -> dict[str, str]:
+    return NFL_ALT_MARKETS if sport.is_nfl() else ALT_MARKETS
+
+
+def credits_per_game() -> int:
+    """One bookmaker = one region: each market on an event-odds call costs 1 credit."""
+    return len(_markets()) + (len(_alt_markets()) if INCLUDE_ALT_LINES else 0)
+
 
 class OddsError(RuntimeError):
     pass
@@ -49,6 +85,8 @@ def api_key() -> str | None:
 
 
 def team_abbr(full_name: str) -> str | None:
+    if sport.is_nfl():
+        return NFL_TEAMS.get(full_name)
     if full_name in TEAM_ALIASES:
         return TEAM_ALIASES[full_name]
     for t in nba_teams.get_teams():
@@ -68,18 +106,22 @@ def normalize_event(ev: dict, fetched_at: str) -> list[dict]:
     the Under too), and alt overs outside ALT_ODDS_MIN..ALT_ODDS_MAX are dropped as unusable.
     """
     out: dict[tuple, dict] = {}
+    markets, alts = _markets(), _alt_markets()
     for bk in ev.get("bookmakers", []):
         if bk.get("key") != "draftkings":
             continue
         for m in bk.get("markets", []):
             key = m.get("key")
-            is_alt = key in ALT_MARKETS
-            mk = ALT_MARKETS.get(key) if is_alt else MARKETS.get(key)
+            is_alt = key in alts
+            mk = alts.get(key) if is_alt else markets.get(key)
             if not mk:
                 continue
             for o in m.get("outcomes", []):
                 name, point = o.get("description"), o.get("point")
-                if not name or point is None or o.get("name") not in ("Over", "Under"):
+                side = {"Yes": "Over", "No": "Under"}.get(o.get("name"), o.get("name"))
+                if mk == "td" and point is None:
+                    point = 0.5                      # anytime TD: Yes = Over 0.5
+                if not name or point is None or side not in ("Over", "Under"):
                     continue
                 row = out.setdefault((name, mk, float(point), is_alt), {
                     "event_id": ev["id"], "player_name_raw": name, "market": mk,
@@ -87,7 +129,7 @@ def normalize_event(ev: dict, fetched_at: str) -> list[dict]:
                     "home_abbr": team_abbr(ev["home_team"]), "away_abbr": team_abbr(ev["away_team"]),
                     "fetched_at": fetched_at,
                 })
-                row["over_odds" if o["name"] == "Over" else "under_odds"] = int(o["price"])
+                row["over_odds" if side == "Over" else "under_odds"] = int(o["price"])
     rows = [r for r in out.values() if r["over_odds"] is not None]  # v1 is overs only
     main = {(r["player_name_raw"], r["market"], r["line"]) for r in rows if not r["is_alt"]}
     return [r for r in rows if not r["is_alt"] or (
@@ -122,24 +164,26 @@ def attach_players(props: list[dict], games: list[dict], index_for_team) -> tupl
     return matched, unmatched
 
 
-def fetch_today(key: str, date_et: str, client: httpx.Client | None = None) -> tuple[list[dict], dict]:
-    """Return (raw normalized props for games on date_et, credit info)."""
+def fetch_today(key: str, date_et: str, client: httpx.Client | None = None,
+                days: set[str] | None = None) -> tuple[list[dict], dict]:
+    """Return (raw normalized props for games on date_et (or any of `days`: an NFL week), credit info)."""
+    days = days or {date_et}
     own = client is None
     client = client or httpx.Client(timeout=30)
     try:
-        r = client.get(f"{BASE}/events", params={"apiKey": key})
+        r = client.get(f"{_base()}/events", params={"apiKey": key})
         if r.status_code == 401:
             raise OddsError("Odds API rejected the key (401)")
         if r.status_code == 429:
             raise OddsError("Odds API quota or rate limit hit (429)")
         r.raise_for_status()
-        events = [e for e in r.json() if et_date(e["commence_time"]) == date_et]
+        events = [e for e in r.json() if et_date(e["commence_time"]) in days]
         fetched_at = store.now_iso()
         props, credits = [], {"remaining": r.headers.get("x-requests-remaining")}
         for e in events:
-            rr = client.get(f"{BASE}/events/{e['id']}/odds", params={
+            rr = client.get(f"{_base()}/events/{e['id']}/odds", params={
                 "apiKey": key, "bookmakers": "draftkings", "oddsFormat": "american",
-                "markets": ",".join([*MARKETS, *(ALT_MARKETS if INCLUDE_ALT_LINES else [])])})
+                "markets": ",".join([*_markets(), *(_alt_markets() if INCLUDE_ALT_LINES else [])])})
             if rr.status_code == 429:
                 raise OddsError("Odds API quota or rate limit hit (429)")
             rr.raise_for_status()
@@ -170,8 +214,11 @@ def refresh_props(force: bool = False, date_et: str | None = None) -> dict:
         return {"ok": False, "message": msg}
     from app.names import player_index
 
+    days = None
+    if sport.is_nfl():
+        days = {r["kick_date"] for r in store.query("SELECT DISTINCT kick_date FROM games WHERE game_date=?", (date_et,))}
     try:
-        raw, credits = fetch_today(key, date_et)
+        raw, credits = fetch_today(key, date_et, days=days)
     except (OddsError, httpx.HTTPError) as e:
         store.mark_refresh("odds", False, str(e))
         store.mark_refresh(src, False, str(e))

@@ -15,7 +15,7 @@ import threading
 import time
 import unicodedata
 
-from app import store
+from app import sport, store
 
 TTL_S = 30                       # refresh live numbers at most this often (shared by every server on this PC)
 FAIL_TTL_S = 90                  # a failed fetch (game not started, 404) isn't retried for this long
@@ -294,18 +294,46 @@ def _clock_text(g: dict) -> str:
     return txt or f"Q{g.get('period')}"
 
 
+def _loaders():
+    if sport.is_nfl():
+        from app.nfl.live import load_espn
+        return (("ESPN", load_espn),)
+    return (("ESPN", _load_espn), ("NBA.com", _load_nba))
+
+
+def _stat_keys(market: str):
+    if sport.is_nfl():
+        from app.nfl.live import STAT as NFL_STAT
+        return NFL_STAT[market]
+    return STAT[market]
+
+
+def _game_elapsed(g: dict) -> float:
+    if sport.is_nfl():
+        from app.nfl.live import elapsed
+        return elapsed(g.get("period") or 0, _minutes(g.get("gameClock")))
+    return _elapsed(g.get("period") or 0, g.get("gameClock"))
+
+
+def _since(today: str) -> str:
+    """Oldest slate still worth tracking: last night for the NBA, the week before for the NFL."""
+    from datetime import date, timedelta
+    return (date.fromisoformat(today) - timedelta(days=7 if sport.is_nfl() else 1)).isoformat()
+
+
 def board_live(today: str) -> dict:
     from app import board
-    from datetime import date, timedelta
     board.init()
-    since = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    nfl = sport.is_nfl()
+    full = 60 if nfl else 48
+    since = _since(today)
     legs = store.query(
         "SELECT l.*, e.slate_date FROM board_leg l JOIN board_entry e ON e.id=l.entry_id "
         "WHERE e.slate_date>=? AND (e.result IS NULL OR l.result IS NULL) ORDER BY l.entry_id, l.idx", (since,))
     if not legs:
         return {"legs": {}, "games": {}, "settled": 0, "any_live": False}
     src, errs = None, []
-    for name, loader in (("ESPN", _load_espn), ("NBA.com", _load_nba)):     # ESPN first; NBA.com if ESPN is down
+    for name, loader in _loaders():     # ESPN first; NBA.com if ESPN is down
         try:
             sb, boxes, ages = loader(legs)
             if sb:
@@ -325,7 +353,7 @@ def board_live(today: str) -> dict:
         if g is None:
             continue
         games[gid] = {"status": g.get("gameStatus"), "text": _clock_text(g), "period": g.get("period"),
-                      "elapsed": round(_elapsed(g.get("period") or 0, g.get("gameClock")), 1),
+                      "elapsed": round(_game_elapsed(g), 1),
                       "score": f"{g['awayTeam']['teamTricode']} {g['awayTeam'].get('score', 0)} - "
                                f"{g['homeTeam']['teamTricode']} {g['homeTeam'].get('score', 0)}"
                       if g.get("awayTeam") and g.get("homeTeam") else None}
@@ -339,17 +367,22 @@ def board_live(today: str) -> dict:
             p = _find_player(b, l)
             final = g["status"] == 3
             row["status"] = "final" if final else "live"
-            if p is None or p.get("status") == "INACTIVE" or (final and p.get("played") != "1"):
+            if nfl and p is None:
+                # ESPN lists a player only once he has a stat line: no line yet is 0, not "out".
+                # At the final it's left for the nflverse game logs (snap counts tell 0 from inactive).
+                row.update(value=0.0, state="nostats" if final else "alive")
+            elif p is None or p.get("status") == "INACTIVE" or (final and p.get("played") != "1"):
                 row["state"] = "out" if p is None or p.get("status") == "INACTIVE" else "dnp"
                 # Don't void a leg just because a name didn't match ESPN's spelling: the nightly grading settles it.
                 if final and not (by_name and p is None):
                     to_grade.append((l, None))
             else:
                 s = p["statistics"]
-                v = float(sum(s.get(k) or 0 for k in STAT[l["market"]]))
-                row.update(value=v, minutes=round(_minutes(s.get("minutes")), 1), on_court=p.get("oncourt") == "1")
-                if g["elapsed"] >= 6 and not final:
-                    row["proj"] = round(v * max(48, g["elapsed"]) / g["elapsed"], 1)
+                v = float(sum(s.get(k) or 0 for k in _stat_keys(l["market"])))
+                row.update(value=v, minutes=None if nfl else round(_minutes(s.get("minutes")), 1),
+                           on_court=None if nfl else p.get("oncourt") == "1")
+                if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td"):
+                    row["proj"] = round(v * max(full, g["elapsed"]) / g["elapsed"], 1)
                 row["state"] = "cleared" if v > l["line"] else ("dead" if final else "alive")
                 if final:
                     to_grade.append((l, v))
@@ -365,8 +398,7 @@ def board_live(today: str) -> dict:
 def grade_picks(today: str) -> int:
     """Daily auto picks: grade them from the final box score the moment a game ends,
     instead of waiting hours for the official game logs (Refresh scores still re-checks them later)."""
-    from datetime import date, timedelta
-    since = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    since = _since(today)
     try:
         picks = store.query("SELECT * FROM pick_log WHERE result IS NULL AND slate_date BETWEEN ? AND ?", (since, today))
     except Exception:  # noqa: BLE001  (table not made yet)
@@ -374,7 +406,7 @@ def grade_picks(today: str) -> int:
     if not picks:
         return 0
     boxes, by_name = None, False
-    for name, loader in (("ESPN", _load_espn), ("NBA.com", _load_nba)):
+    for name, loader in _loaders():
         try:
             sb, boxes, _ = loader(picks)
             if sb:
@@ -396,7 +428,7 @@ def grade_picks(today: str) -> int:
             if pl is None or pl.get("status") == "INACTIVE" or pl.get("played") != "1":
                 actual, hit, result = None, None, "void"
             else:
-                actual = float(sum(pl["statistics"].get(k) or 0 for k in STAT[p["market"]]))
+                actual = float(sum(pl["statistics"].get(k) or 0 for k in _stat_keys(p["market"])))
                 hit = int(actual > p["line"])
                 result = "hit" if hit else "miss"
             con.execute("UPDATE pick_log SET actual=?, hit=?, result=? WHERE slate_date=? AND player_id=? AND market=? "

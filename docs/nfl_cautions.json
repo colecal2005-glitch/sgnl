@@ -1,0 +1,998 @@
+{
+ "n": 25346,
+ "script": {
+  "pass_td": {
+   "dog7": {
+    "n": 102,
+    "hit_on": 0.392,
+    "resid_pts": 0.6,
+    "z": 0.12,
+    "by_season": {
+     "2023": 7.4,
+     "2024": -4.3,
+     "2025": 0.3
+    },
+    "half_logit": 0.013
+   },
+   "dog3": {
+    "n": 277,
+    "hit_on": 0.354,
+    "resid_pts": -5.1,
+    "z": -1.56,
+    "by_season": {
+     "2023": -1.5,
+     "2024": -9.8,
+     "2025": -4.3
+    },
+    "half_logit": -0.101
+   },
+   "close": {
+    "n": 324,
+    "hit_on": 0.377,
+    "resid_pts": -2.6,
+    "z": -0.82,
+    "by_season": {
+     "2023": -8.7,
+     "2024": -0.4,
+     "2025": 1.0
+    },
+    "half_logit": -0.051
+   },
+   "fav3": {
+    "n": 361,
+    "hit_on": 0.427,
+    "resid_pts": 2.0,
+    "z": 0.66,
+    "by_season": {
+     "2023": -1.3,
+     "2024": 5.4,
+     "2025": 0.6
+    },
+    "half_logit": 0.04
+   },
+   "fav7": {
+    "n": 206,
+    "hit_on": 0.466,
+    "resid_pts": 6.6,
+    "z": 1.73,
+    "by_season": {
+     "2023": 12.1,
+     "2024": 8.9,
+     "2025": 2.1
+    },
+    "half_logit": 0.132
+   }
+  },
+  "pass_yds": {
+   "dog7": {
+    "n": 119,
+    "hit_on": 0.378,
+    "resid_pts": -10.3,
+    "z": -2.2,
+    "by_season": {
+     "2023": -11.8,
+     "2024": -2.2,
+     "2025": -15.7
+    },
+    "half_logit": -0.207
+   },
+   "dog3": {
+    "n": 307,
+    "hit_on": 0.485,
+    "resid_pts": 1.6,
+    "z": 0.5,
+    "by_season": {
+     "2023": 6.4,
+     "2024": -8.6,
+     "2025": 9.5
+    },
+    "half_logit": 0.032
+   },
+   "close": {
+    "n": 346,
+    "hit_on": 0.477,
+    "resid_pts": -0.5,
+    "z": -0.15,
+    "by_season": {
+     "2023": -3.1,
+     "2024": -0.1,
+     "2025": 1.5
+    },
+    "half_logit": -0.009
+   },
+   "fav3": {
+    "n": 381,
+    "hit_on": 0.475,
+    "resid_pts": 0.1,
+    "z": 0.03,
+    "by_season": {
+     "2023": -1.5,
+     "2024": -0.4,
+     "2025": 2.3
+    },
+    "half_logit": 0.002
+   },
+   "fav7": {
+    "n": 211,
+    "hit_on": 0.526,
+    "resid_pts": 4.7,
+    "z": 1.23,
+    "by_season": {
+     "2023": 5.1,
+     "2024": 17.9,
+     "2025": -4.9
+    },
+    "half_logit": 0.093
+   }
+  },
+  "rec": {
+   "dog7": {
+    "n": 800,
+    "hit_on": 0.385,
+    "resid_pts": -1.4,
+    "z": -0.76,
+    "by_season": {
+     "2023": -0.8,
+     "2024": -2.7,
+     "2025": -0.4
+    },
+    "half_logit": -0.028
+   },
+   "dog3": {
+    "n": 1602,
+    "hit_on": 0.421,
+    "resid_pts": 2.9,
+    "z": 2.07,
+    "by_season": {
+     "2023": 3.6,
+     "2024": 1.6,
+     "2025": 3.3
+    },
+    "half_logit": 0.059
+   },
+   "close": {
+    "n": 1634,
+    "hit_on": 0.39,
+    "resid_pts": -1.8,
+    "z": -1.27,
+    "by_season": {
+     "2023": -4.9,
+     "2024": -0.9,
+     "2025": 0.7
+    },
+    "half_logit": -0.035
+   },
+   "fav3": {
+    "n": 1605,
+    "hit_on": 0.397,
+    "resid_pts": -0.7,
+    "z": -0.49,
+    "by_season": {
+     "2023": 1.3,
+     "2024": -2.1,
+     "2025": -1.6
+    },
+    "half_logit": -0.014
+   },
+   "fav7": {
+    "n": 825,
+    "hit_on": 0.402,
+    "resid_pts": 0.6,
+    "z": 0.34,
+    "by_season": {
+     "2023": 1.4,
+     "2024": 5.0,
+     "2025": -3.1
+    },
+    "half_logit": 0.013
+   }
+  },
+  "rec_yds": {
+   "dog7": {
+    "n": 758,
+    "hit_on": 0.335,
+    "resid_pts": -6.3,
+    "z": -3.4,
+    "by_season": {
+     "2023": -7.5,
+     "2024": -3.8,
+     "2025": -6.2
+    },
+    "half_logit": -0.126
+   },
+   "dog3": {
+    "n": 1475,
+    "hit_on": 0.403,
+    "resid_pts": 1.4,
+    "z": 0.95,
+    "by_season": {
+     "2023": 1.7,
+     "2024": -0.7,
+     "2025": 2.9
+    },
+    "half_logit": 0.028
+   },
+   "close": {
+    "n": 1565,
+    "hit_on": 0.395,
+    "resid_pts": 0.7,
+    "z": 0.51,
+    "by_season": {
+     "2023": -0.3,
+     "2024": 1.5,
+     "2025": 1.3
+    },
+    "half_logit": 0.015
+   },
+   "fav3": {
+    "n": 1581,
+    "hit_on": 0.407,
+    "resid_pts": 1.9,
+    "z": 1.31,
+    "by_season": {
+     "2023": 4.9,
+     "2024": -1.5,
+     "2025": 2.0
+    },
+    "half_logit": 0.038
+   },
+   "fav7": {
+    "n": 833,
+    "hit_on": 0.388,
+    "resid_pts": -0.6,
+    "z": -0.35,
+    "by_season": {
+     "2023": -2.9,
+     "2024": 4.8,
+     "2025": -2.7
+    },
+    "half_logit": -0.013
+   }
+  },
+  "rr_yds": {
+   "dog7": {
+    "n": 212,
+    "hit_on": 0.321,
+    "resid_pts": -14.0,
+    "z": -4.07,
+    "by_season": {
+     "2023": -8.7,
+     "2024": -24.2,
+     "2025": -9.9
+    },
+    "half_logit": -0.28
+   },
+   "dog3": {
+    "n": 453,
+    "hit_on": 0.411,
+    "resid_pts": -3.3,
+    "z": -1.24,
+    "by_season": {
+     "2023": -2.7,
+     "2024": -4.0,
+     "2025": -4.0
+    },
+    "half_logit": -0.066
+   },
+   "close": {
+    "n": 452,
+    "hit_on": 0.454,
+    "resid_pts": 2.8,
+    "z": 1.03,
+    "by_season": {
+     "2023": 0.9,
+     "2024": -1.2,
+     "2025": 9.0
+    },
+    "half_logit": 0.056
+   },
+   "fav3": {
+    "n": 452,
+    "hit_on": 0.473,
+    "resid_pts": 5.1,
+    "z": 1.88,
+    "by_season": {
+     "2023": 1.0,
+     "2024": 14.2,
+     "2025": -2.3
+    },
+    "half_logit": 0.102
+   },
+   "fav7": {
+    "n": 246,
+    "hit_on": 0.48,
+    "resid_pts": 5.1,
+    "z": 1.48,
+    "by_season": {
+     "2023": 9.7,
+     "2024": 2.6,
+     "2025": 4.7
+    },
+    "half_logit": 0.101
+   }
+  },
+  "rush_yds": {
+   "dog7": {
+    "n": 288,
+    "hit_on": 0.378,
+    "resid_pts": -4.6,
+    "z": -1.51,
+    "by_season": {
+     "2023": 1.5,
+     "2024": -14.9,
+     "2025": -1.5
+    },
+    "half_logit": -0.092
+   },
+   "dog3": {
+    "n": 659,
+    "hit_on": 0.354,
+    "resid_pts": -7.9,
+    "z": -3.64,
+    "by_season": {
+     "2023": -7.6,
+     "2024": -9.1,
+     "2025": -7.1
+    },
+    "half_logit": -0.158
+   },
+   "close": {
+    "n": 668,
+    "hit_on": 0.421,
+    "resid_pts": 1.2,
+    "z": 0.54,
+    "by_season": {
+     "2023": -0.8,
+     "2024": 3.2,
+     "2025": 1.6
+    },
+    "half_logit": 0.024
+   },
+   "fav3": {
+    "n": 700,
+    "hit_on": 0.454,
+    "resid_pts": 5.8,
+    "z": 2.64,
+    "by_season": {
+     "2023": 6.4,
+     "2024": 6.2,
+     "2025": 4.4
+    },
+    "half_logit": 0.115
+   },
+   "fav7": {
+    "n": 378,
+    "hit_on": 0.463,
+    "resid_pts": 4.8,
+    "z": 1.72,
+    "by_season": {
+     "2023": 1.9,
+     "2024": 12.0,
+     "2025": 1.6
+    },
+    "half_logit": 0.095
+   }
+  },
+  "td": {
+   "dog7": {
+    "n": 606,
+    "hit_on": 0.248,
+    "resid_pts": -4.6,
+    "z": -2.4,
+    "by_season": {
+     "2023": -0.7,
+     "2024": -7.4,
+     "2025": -5.1
+    },
+    "half_logit": -0.092
+   },
+   "dog3": {
+    "n": 1269,
+    "hit_on": 0.288,
+    "resid_pts": -1.7,
+    "z": -1.14,
+    "by_season": {
+     "2023": -1.4,
+     "2024": -2.3,
+     "2025": -1.4
+    },
+    "half_logit": -0.033
+   },
+   "close": {
+    "n": 1375,
+    "hit_on": 0.297,
+    "resid_pts": -2.7,
+    "z": -1.85,
+    "by_season": {
+     "2023": -2.4,
+     "2024": -4.6,
+     "2025": -1.0
+    },
+    "half_logit": -0.053
+   },
+   "fav3": {
+    "n": 1476,
+    "hit_on": 0.356,
+    "resid_pts": 3.5,
+    "z": 2.45,
+    "by_season": {
+     "2023": 0.1,
+     "2024": 8.2,
+     "2025": 1.2
+    },
+    "half_logit": 0.07
+   },
+   "fav7": {
+    "n": 800,
+    "hit_on": 0.401,
+    "resid_pts": 4.5,
+    "z": 2.46,
+    "by_season": {
+     "2023": 6.6,
+     "2024": 1.8,
+     "2025": 5.2
+    },
+    "half_logit": 0.09
+   }
+  }
+ },
+ "weather": {
+  "pass_td": {
+   "bad_wx": {
+    "n": 90,
+    "hit_on": 0.356,
+    "resid_pts": -6.8,
+    "z": -1.27,
+    "by_season": {
+     "2023": -12.4,
+     "2024": -9.3,
+     "2025": -2.9
+    },
+    "half_logit": -0.137
+   },
+   "wet": {
+    "n": 72,
+    "hit_on": 0.306,
+    "resid_pts": -9.9,
+    "z": -1.76,
+    "by_season": {
+     "2023": -8.9,
+     "2024": -8.7,
+     "2025": -9.8
+    },
+    "half_logit": -0.199
+   }
+  },
+  "pass_yds": {
+   "bad_wx": {
+    "n": 96,
+    "hit_on": 0.333,
+    "resid_pts": -15.3,
+    "z": -3.0,
+    "by_season": {
+     "2023": -11.8,
+     "2024": -22.6,
+     "2025": -10.8
+    },
+    "half_logit": -0.306
+   },
+   "wet": {
+    "n": 81,
+    "hit_on": 0.444,
+    "resid_pts": -2.3,
+    "z": -0.4,
+    "by_season": {
+     "2023": -16.1,
+     "2024": 5.8,
+     "2025": 11.5
+    },
+    "half_logit": -0.047
+   }
+  },
+  "rec": {
+   "bad_wx": {
+    "n": 439,
+    "hit_on": 0.36,
+    "resid_pts": -4.6,
+    "z": -1.96,
+    "by_season": {
+     "2023": -7.1,
+     "2024": -1.7,
+     "2025": -6.0
+    },
+    "half_logit": -0.093
+   },
+   "wet": {
+    "n": 378,
+    "hit_on": 0.339,
+    "resid_pts": -6.3,
+    "z": -2.47,
+    "by_season": {
+     "2023": -10.1,
+     "2024": -0.5,
+     "2025": -3.4
+    },
+    "half_logit": -0.126
+   }
+  },
+  "rec_yds": {
+   "bad_wx": {
+    "n": 407,
+    "hit_on": 0.312,
+    "resid_pts": -8.5,
+    "z": -3.54,
+    "by_season": {
+     "2023": -10.8,
+     "2024": -7.3,
+     "2025": -8.2
+    },
+    "half_logit": -0.17
+   },
+   "wet": {
+    "n": 373,
+    "hit_on": 0.306,
+    "resid_pts": -9.2,
+    "z": -3.66,
+    "by_season": {
+     "2023": -13.3,
+     "2024": -5.9,
+     "2025": -4.3
+    },
+    "half_logit": -0.185
+   }
+  },
+  "rr_yds": {
+   "bad_wx": {
+    "n": 128,
+    "hit_on": 0.422,
+    "resid_pts": -0.2,
+    "z": -0.04,
+    "by_season": {
+     "2023": -28.1,
+     "2024": -5.1,
+     "2025": 16.3
+    },
+    "half_logit": -0.004
+   },
+   "wet": {
+    "n": 111,
+    "hit_on": 0.45,
+    "resid_pts": 1.8,
+    "z": 0.37,
+    "by_season": {
+     "2023": 0.5,
+     "2024": 4.0,
+     "2025": 3.4
+    },
+    "half_logit": 0.036
+   }
+  },
+  "rush_yds": {
+   "bad_wx": {
+    "n": 183,
+    "hit_on": 0.426,
+    "resid_pts": 1.3,
+    "z": 0.33,
+    "by_season": {
+     "2023": -12.7,
+     "2024": 2.0,
+     "2025": 7.2
+    },
+    "half_logit": 0.025
+   },
+   "wet": {
+    "n": 162,
+    "hit_on": 0.414,
+    "resid_pts": -0.6,
+    "z": -0.16,
+    "by_season": {
+     "2023": 2.5,
+     "2024": -10.1,
+     "2025": 1.1
+    },
+    "half_logit": -0.012
+   }
+  },
+  "td": {
+   "bad_wx": {
+    "n": 390,
+    "hit_on": 0.285,
+    "resid_pts": -4.2,
+    "z": -1.81,
+    "by_season": {
+     "2023": -6.3,
+     "2024": -1.6,
+     "2025": -5.2
+    },
+    "half_logit": -0.085
+   },
+   "wet": {
+    "n": 311,
+    "hit_on": 0.27,
+    "resid_pts": -5.2,
+    "z": -1.96,
+    "by_season": {
+     "2023": -4.3,
+     "2024": -7.0,
+     "2025": -4.9
+    },
+    "half_logit": -0.104
+   }
+  }
+ },
+ "qb_change": {
+  "pass_td": {
+   "n": 0
+  },
+  "pass_yds": {
+   "n": 0
+  },
+  "rec": {
+   "n": 1203,
+   "hit_on": 0.383,
+   "resid_pts": -2.2,
+   "z": -1.41,
+   "by_season": {
+    "2023": 2.9,
+    "2024": -8.4,
+    "2025": -1.1
+   },
+   "half_logit": -0.044
+  },
+  "rec_yds": {
+   "n": 1164,
+   "hit_on": 0.369,
+   "resid_pts": -2.8,
+   "z": -1.78,
+   "by_season": {
+    "2023": -1.0,
+    "2024": -8.2,
+    "2025": 0.7
+   },
+   "half_logit": -0.056
+  },
+  "rr_yds": {
+   "n": 349,
+   "hit_on": 0.424,
+   "resid_pts": -2.1,
+   "z": -0.69,
+   "by_season": {
+    "2023": 1.0,
+    "2024": -2.4,
+    "2025": -5.6
+   },
+   "half_logit": -0.041
+  },
+  "rush_yds": {
+   "n": 375,
+   "hit_on": 0.4,
+   "resid_pts": -1.5,
+   "z": -0.54,
+   "by_season": {
+    "2023": -4.3,
+    "2024": 0.4,
+    "2025": -0.5
+   },
+   "half_logit": -0.03
+  },
+  "td": {
+   "n": 960,
+   "hit_on": 0.253,
+   "resid_pts": -5.5,
+   "z": -3.46,
+   "by_season": {
+    "2023": -5.3,
+    "2024": -7.5,
+    "2025": -3.9
+   },
+   "half_logit": -0.111
+  }
+ },
+ "back": {
+  "pass_td": {
+   "n": 615,
+   "hit_on": 0.407,
+   "resid_pts": 1.0,
+   "z": 0.38,
+   "by_season": {
+    "2023": -5.5,
+    "2024": 3.8,
+    "2025": 4.5
+   },
+   "half_logit": 0.021
+  },
+  "pass_yds": {
+   "n": 644,
+   "hit_on": 0.495,
+   "resid_pts": 4.1,
+   "z": 1.52,
+   "by_season": {
+    "2023": 4.6,
+    "2024": 8.0,
+    "2025": 0.1
+   },
+   "half_logit": 0.082
+  },
+  "rec": {
+   "n": 2754,
+   "hit_on": 0.385,
+   "resid_pts": -2.2,
+   "z": -1.82,
+   "by_season": {
+    "2023": -5.0,
+    "2024": -0.2,
+    "2025": -1.4
+   },
+   "half_logit": -0.045
+  },
+  "rec_yds": {
+   "n": 2651,
+   "hit_on": 0.388,
+   "resid_pts": -0.9,
+   "z": -0.71,
+   "by_season": {
+    "2023": -1.3,
+    "2024": -0.0,
+    "2025": -1.0
+   },
+   "half_logit": -0.018
+  },
+  "rr_yds": {
+   "n": 722,
+   "hit_on": 0.422,
+   "resid_pts": -1.7,
+   "z": -0.71,
+   "by_season": {
+    "2023": -0.3,
+    "2024": -0.6,
+    "2025": -3.1
+   },
+   "half_logit": -0.034
+  },
+  "rush_yds": {
+   "n": 1136,
+   "hit_on": 0.409,
+   "resid_pts": -0.2,
+   "z": -0.11,
+   "by_season": {
+    "2023": -1.2,
+    "2024": 1.8,
+    "2025": -1.5
+   },
+   "half_logit": -0.004
+  },
+  "td": {
+   "n": 2364,
+   "hit_on": 0.317,
+   "resid_pts": -1.3,
+   "z": -1.02,
+   "by_season": {
+    "2023": -3.6,
+    "2024": -1.4,
+    "2025": 1.1
+   },
+   "half_logit": -0.026
+  }
+ },
+ "baseline": {
+  "pass_td": {
+   "mae_all": 0.961,
+   "mae_clean": 0.987,
+   "rows_changed_clean": 1028,
+   "back_rows": 615,
+   "mae_back_all": 0.961,
+   "mae_back_kept": 0.978,
+   "back_actual_minus_usual": -0.06,
+   "mae_early": 0.977,
+   "mae_wx": 0.968,
+   "mae_blow": 0.97,
+   "mae_back_half": 0.965,
+   "spike_rows": 212,
+   "mae_spike_all": 0.889,
+   "mae_spike_kept": 0.869,
+   "mae_spike_half": 0.876,
+   "spike_actual_minus_usual": -0.01,
+   "spike_actual_minus_kept": 0.27
+  },
+  "pass_yds": {
+   "mae_all": 66.402,
+   "mae_clean": 69.077,
+   "rows_changed_clean": 1186,
+   "back_rows": 644,
+   "mae_back_all": 65.563,
+   "mae_back_kept": 66.513,
+   "back_actual_minus_usual": -6.11,
+   "mae_early": 67.76,
+   "mae_wx": 66.787,
+   "mae_blow": 67.969,
+   "mae_back_half": 65.419,
+   "spike_rows": 111,
+   "mae_spike_all": 70.489,
+   "mae_spike_kept": 74.832,
+   "mae_spike_half": 71.436,
+   "spike_actual_minus_usual": -2.07,
+   "spike_actual_minus_kept": 19.36
+  },
+  "rec": {
+   "mae_all": 1.773,
+   "mae_clean": 1.846,
+   "rows_changed_clean": 5501,
+   "back_rows": 2754,
+   "mae_back_all": 1.808,
+   "mae_back_kept": 1.824,
+   "back_actual_minus_usual": -0.27,
+   "mae_early": 1.804,
+   "mae_wx": 1.791,
+   "mae_blow": 1.806,
+   "mae_back_half": 1.803,
+   "spike_rows": 855,
+   "mae_spike_all": 1.843,
+   "mae_spike_kept": 1.779,
+   "mae_spike_half": 1.797,
+   "spike_actual_minus_usual": -0.34,
+   "spike_actual_minus_kept": 0.27
+  },
+  "rec_yds": {
+   "mae_all": 25.047,
+   "mae_clean": 26.101,
+   "rows_changed_clean": 5452,
+   "back_rows": 2651,
+   "mae_back_all": 25.048,
+   "mae_back_kept": 25.274,
+   "back_actual_minus_usual": -3.59,
+   "mae_early": 25.455,
+   "mae_wx": 25.384,
+   "mae_blow": 25.51,
+   "mae_back_half": 24.962,
+   "spike_rows": 925,
+   "mae_spike_all": 24.899,
+   "mae_spike_kept": 24.276,
+   "mae_spike_half": 24.374,
+   "spike_actual_minus_usual": -4.01,
+   "spike_actual_minus_kept": 4.34
+  },
+  "rr_yds": {
+   "mae_all": 32.302,
+   "mae_clean": 33.47,
+   "rows_changed_clean": 1622,
+   "back_rows": 722,
+   "mae_back_all": 33.517,
+   "mae_back_kept": 33.13,
+   "back_actual_minus_usual": -3.53,
+   "mae_early": 33.056,
+   "mae_wx": 32.568,
+   "mae_blow": 32.811,
+   "mae_back_half": 33.081,
+   "spike_rows": 246,
+   "mae_spike_all": 33.091,
+   "mae_spike_kept": 31.431,
+   "mae_spike_half": 31.674,
+   "spike_actual_minus_usual": -4.39,
+   "spike_actual_minus_kept": 8.39
+  },
+  "rush_yds": {
+   "mae_all": 24.638,
+   "mae_clean": 25.571,
+   "rows_changed_clean": 2357,
+   "back_rows": 1136,
+   "mae_back_all": 24.567,
+   "mae_back_kept": 24.43,
+   "back_actual_minus_usual": -2.17,
+   "mae_early": 25.141,
+   "mae_wx": 24.901,
+   "mae_blow": 25.067,
+   "mae_back_half": 24.299,
+   "spike_rows": 375,
+   "mae_spike_all": 26.652,
+   "mae_spike_kept": 25.439,
+   "mae_spike_half": 25.678,
+   "spike_actual_minus_usual": -3.37,
+   "spike_actual_minus_kept": 6.79
+  },
+  "td": {
+   "mae_all": 0.529,
+   "mae_clean": 0.536,
+   "rows_changed_clean": 4526,
+   "back_rows": 2364,
+   "mae_back_all": 0.534,
+   "mae_back_kept": 0.525,
+   "back_actual_minus_usual": -0.09,
+   "mae_early": 0.536,
+   "mae_wx": 0.533,
+   "mae_blow": 0.526,
+   "mae_back_half": 0.53,
+   "spike_rows": 880,
+   "mae_spike_all": 0.552,
+   "mae_spike_kept": 0.48,
+   "mae_spike_half": 0.523,
+   "spike_actual_minus_usual": -0.12,
+   "spike_actual_minus_kept": 0.05
+  }
+ },
+ "spike": {
+  "pass_td": {
+   "n": 212,
+   "hit_on": 0.434,
+   "resid_pts": 4.6,
+   "z": 1.25,
+   "by_season": {
+    "2023": 6.2,
+    "2024": 4.8,
+    "2025": 4.0
+   },
+   "half_logit": 0.093
+  },
+  "pass_yds": {
+   "n": 111,
+   "hit_on": 0.532,
+   "resid_pts": 5.7,
+   "z": 1.15,
+   "by_season": {
+    "2023": 0.1,
+    "2024": 11.3,
+    "2025": 6.5
+   },
+   "half_logit": 0.114
+  },
+  "rec": {
+   "n": 855,
+   "hit_on": 0.388,
+   "resid_pts": -1.3,
+   "z": -0.74,
+   "by_season": {
+    "2023": -2.4,
+    "2024": 1.8,
+    "2025": -2.8
+   },
+   "half_logit": -0.026
+  },
+  "rec_yds": {
+   "n": 925,
+   "hit_on": 0.391,
+   "resid_pts": -0.0,
+   "z": -0.01,
+   "by_season": {
+    "2023": 0.4,
+    "2024": -0.8,
+    "2025": 0.9
+   },
+   "half_logit": -0.0
+  },
+  "rr_yds": {
+   "n": 246,
+   "hit_on": 0.382,
+   "resid_pts": -5.8,
+   "z": -1.72,
+   "by_season": {
+    "2023": -11.2,
+    "2024": 2.3,
+    "2025": -5.8
+   },
+   "half_logit": -0.115
+  },
+  "rush_yds": {
+   "n": 375,
+   "hit_on": 0.387,
+   "resid_pts": -3.6,
+   "z": -1.3,
+   "by_season": {
+    "2023": -4.3,
+    "2024": 6.8,
+    "2025": -11.3
+   },
+   "half_logit": -0.071
+  },
+  "td": {
+   "n": 880,
+   "hit_on": 0.3,
+   "resid_pts": -3.3,
+   "z": -1.93,
+   "by_season": {
+    "2023": -8.8,
+    "2024": -3.4,
+    "2025": -0.1
+   },
+   "half_logit": -0.066
+  }
+ }
+}

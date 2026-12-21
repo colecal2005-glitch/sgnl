@@ -98,3 +98,22 @@ def test_quotes_price_yes_from_makers_no_bid(monkeypatch):
     q = kt.quotes("r")[0]
     assert q["yes"] == 0.624  # buying YES costs 1 - maker's NO bid, not the maker's YES bid
     assert kt.BUY_YES_SIDE == "no"
+def test_nfl_find_market_matches_any_kickoff_date_of_the_week(monkeypatch):
+    """An NFL slate is a week keyed by one date; Kalshi dates each game by its kickoff day."""
+    from app import sport
+    from app.data import kalshi
+    kt._markets_cache.clear()
+    monkeypatch.setattr(kt, "_slate_codes", lambda d: {"26DEC20", "26DEC21"})
+    mk = lambda t, ev, sub: ("rush_yds", {"ticker": t, "event_ticker": ev, "yes_sub_title": sub})
+    fake = [mk("A", "KXNFLRSHYDS-26DEC20MIAGB", "Jaylen Wright: 60+"),
+            mk("B", "KXNFLRSHYDS-26DEC21SEALA", "Zach Charbonnet: 70+"),
+            ("td", {"ticker": "C", "event_ticker": "KXNFLTD-26DEC21SEALA", "yes_sub_title": "Zach Charbonnet: 1+"})]
+    seen = {}
+    monkeypatch.setattr(kalshi, "fetch_markets", lambda d, c, codes=None: seen.setdefault("codes", codes) and fake or fake)
+    with sport.use("nfl"):
+        assert kt.find_market("2026-12-18", "rush_yds", 69.5, "Zach Charbonnet", "SEA", "LA")["ticker"] == "B"
+        assert kt.find_market("2026-12-18", "rush_yds", 59.5, "Jaylen Wright", "MIA", "GB")["ticker"] == "A"
+        assert kt.find_market("2026-12-18", "td", 0.5, "Zach Charbonnet", "SEA", "LA")["ticker"] == "C"     # anytime TD = 1+
+        assert kt.find_market("2026-12-18", "rush_yds", 49.5, "Zach Charbonnet", "SEA", "LA") is None       # no 50+ rung
+    assert seen["codes"] == {"26DEC20", "26DEC21"}
+    kt._markets_cache.clear()

@@ -77,13 +77,15 @@ def latest(cfg: dict) -> dict | None:
         return None
     rel = _get_json(f"https://api.github.com/repos/{repo}/releases/latest")
     files = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-    out = {"tag": rel["tag_name"], "app": files.get("sgnl-app.zip"), "launcher": files.get("launcher.py"), "seed": files.get("seed.db")}
-    if not out["seed"]:                      # starter data is only attached now and then: take the newest one
+    out = {"tag": rel["tag_name"], "app": files.get("sgnl-app.zip"), "launcher": files.get("launcher.py"),
+           "seed": files.get("seed.db"), "seed_nfl": files.get("seed-nfl.db")}
+    if not out["seed"] or not out["seed_nfl"]:   # starter data is only attached now and then: take the newest
         try:
             for r in _get_json(f"https://api.github.com/repos/{repo}/releases?per_page=20"):
-                seed = next((a["browser_download_url"] for a in r.get("assets", []) if a["name"] == "seed.db"), None)
-                if seed:
-                    out["seed"] = seed
+                names = {a["name"]: a["browser_download_url"] for a in r.get("assets", [])}
+                out["seed"] = out["seed"] or names.get("seed.db")
+                out["seed_nfl"] = out["seed_nfl"] or names.get("seed-nfl.db")
+                if out["seed"] and out["seed_nfl"]:
                     break
         except Exception:
             pass
@@ -173,6 +175,12 @@ def update(cfg: dict) -> None:
             fetch(info["seed"], DATA / "cache.db", "NBA data")
         except Exception as e:
             say(f"  Couldn't get starter data ({e}); SGNL will build it from NBA.com instead (slower).")
+    if not (DATA / "nfl.db").exists() and info.get("seed_nfl"):
+        say("Downloading starter NFL data (first time only)...")
+        try:
+            fetch(info["seed_nfl"], DATA / "nfl.db", "NFL data")
+        except Exception as e:
+            say(f"  Couldn't get starter NFL data ({e}); the NFL tab will build it on its first refresh.")
 
 
 # ------------------------------------------------------------------ run

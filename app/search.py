@@ -17,7 +17,7 @@ from app.config import (REC_MAX_ODDS, REC_MIN_CHANCE, REC_MIN_DIFF_PCT, REC_MIN_
                         BM_MAX, EDGE_SHRINK_GAMES)
 from app.config import DEFAULT_MIN_EDGE, EDGE_TARGET_PTS, N_RESULTS, TOP_K, W_EDGE, W_HIT, W_LEGS, W_ODDS
 from app.legs import ALL_MARKETS, build_legs_multi
-from app.mismatches import ORDER, Context
+from app.mismatches import ORDER, Context, context as sport_context, markets as sport_markets
 
 MAX_COMBOS_PER_SIZE = 300_000   # above this, shrink the leg pool for that size (prune)
 MIN_LEGS, MAX_LEGS = 2, 7
@@ -292,6 +292,9 @@ def is_true_mismatch(l: dict) -> bool:
     from app.edge import meets
     e = l.get("edge") or {}
     n = e.get("n_similar") or 0
+    from app import sport
+    if sport.is_nfl() and (e.get("gap_without_best") or 0) <= 0:
+        return False            # NFL: a gap that one big game made isn't validated
     return (leg_edge(l) > 0 and meets(l.get("edge_tier", "None"), "solid")
             and not l.get("stale") and l.get("injury_status") not in ("Questionable", "Doubtful")
             and n >= BM_MIN_GAMES
@@ -408,16 +411,16 @@ def board_legs(date_et: str) -> set[tuple[int, str, float]]:
 
 def build(req: dict, ctx: Context | None = None) -> dict:
     """Full pipeline for /api/build. req keys as in the brief section 7, plus `mismatches: [...]`."""
-    ctx = ctx or Context()
+    ctx = ctx or sport_context()
     keys = requested_mismatches(req)
     positions_only = bool(req.get("positions_only"))
     if positions_only:
         # Build only from what's already on My Board for this slate: every signal, line and market, any edge,
         # so a position isn't dropped by today's sheet filters.
-        from app.mismatches import ORDER
-        keys = list(ORDER)
+        from app.mismatches import order as sport_order
+        keys = sport_order()
     all_legs, diag = build_legs_multi(ctx, keys, None if positions_only else (req.get("game_ids") or None),
-                                  ALL_MARKETS if positions_only else (req.get("markets") or ALL_MARKETS), k=10_000,
+                                  sport_markets() if positions_only else (req.get("markets") or sport_markets()), k=10_000,
                                   include_alt=True if positions_only else bool(req.get("include_alt", True)),
                                   min_edge="any" if positions_only else (req.get("min_edge") or DEFAULT_MIN_EDGE))
     n_positions = None

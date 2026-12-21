@@ -8,6 +8,7 @@ A release holds:
     sgnl-app.zip   the code: every file git tracks (never .env, data/, keys)
     launcher.py    the desktop launcher (it updates itself)
     seed.db        with --seed: your NBA cache minus your positions, so a new install skips the slow first build
+    seed-nfl.db    ...and the same for the NFL
 The tag is v<date>.<n>, e.g. v2026.12.21.1.
 """
 from __future__ import annotations
@@ -47,9 +48,9 @@ def build_zip(dest: Path, include_uncommitted: bool) -> int:
     return len(files)
 
 
-def build_seed(dest: Path) -> None:
+def build_seed(dest: Path, db: Path | None = None) -> None:
     from app.config import DB_PATH
-    src = sqlite3.connect(DB_PATH)
+    src = sqlite3.connect(db or DB_PATH)
     if dest.exists():
         dest.unlink()
     out = sqlite3.connect(dest)
@@ -94,6 +95,10 @@ def main() -> None:
     if a.seed:
         build_seed(out / "seed.db")
         files["seed"] = "seed.db"
+        from app.config import NFL_DB_PATH
+        if NFL_DB_PATH.exists():
+            build_seed(out / "seed-nfl.db", NFL_DB_PATH)
+            files["seed_nfl"] = "seed-nfl.db"
     print(f"Built {tag}: {n} files" + (", starter data" if a.seed else ""))
 
     if a.local:

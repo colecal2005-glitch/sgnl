@@ -21,9 +21,26 @@ from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN
 
 BASE = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES = {"KXNBAPTS": "pts", "KXNBAREB": "reb", "KXNBAAST": "ast", "KXNBA3PT": "3pm", "KXNBAPRA": "pra"}
+NFL_SERIES = {"KXNFLPASSYDS": "pass_yds", "KXNFLPASSTDS": "pass_td", "KXNFLRSHYDS": "rush_yds",
+              "KXNFLRECYDS": "rec_yds", "KXNFLREC": "rec", "KXNFLRRYDS": "rr_yds",
+              "KXNFLTD": "td"}          # "1+ touchdowns" = anytime TD (Over 0.5)
 MAX_SPREAD = 0.15
 # Kalshi team codes that differ from the NBA's.
 TEAM_ALIASES = {"GS": "GSW", "NY": "NYK", "SA": "SAS", "NO": "NOP", "PHO": "PHX", "UTAH": "UTA", "WSH": "WAS", "BRK": "BKN"}
+# ...and from nflverse's NFL codes.
+NFL_TEAM_ALIASES = {"JAC": "JAX", "LAR": "LA", "WSH": "WAS", "LVR": "LV", "KAN": "KC", "GNB": "GB", "NWE": "NE",
+                    "NOR": "NO", "SFO": "SF", "TAM": "TB"}
+EVENT_RE = re.compile(r"-(\d{2}[A-Z]{3}\d{2})([A-Z]+)$")
+
+
+def _series() -> dict[str, str]:
+    from app import sport
+    return NFL_SERIES if sport.is_nfl() else SERIES
+
+
+def _aliases() -> dict[str, str]:
+    from app import sport
+    return NFL_TEAM_ALIASES if sport.is_nfl() else TEAM_ALIASES
 MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 
 
@@ -45,19 +62,26 @@ def _f(v) -> float | None:
 
 
 def _teams(code: str, abbrs: set[str]) -> tuple[str, str] | None:
-    """'CHIDAL' -> ('CHI', 'DAL') using tonight's NBA abbreviations (and Kalshi's spellings)."""
+    """'CHIDAL' -> ('CHI', 'DAL') using tonight's abbreviations (and Kalshi's spellings)."""
+    al = _aliases()
     for i in range(2, min(5, len(code) - 1)):
         a, b = code[:i], code[i:]
-        a, b = TEAM_ALIASES.get(a, a), TEAM_ALIASES.get(b, b)
+        a, b = al.get(a, a), al.get(b, b)
         if a in abbrs and b in abbrs:
             return a, b
     return None
 
 
-def fetch_markets(date_et: str, client: httpx.Client) -> list[tuple[str, dict]]:
+def slate_codes(date_et: str, games: list[dict] | None = None) -> set[str]:
+    """Kalshi date codes for a slate: the one date (NBA), or every kickoff date of the week (NFL)."""
+    days = {g.get("kick_date") for g in (games or []) if g.get("kick_date")}
+    return {date_code(d) for d in days} if days else {date_code(date_et)}
+
+
+def fetch_markets(date_et: str, client: httpx.Client, codes: set[str] | None = None) -> list[tuple[str, dict]]:
     """[(market, kalshi market)] for tonight's open player props."""
-    code, out = date_code(date_et), []
-    for series, mk in SERIES.items():
+    codes, out = codes or {date_code(date_et)}, []
+    for series, mk in _series().items():
         cursor = None
         while True:
             params = {"series_ticker": series, "status": "open", "limit": 1000}
@@ -66,22 +90,25 @@ def fetch_markets(date_et: str, client: httpx.Client) -> list[tuple[str, dict]]:
             r = client.get(f"{BASE}/markets", params=params)
             r.raise_for_status()
             j = r.json()
-            out += [(mk, m) for m in j.get("markets", []) if f"-{code}" in (m.get("event_ticker") or "")]
+            out += [(mk, m) for m in j.get("markets", [])
+                    if any(f"-{c}" in (m.get("event_ticker") or "") for c in codes)]
             cursor = j.get("cursor")
             if not cursor or not j.get("markets"):
                 break
     return out
 
 
-def normalize(markets: list[tuple[str, dict]], date_et: str, games: list[dict], fetched_at: str) -> list[dict]:
+def normalize(markets: list[tuple[str, dict]], date_et: str, games: list[dict], fetched_at: str,
+              codes: set[str] | None = None) -> list[dict]:
     """Kalshi markets -> props rows (before player matching). Pure function."""
-    code = date_code(date_et)
+    codes = codes or {date_code(date_et)}
     abbrs = {g["home_abbr"] for g in games} | {g["away_abbr"] for g in games}
     rungs: dict[tuple, list[dict]] = {}
     for mk, m in markets:
         name, _, rest = (m.get("title") or "").partition(":")
         n = re.search(r"(\d+)\+", m.get("yes_sub_title") or rest)
-        teams = _teams((m.get("event_ticker") or "").split(f"-{code}", 1)[-1], abbrs)
+        ev = EVENT_RE.search(m.get("event_ticker") or "")
+        teams = _teams(ev[2], abbrs) if ev and ev[1] in codes else None
         if not name.strip() or not n or not teams:
             continue
         ya, yb, na = _f(m.get("yes_ask_dollars")), _f(m.get("yes_bid_dollars")), _f(m.get("no_ask_dollars"))
@@ -114,12 +141,15 @@ def refresh_props(date_et: str) -> dict:
     from app.data.draftkings import attach_players
     from app.names import player_index
 
-    games = store.query("SELECT game_id, home_abbr, away_abbr FROM games WHERE game_date=?", (date_et,))
+    from app import sport
+    cols = "game_id, home_abbr, away_abbr" + (", kick_date" if sport.is_nfl() else "")
+    games = store.query(f"SELECT {cols} FROM games WHERE game_date=?", (date_et,))
     if not games:
         return {"ok": False, "message": f"Kalshi: no games loaded for {date_et}"}
+    codes = slate_codes(date_et, games)
     try:
         with httpx.Client(timeout=30) as client:
-            raw = normalize(fetch_markets(date_et, client), date_et, games, store.now_iso())
+            raw = normalize(fetch_markets(date_et, client, codes), date_et, games, store.now_iso(), codes)
     except httpx.HTTPError as e:
         msg = f"Kalshi: {e}"
         store.mark_refresh("odds", False, msg)

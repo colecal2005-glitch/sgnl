@@ -65,6 +65,10 @@ button, select, input { font: inherit; color: inherit; }
 .wm-dot { fill: var(--accent); }
 .wm-text { letter-spacing: .2em; }
 .wm-text b { color: var(--accent); font-weight: inherit; }
+.sport-switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; gap: 2px; }
+.sport-btn { border: 0; background: none; cursor: pointer; padding: 3px 11px; border-radius: 999px; color: var(--muted); font: 600 12px/1.4 inherit; letter-spacing: .04em; }
+.sport-btn:hover { color: var(--ink); }
+.sport-btn.on { background: var(--ink); color: var(--bg, #fff); }
 .tabs { display: flex; align-self: stretch; gap: 2px; }
 .tab {
   background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; padding: 0 12px; color: var(--muted);
@@ -829,6 +833,22 @@ details.fold-inline > summary { font-size: 12px; color: var(--ink-2); display: f
 .tp-wheel input::-moz-color-swatch { border: 0; border-radius: 50%; }
 .tp-reset { width: 100%; margin-top: 12px; justify-content: center; }
 @media (max-width: 760px) { .theme-btn { padding-left: 8px; padding-right: 8px; } }
+.plain-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; }
+:root { --mk-qb: #8B5CF6; --mk-pos: #EA780E; --mk-wx: #0E9FB8; }
+.form-wrap { display: grid; gap: 3px; }
+.mk-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--muted); }
+.mk-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mk-sw { display: inline-block; width: 10px; height: 4px; border-radius: 1px; }
+.mk-notes { font-size: 11.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; }
+.room-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 13px; color: var(--ink-2); margin: 2px 0 4px;
+  padding: 4px 8px; border-left: 3px solid var(--mk-pos); background: color-mix(in srgb, var(--mk-pos) 8%, transparent); border-radius: 0 4px 4px 0; }
+.room-line.unclear { border-left-color: var(--dn); background: color-mix(in srgb, var(--dn) 8%, transparent); }
+.room-k { font-weight: 800; color: var(--mk-pos); }
+.room-line.unclear .room-k { color: var(--dn); }
+.room-m b { color: var(--ink); font-weight: 650; }
+.room-t { color: var(--muted); }
+.game-line .mu-part.wx { color: var(--mk-wx); font-weight: 600; }
+.game-line .mu-part + .mu-part::before { content: "·"; margin-right: 8px; color: var(--muted); }
 
 /* ---- positions open their analysis */
 .bd-open { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }

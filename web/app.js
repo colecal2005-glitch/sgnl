@@ -2,8 +2,40 @@
 (function () {
   "use strict";
 
+  // ------------------------------------------------------------------ sport (NBA / NFL)
+  // One app, two sports: ?sport=nfl (or the last choice, kept in this browser). Every API call carries it.
+  var SPORT = (function () {
+    var q = /[?&]sport=(nba|nfl)\b/i.exec(location.search), v = q ? q[1].toLowerCase() : null;
+    try { v = v || localStorage.getItem("signals-sport"); } catch (e) { /* private mode */ }
+    return v === "nfl" ? "nfl" : "nba";
+  })();
+  var NFL = SPORT === "nfl";
+  var NTEAMS = NFL ? 32 : 30;
+  function switchSport(sp) {
+    try { localStorage.setItem("signals-sport", sp); } catch (e) { /* private mode */ }
+    location.href = location.pathname + (sp === "nfl" ? "?sport=nfl" : "");
+  }
+  // Sport-specific words
+  var W = NFL ? { tip: "kickoff", beforeTip: "Before kickoff", day: "Last week", today: "This week", night: "week",
+    role: "snap %", teams: 32, usualN: 8 }
+    : { tip: "tip", beforeTip: "Before tip", day: "Yesterday", today: "Today", night: "night", role: "min", teams: 30, usualN: 10 };
+  // Where the lines came from: DraftKings (The Odds API) or Kalshi. NBA keeps its "DK" wording.
+  function BK() {
+    if (!NFL) return "DK";
+    var o = state && state.freshness && state.freshness.odds;
+    return o && /^Kalshi/.test(o.message || "") ? "Kalshi" : "DK";
+  }
+
   // ------------------------------------------------------------------ constants
-  var MARKETS = [
+  var MARKETS = NFL ? [
+    { key: "pass_yds", name: "Passing yards", short: "Pass" },
+    { key: "pass_td", name: "Passing TDs", short: "Pass TD" },
+    { key: "rush_yds", name: "Rushing yards", short: "Rush" },
+    { key: "rec_yds", name: "Receiving yards", short: "Rec yds" },
+    { key: "rec", name: "Receptions", short: "Rec" },
+    { key: "rr_yds", name: "Rush+Rec yards", short: "R+R" },
+    { key: "td", name: "Anytime TD", short: "TD" }
+  ] : [
     { key: "pts", name: "Points", short: "Pts" },
     { key: "reb", name: "Rebounds", short: "Reb" },
     { key: "ast", name: "Assists", short: "Ast" },
@@ -14,7 +46,11 @@
   MARKETS.forEach(function (m) { MARKET_BY_KEY[m.key] = m; });
   // Lines come from DraftKings (The Odds API) or, when that's out of credits, Kalshi: label the chip by where they came from.
   function srcName(src, r) { return src.key === "odds" && /^Kalshi/.test((r && r.message) || "") ? "Kalshi lines" : src.name; }
-  var SOURCES = [
+  var SOURCES = NFL ? [
+    { key: "nfl", name: "NFL stats" },
+    { key: "injuries", name: "Injuries" },
+    { key: "odds", name: "DK lines" }
+  ] : [
     { key: "nba", name: "NBA stats" },
     { key: "injuries", name: "Injuries" },
     { key: "lineups", name: "Lineups" },
@@ -34,7 +70,7 @@
   // Plain-English definitions. Used by the drawer glossary and the "?" buttons next to jargon.
   var GLOSSARY = {
     line: ["Line", "The number the sportsbook picks. An “over 6.5 rebounds” bet wins if he gets 7 or more."],
-    usual: ["His usual", "His average for this stat over his last 10 games. It's our stand-in for where a line would normally sit."],
+    usual: ["His usual", "His average for this stat over his last " + W.usualN + " games. It's our stand-in for where a line would normally sit."],
     edge: ["Edge", "Our estimated chance he goes over, minus the chance the price implies. +9 points means we think it hits 9% more often than the price assumes."],
     backtest: ["Backtest", "Checking his past games in the same situation: how often he cleared a line set as far from his average as tonight's."],
     price: ["Price / implied chance", "The odds (e.g. −160) turned into a percentage. −160 means you risk 160 to win 100, which only breaks even if it hits about 62% of the time."],
@@ -68,7 +104,7 @@
     selected: {},          // game_id -> bool
     sameGame: false,
     includeAlt: true,         // allow DK alternate lines as legs
-    markets: { pts: true, reb: true, ast: true, "3pm": true, pra: true },
+    markets: (function () { var o = {}; MARKETS.forEach(function (m) { o[m.key] = true; }); return o; })(),
     targetOdds: 500,
     legs: 3,
     l5: 4,
@@ -82,7 +118,7 @@
     mode: "recommended",   // recommended (Today's best picks) | targets = closest to odds/legs/hit targets; best_value = biggest edges
     mismatches: [],
     mismatchError: null,
-    mismatch: "pnr",          // mismatch shown in the detail box (last one clicked)
+    mismatch: NFL ? "pass_d" : "pnr",          // mismatch shown in the detail box (last one clicked)
     picked: {},               // mismatches the build will use (one or more); all by default
     browseTab: "singles",     // singles | parlays
     provenOnly: false,        // singles: only picks whose matchup is proven in his past games
@@ -118,7 +154,7 @@
       var k = kids[i];
       if (k == null || k === false) continue;
       if (Array.isArray(k)) { append(el, k); continue; }
-      el.appendChild(typeof k === "object" ? k : document.createTextNode(String(k)));
+      el.appendChild(typeof k === "object" ? k : document.createTextNode(words(String(k))));
     }
     return el;
   }
@@ -143,11 +179,25 @@
       var v = attrs[k];
       if (v == null || v === false) return;
       if (k === "class") el.setAttribute("class", v);
-      else if (k === "text") el.textContent = v;
+      else if (k === "text") el.textContent = words(String(v));
       else if (k.slice(0, 2) === "on" && typeof v === "function") el.addEventListener(k.slice(2), v);
       else if (k === "style" && typeof v === "object") Object.keys(v).forEach(function (p) { el.style[p] = v[p]; });
-      else el.setAttribute(k, v === true ? "" : String(v));
+      else el.setAttribute(k, v === true ? "" : (k === "title" || k === "aria-label") ? words(String(v)) : String(v));
     });
+  }
+  // NFL: the slate is a week, not a night. One place rewrites the NBA wording in text and tooltips.
+  var NFL_WORDS = [[/\btonight's\b/g, "this week's"], [/\bTonight's\b/g, "This week's"], [/\btonight\b/g, "this week"],
+    [/\bTonight\b/g, "This week"], [/\bfirst tip\b/g, "first kickoff"], [/\bbefore tip\b/g, "before kickoff"],
+    [/\bhas tipped\b/g, "has kicked off"], [/\bMinutes\b/g, "Snap %"], [/\beach day before\b/g, "each game day before"],
+    // NFL uses this season only: at most 17 games, so "last 20" means "this season"
+    [/\bLast 20 65%\+/g, "Season 65%+"], [/\bhis last 20 games\b/g, "his games this season"], [/\bLast 20 games\b/g, "This season's games"],
+    [/\bLast 20\b/g, "This season"],
+    // NFL lines may come from Kalshi or DraftKings: say "the book" in the shared help text
+    [/\bDraftKings'/g, "the book's"], [/\bDraftKings\b/g, "the book"], [/\bDK's\b/g, "the book's"], [/\bat DK prices\b/g, "at the book's prices"]];
+  function words(t) {
+    if (!NFL || !t) return t;
+    for (var i = 0; i < NFL_WORDS.length; i++) t = t.replace(NFL_WORDS[i][0], NFL_WORDS[i][1]);
+    return t;
   }
 
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
@@ -162,6 +212,7 @@
     if (location.protocol === "file:") {
       return Promise.reject(new Error("This page was opened as a file. Start the app with `python run.py` and use http://localhost:8000 instead."));
     }
+    if (NFL) path += (path.indexOf("?") >= 0 ? "&" : "?") + "sport=nfl";
     return fetch(path, init).catch(function () {
       throw new Error("Can't reach the app server. It isn't running (or was restarted). " +
         "Start it with `python run.py`, then open http://localhost:8000.");
@@ -314,8 +365,8 @@
     return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
   }
   function edgeWords(e) {
-    if (e && e.priced === false) return "No DK price at this line · we say " + fmtPct(e.our_chance) +
-      (e.est_odds != null ? ", DK would likely be about " + fmtOdds(e.est_odds) : "");
+    if (e && e.priced === false) return "No " + BK() + " price at this line · we say " + fmtPct(e.our_chance) +
+      (e.est_odds != null ? ", " + BK() + " would likely be about " + fmtOdds(e.est_odds) : "");
     if (!e || e.edge_pts == null) return "Edge not available";
     return "Edge " + signedPts(e.edge_pts) + " pts · model " + fmtPct(e.our_chance) + ", market " + fmtPct(e.book_chance);
   }
@@ -388,7 +439,7 @@
     btn.classList.add("busy");
     btn.disabled = true;
     btn.querySelector(".label").textContent = "Refreshing…";
-    showNotice("Pulling fresh stats, injuries, lineups and DK lines for " + dateLabel() + ". This can take a minute…");
+    showNotice((NFL ? "Pulling fresh NFL stats, the injury report and lines for " : "Pulling fresh stats, injuries, lineups and DK lines for ") + dateLabel() + ". This can take a minute…");
     api("/api/refresh" + dateQuery("?"), { method: "POST" }).then(function (res) {
       if (res.freshness) { state.freshness = res.freshness; renderFreshness(); }
       var items = SOURCES.map(function (src) {
@@ -441,7 +492,7 @@
   function dateQuery(prefix) { return state.date ? prefix + "date=" + encodeURIComponent(state.date) : ""; }
   function dateLabel() {
     var d = state.dates.filter(function (x) { return x.date === (state.date || state.slateDate); })[0];
-    return d ? d.label.toLowerCase() + "'s slate" : "this slate";
+    return d ? (NFL ? d.label.toLowerCase() + "'s games" : d.label.toLowerCase() + "'s slate") : "this slate";
   }
 
   function loadDates() {
@@ -456,7 +507,8 @@
     var cur = state.date || state.slateDate;
     state.dates.forEach(function (d) {
       var on = d.date === cur;
-      var note = !d.games ? "not loaded" : (d.props ? d.games + " games" : d.games + " games · no DK lines yet");
+      var note = !d.games ? "not loaded" : (d.props ? d.games + " games" : d.games + " games · no " + (NFL ? "" : "DK ") + "lines yet");
+      if (NFL && d.week) note = "Week " + d.week + " · " + note;
       box.appendChild(h("button", {
         type: "button", class: "date-chip" + (on ? " on" : ""), "aria-pressed": String(on),
         title: d.date + ": " + note,
@@ -474,10 +526,11 @@
     renderDateSwitch();
     if (!d.games) {
       showNotice([h("strong", null, d.label + "'s slate isn't loaded yet. "),
+        NFL ? "Hit Refresh to pull its games, injury report and lines." :
         "Hit Refresh to pull its games, injury report, lineups and DK lines (lines usually go up the morning of game day)."]);
     } else if (!d.props) {
-      showNotice([h("strong", null, "No DK lines cached for " + d.label.toLowerCase() + " yet. "),
-        "Hit Refresh to check; it costs nothing while DraftKings hasn't posted them."]);
+      showNotice([h("strong", null, "No " + (NFL ? "" : "DK ") + "lines cached for " + d.label.toLowerCase() + " yet. "),
+        NFL ? "Hit Refresh to check (Kalshi's public markets are free)." : "Hit Refresh to check; it costs nothing while DraftKings hasn't posted them."]);
     }
     return loadSlate(false);
   }
@@ -685,7 +738,8 @@
     function setPeriod(p, date) { results.period = p; results.date = date || null; results.data = null; loadResults(false); renderStep(); }
     var bar = h("div", { class: "rs-bar" },
       h("div", { class: "seg" },
-        [["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]].map(function (o) {
+        (NFL ? [["day", "One week"], ["month", "This month"], ["all", "All time"]]
+          : [["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
           var on = o[0] === "day" ? (results.period === "day" && (results.date || yestStr) === yestStr) : results.period === o[0];
           return h("button", { type: "button", class: "seg-btn", "aria-selected": String(on),
             onclick: function () { setPeriod(o[0], o[0] === "day" ? yestStr : null); } }, o[1]);
@@ -858,7 +912,7 @@
   // Every time a player on your positions adds to his number, a line goes on top of the feed and pushes the
   // rest down. Tap a line to see where he's at right now and which of your tickets he's on.
   var feed = { items: null, itemsKey: null, open: null, collapsed: (function () { try { return localStorage.getItem("feed-collapsed") === "1"; } catch (e) { return false; } })() };
-  function feedKey() { return "signals-feed-" + (state.slateDate || "today"); }
+  function feedKey() { return "signals-feed-" + (NFL ? "nfl-" : "") + (state.slateDate || "today"); }
   function feedItems() {
     if (feed.items && feed.itemsKey === feedKey()) return feed.items;
     feed.itemsKey = feedKey();
@@ -910,7 +964,7 @@
         h("span", { class: "fdd-need" }, st === "cleared" ? "✓ cleared" : st === "dead" ? "✗ dead" : need + " to go")),
       h("div", { class: "fdd-bar" }, h("span", { style: { width: pct + "%" } })),
       h("div", { class: "fdd-meta" }, [
-        st === "cleared" ? "Over the line" : proj != null ? "Pace " + fmtNum(proj) + (proj > line ? ", on track" : ", behind") : "Pace shows after 6 min",
+        st === "cleared" ? "Over the line" : proj != null ? "Pace " + fmtNum(proj) + (proj > line ? ", on track" : ", behind") : (NFL ? "Pace shows after 8 min of game time" : "Pace shows after 6 min"),
         lines.length > 1 ? "lines " + lines.join(", ") : null,
         g ? g.text : it.clock, r && r.minutes != null ? Math.round(r.minutes) + " min" : null,
         r && r.status === "live" ? (r.on_court ? "on the floor" : "on the bench") : null, g && g.score ? g.score : null
@@ -1105,7 +1159,7 @@
       var c = rows.filter(function (r) { return r.state === "cleared"; }).length;
       return h("span", { class: "bd-res live" }, h("i", { class: "live-dot" }), e.kind === "parlay" ? c + "/" + rows.length + " cleared" : "Live");
     }
-    return h("span", { class: "bd-res wait" }, e.locked ? "Live" : "Before tip");
+    return h("span", { class: "bd-res wait" }, e.locked ? "Live" : W.beforeTip);
   }
 
   // One leg's live line: current number vs the line, a progress bar, clock and pace.
@@ -1147,6 +1201,7 @@
         " · ", "$1 each: " + (s.roi >= 0 ? "+" : "") + fmtPct(s.roi, 1) + " " + what));
   }
 
+  // Positions open their analysis: the pick as of the slate it was taken on (NFL: that week's sheet)
   function openPosition(e, l) {
     openDrawer(Object.assign({}, l, { slate_date: e.slate_date }), l.mismatch || null);
   }
@@ -1466,8 +1521,8 @@
     var mv = kx.move, amt = Math.round(Math.min(have, Math.max(0, Number(mv.amount) || 0)) * 100) / 100;
     var box = h("div", { class: "kx-move" },
       h("div", { class: "small" }, "Kalshi keeps cash in separate pots, and an order can only use the pot its market trades in. " +
-        (kx.mode === "parlay" ? "Parlays trade in " : "NBA props trade in "),
-        h("b", null, "pot " + a.shard + (kx.mode === "parlay" ? "" : " (Sports)")), "; $" + have.toFixed(2) + " of your cash is in pot " + src + "."));
+        (kx.mode === "parlay" ? "Parlays trade in " : "This " + (NFL ? "NFL" : "NBA") + " market trades in "),
+        h("b", null, "pot " + a.shard), "; $" + have.toFixed(2) + " of your cash is in pot " + src + "."));
     if (!mv.confirm) {
       box.appendChild(h("div", { class: "kx-move-row" },
         h("span", null, "Move $"),
@@ -1551,7 +1606,8 @@
     if (!d.market) {
       body.appendChild(h("div", { class: "empty" }, h("strong", null, "Kalshi has no open market for this"),
         "Kalshi lists " + marketName(kx.leg.market).toLowerCase() + " as N+ ladders; there's no open “" + Math.round(kx.leg.line + .5) +
-        "+” market for " + kx.leg.player_name + " on " + fmtGameDate(kx.leg.slate_date) + ". It may have closed or settled."));
+        "+” market for " + kx.leg.player_name + (NFL ? " this week" : " on " + fmtGameDate(kx.leg.slate_date)) + ". It may have closed or settled" +
+        (NFL ? ", or Kalshi doesn't list that rung." : ".")));
       return;
     }
     var m = d.market;
@@ -1578,7 +1634,7 @@
     }).catch(function (err) {
       var t = err.message;
       if (/insufficient/i.test(t)) t += " Kalshi only lets an order use the cash in its market's pot (pot " + m.exchange_index +
-        " for NBA props). Move money there under Account → Exchange indexes on kalshi.com.";
+        " for this market). Move money there under Account → Exchange indexes on kalshi.com.";
       kx.msg = { kind: "bad", text: t };
     }).then(function () { kx.busy = false; kx.confirm = false; renderKalshi(); loadKalshi(); });
   }
@@ -1597,7 +1653,8 @@
     var wrap = h("div", { class: "board" });
     function setPeriod(p) { board.period = p; board.data = null; loadBoard(false); renderStep(); }
     wrap.appendChild(h("div", { class: "rs-bar" },
-      h("div", { class: "seg" }, [["today", "Today"], ["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]].map(function (o) {
+      h("div", { class: "seg" }, (NFL ? [["today", "This week"], ["month", "This month"], ["all", "All time"]]
+        : [["today", "Today"], ["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
         return h("button", { type: "button", class: "seg-btn", "aria-selected": String(board.period === o[0]), onclick: function () { setPeriod(o[0]); } }, o[1]);
       })),
       h("button", { type: "button", class: "btn btn-primary rs-refresh", disabled: results.refreshing, onclick: refreshScores },
@@ -1645,7 +1702,7 @@
           e.result === "hit" ? h("span", { class: "pos" }, "+" + (dec(e.american_odds) - 1).toFixed(2) + "u")
             : e.result === "miss" ? h("span", { class: "neg" }, "−1.00u") : null,
           h("span", { class: "spacer" }),
-          e.kind === "parlay" && e.result == null ? h("button", { type: "button", class: "kx-btn kx-btn-parlay", title: "Get Kalshi quotes on this parlay and buy it",
+          e.kind === "parlay" && e.result == null && !NFL ? h("button", { type: "button", class: "kx-btn kx-btn-parlay", title: "Get Kalshi quotes on this parlay and buy it",
             onclick: function (ev) { ev.stopPropagation(); openKalshiParlay(e); } }, "Kalshi parlay") : null,
           !e.locked && e.result == null ? h("button", { type: "button", class: "link-btn danger", disabled: !!board.busy["rm" + e.id],
             onclick: function () { removeFromBoard(e.id); } }, "Remove") : null),
@@ -1684,7 +1741,8 @@
   // ------------------------------------------------------------------ filters (games, bet types, mismatches, lines, edge)
   var MM_SHORT = { pnr: "PnR handler", roll: "Roll man", rim: "Rim attacker", three: "Volume shooter", reb: "Rebounder",
     defout: "Key defender out", usage: "Usage bump", pace: "Pace-up", playmaker: "Playmaker", iso: "Isolation",
-    transition: "Transition", post: "Post-up" };
+    transition: "Transition", post: "Post-up",
+    pass_d: "Soft pass D", run_d: "Soft run D", mate_out: "Teammate out", big_fav: "Big favorite", script_high: "High team total" };
   function mmShort(k) { var m = mismatchByKey(k); return MM_SHORT[k] || (m && m.label) || k; }
 
   function stepper(label, valueNode, dec, inc, canDec, canInc, aria) {
@@ -1713,7 +1771,7 @@
       var on = !!state.selected[g.game_id], tip = fmtTime(g.tip_utc);
       return chip([g.away + " @ " + g.home, tip ? h("small", null, " " + tip) : null], on,
         function () { state.selected[g.game_id] = !on; render(); },
-        { title: g.has_props ? g.n_props + " DK props" + (g.n_alt ? ", " + g.n_alt + " alt lines" : "") : "No DraftKings props yet" });
+        { title: g.has_props ? g.n_props + " " + BK() + " props" + (g.n_alt ? ", " + g.n_alt + " alt lines" : "") : (NFL ? "No lines yet" : "No DraftKings props yet") });
     }), allNone(function () { state.games.forEach(function (g) { state.selected[g.game_id] = true; }); render(); },
       function () { state.selected = {}; render(); })));
     box.appendChild(filterRow("Markets", MARKETS.map(function (m) {
@@ -1843,6 +1901,88 @@
   }
 
   // A pick, in four short lines: who/what/price, the matchup proof, the numbers, then actions.
+  // NFL lesson carried from the NBA: a gap that comes from a bigger role (more snaps in the similar
+  // games) says more about his role than the matchup. Flag it when the similar games had 10+ points more snap share.
+  var ROLE_GAP_MIN = 10;
+  function roleBadge(leg) {
+    var g = ((leg && leg.edge) || {}).role_gap;
+    if (!NFL || g == null || g < ROLE_GAP_MIN) return null;
+    return h("span", { class: "badge warn", title: "He played " + Math.round(g) + " more points of snap share in the similar games than in his other games, so part of that gap is a bigger role, not the matchup." }, "bigger role");
+  }
+
+  // NFL usage in and out (app/nfl/lineup.py) and this week's cautions (app/nfl/cautions.py)
+  function lastName(n) {
+    var p = String(n || "").split(" ").filter(function (w) { return !/^(jr\.?|sr\.?|ii|iii|iv|v)$/i.test(w); });
+    return p[p.length - 1] || n;
+  }
+  // What changed around him (app/nfl/lineup.py). The server sends only room members whose coming or going moved
+  // his numbers a lot (25%+), so anything here is worth reading; anything smaller isn't shown at all.
+  function roomMates(lu) { return ((lu && lu.room) || []).filter(function (m) { return m.matters; }); }
+  function mateHead(m) {
+    if (m.role === "qb") return m.status === "in" ? "QB " + lastName(m.name) + " starting" : "Backup QB (" + lastName(m.name) + " out)";
+    return lastName(m.name) + (m.status === "in" ? (m.injury === "Questionable" ? " playing (Q)" : " playing") : " out");
+  }
+  function mateNums(m, mk) {
+    // lead with the side that matches this week
+    var now = m.status === "in" ? [m.avg_with, m.n_with, "with him"] : [m.avg_without, m.n_without, "without him"];
+    var then = m.status === "in" ? [m.avg_without, m.n_without, "without"] : [m.avg_with, m.n_with, "with"];
+    if (!now[1]) return "no games " + now[2] + " this season";
+    return fmtNum(now[0], 1) + " " + mk + " " + now[2] + " (" + now[1] + "g) vs " + fmtNum(then[0], 1) + " " + then[2] + " (" + then[1] + "g)";
+  }
+  function roomTail(lu) {
+    if (!lu) return null;
+    var leans = roomMates(lu).some(function (m) { return m.role !== "qb"; });     // app/edge.py: only then is the chance pulled
+    if (lu.mode === "unclear" && !leans) return null;            // the QB line already says "no games without him"
+    if (lu.mode === "unclear") return (lu.n_match ? "only " + lu.n_match + " of " + lu.n_all + " games match" : "no games match") + ", so we lean on the market";
+    if (lu.mode === "matched") return "using the " + lu.n_match + " games that match";
+    return null;
+  }
+  function liveCautions(e, mates) {
+    var qb = mates.some(function (m) { return m.role === "qb" && m.status !== "in"; });
+    return (e.cautions || []).filter(function (c) { return !(qb && c.key === "qb_change"); });
+  }
+  function lineupBadges(leg) {             // table rows: one badge when something big changed, plus cautions
+    if (!NFL) return null;
+    var e = (leg && leg.edge) || {}, lu = e.lineup, mates = roomMates(lu), mk = marketShort(leg.market), out = [];
+    if (mates.length) out.push(h("span", { class: "badge " + (lu.mode === "unclear" ? "bad" : "warn"),
+      title: mates.map(function (m) { return mateHead(m) + ": " + mateNums(m, mk); }).join("; ") + (roomTail(lu) ? "; " + roomTail(lu) : "") },
+      mates.slice(0, 2).map(mateHead).join(", ") + (mates.length > 2 ? " +" + (mates.length - 2) : "")));
+    liveCautions(e, mates).forEach(function (c) {
+      out.push(h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label));
+    });
+    return out.length ? out : null;
+  }
+  function roomLine(leg) {                 // cards: one alert line, only when something big changed or a caution applies
+    if (!NFL) return null;
+    var e = (leg && leg.edge) || {}, lu = e.lineup, mk = marketShort(leg.market);
+    var mates = roomMates(lu).slice(0, 2), cautions = liveCautions(e, mates), tail = roomTail(lu);
+    if (!mates.length && !cautions.length) return null;
+    return h("div", { class: "room-line" + (lu && lu.mode === "unclear" ? " unclear" : "") },
+      h("span", { class: "room-k", "aria-hidden": "true" }, "!"),
+      mates.map(function (m, i) {
+        return h("span", { class: "room-m" }, i ? " · " : null, h("b", null, mateHead(m)), " " + mateNums(m, mk));
+      }),
+      mates.length && tail ? h("span", { class: "room-t" }, " · " + tail) : null,
+      cautions.map(function (c) {
+        return h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label);
+      }));
+  }
+  // The game in one line: his side of the spread, the points his team is expected to score, extreme weather
+  function gameLine(leg) {
+    var g = ((leg && leg.edge) || {}).game;
+    if (!g) return null;
+    var parts = [], script = leg.mismatch === "script_high" || leg.mismatch === "big_fav";   // those already say the line
+    if (g.spread != null && !script) parts.push(g.spread === 0 ? "Pick'em" : g.spread > 0 ? "Favored by " + g.spread : Math.abs(g.spread) + "-pt underdog");
+    if (g.implied != null && !script) parts.push(fmtNum(g.implied, 1) + " pts expected");
+    if (leg.mismatch === "pass_d" || leg.mismatch === "run_d") {
+      var dm = (leg.defense_metrics || [])[0];
+      if (dm && dm.rank) parts.push(leg.opp_abbr + " " + ordinal(dm.rank) + "-softest " + (leg.mismatch === "pass_d" ? "through the air" : "on the ground") + " to his position");
+    }
+    if (g.weather) parts.push(g.weather);
+    return parts.length ? h("div", { class: "matchup game-line", title: "The game: closing spread, his team's expected points (total + margin) / 2, and the forecast if it's extreme" },
+      parts.map(function (t, i) { return h("span", { class: "mu-part" + (i === parts.length - 1 && g.weather && t === g.weather ? " wx" : "") }, t); })) : null;
+  }
+
   function legRow(leg, opts) {
     opts = opts || {};
     var name = leg.player_name || leg.player_name_raw || "Player " + leg.player_id;
@@ -1861,7 +2001,7 @@
       why = primary.reason;
     }
     var facts = [];
-    if (e && e.priced === false) facts.push("No DK price" + (e.est_odds != null ? ", est. " + fmtOdds(e.est_odds) : ""));
+    if (e && e.priced === false) facts.push("No " + BK() + " price" + (e.est_odds != null ? ", est. " + fmtOdds(e.est_odds) : ""));
 
     var strip = formStrip(leg);
     if (!strip && e && e.n20) facts.push("Over in " + e.hits20 + " of last " + e.n20);
@@ -1880,19 +2020,20 @@
           h("div", { class: "leg-player" }, opts.rank ? h("span", { class: "rank" }, rank2(opts.rank)) : null, h("span", { class: "leg-name" }, name),
             h("span", { class: "leg-team" }, leg.team_abbr + " v " + leg.opp_abbr),
             injuryBadge(leg.injury_status),
-            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null),
+            leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg)),
           h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)),
-            h("span", { class: "leg-odds" + (leg.over_odds == null ? " none" : "") }, leg.over_odds != null ? fmtOdds(leg.over_odds) : "no DK line"),
+            h("span", { class: "leg-odds" + (leg.over_odds == null ? " none" : "") }, leg.over_odds != null ? fmtOdds(leg.over_odds) : "no " + BK() + " line"),
             leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line" }, "Alt") : null)),
         h("div", { class: "leg-side" },
           e && e.our_chance != null ? h("span", { class: "leg-chance", title: "Model probability he goes over" }, fmtPct(e.our_chance), h("small", null, "model")) : null,
           e && e.book_chance != null ? h("span", { class: "leg-book", title: "The probability DraftKings' price implies, margin removed" }, fmtPct(e.book_chance) + " market") : null,
           e && e.edge_pts != null ? h("span", { class: "edge-pill " + (e.edge_pts > 0 ? "up" : "dn"), title: "Model minus market, in percentage points" }, signedPts(e.edge_pts) + " edge") : null)),
+      roomLine(leg),
       why ? h("div", { class: "leg-why" + (worse ? " worse" : "") },
         primary ? h("span", { class: "badge mm-tag", title: "Signal: " + ((mismatchByKey(primary.key) || {}).label || "") }, mmShort(primary.key)) : null,
         others.length ? h("span", { class: "badge mm-more", title: "Also: " + others.map(function (j) { return mmShort(j.key); }).join(", ") }, "+" + others.length) : null,
         " ", why) : null,
-      matchupLine(leg),
+      NFL ? gameLine(leg) : matchupLine(leg),
       strip,
       h("div", { class: "leg-facts" }, tierBadge(t),
         opts.proven ? h("span", { class: "badge proven", title: PROVEN_HELP }, "✓ Validated") : null,
@@ -1919,17 +2060,26 @@
     post: ["his post-ups", "faces the %s-most post-ups"],
     pace: ["his usage and minutes", "plays at the %s-fastest pace"],
     defout: ["his usage", "is without its top perimeter defender"],
-    usage: ["his jump without the teammate", null]
+    usage: ["his jump without the teammate", null],
+    pass_d: ["his passing volume", "allows the %s-most through the air to his position"],
+    run_d: ["his carries", "allows the %s-most rushing yards to his position"]
   };
   function showable(m) { return !!m && m.value != null && (m.unit === "%" || Math.abs(m.value) >= 1); }   // hide bare ratios like 0.3
   function nth(n) { return n === 1 ? "" : ordinal(n); }
   function matchupLine(leg) {
     var pp = leg.player_pct, dp = leg.defense_pct, sc = leg.mismatch_score;
+    if (NFL && pp == null && leg.reason) {
+      // NFL situations with no "his side x their side" score: say the situation itself
+      var dm0 = (leg.defense_metrics || [])[0];
+      return h("div", { class: "matchup", title: "The situation behind this signal (" + mmShort(leg.mismatch) + ")" },
+        h("span", { class: "mu-part" }, leg.reason),
+        dm0 && dm0.rank ? h("span", { class: "mu-part muted" }, ordinal(dm0.rank) + " of " + (dm0.of || 32) + " this week") : null);
+    }
     if (pp == null || dp == null || sc == null) return null;
     var pm = (leg.player_metrics || [])[0], dm = (leg.defense_metrics || [])[0];
     if (dm && /league average/i.test(dm.label || "")) dm = null;      // personnel signals: no defense side, scored as neutral (0.5)
-    var w = MU_WORDS[leg.mismatch] || ["his side of it", "ranks %s of 30 for it"];
-    var of = dm && dm.of ? dm.of : 30;
+    var w = MU_WORDS[leg.mismatch] || ["his side of it", "ranks %s of " + W.teams + " for it"];
+    var of = dm && dm.of ? dm.of : W.teams;
     var rank = dm && dm.rank ? dm.rank : Math.round((1 - dp) * (of - 1)) + 1;
     var him = h("span", { class: "mu-part" }, cap(w[0]) + " ", h("b", null, ordinal(Math.round(pp * 100)) + " pct"),
       pm && leg.mismatch === "usage" ? h("small", null, " +" + fmtNum(pm.value, 1) + " PRA per 36 min") : showable(pm) ? h("small", null, " " + metricShort(pm)) : null);
@@ -1960,39 +2110,72 @@
     return out;
   }
 
+  // NFL marks on past games (app/nfl/gameflags.py): QB out, a starter at his position out, extreme weather
+  var MARKS = [
+    { key: "qb", name: "QB out", color: "var(--mk-qb)" },
+    { key: "pos", name: "A regular at his position out", short: "Position mate out", color: "var(--mk-pos)" },
+    { key: "wx", name: "Extreme weather", color: "var(--mk-wx)" }];
+  function markKeys(flags) { var o = {}; (flags || []).forEach(function (f) { o[f.key] = f.label; }); return o; }
+  function markLegend(flagsList, cls) {
+    var counts = {};
+    (flagsList || []).forEach(function (fl) { (fl || []).forEach(function (f) { counts[f.key] = (counts[f.key] || 0) + 1; }); });
+    var parts = MARKS.filter(function (m) { return counts[m.key]; }).map(function (m) {
+      return h("span", { class: "mk-key" }, h("i", { class: "mk-sw", style: { background: m.color } }), (m.short || m.name) + " " + counts[m.key]);
+    });
+    return parts.length ? h("div", { class: cls || "mk-legend" }, parts) : null;
+  }
+
   function formStrip(leg, compact) {
     var vals = (leg.last20 || []).slice().reverse();
     var ids = (leg.last20_ids || []).slice().reverse();
-    var simSet = {};
-    ((leg.edge || {}).similar_game_ids || []).forEach(function (g) { simSet[String(g)] = true; });
+    // NFL: no ticks or similar-game shading on the sheet. The only highlight is which games match this week's
+    // room (when a teammate's coming or going moved his numbers a lot); the drawer keeps the marks.
+    var flags = NFL ? [] : (leg.last20_flags || []).slice().reverse();
+    var anyMark = flags.some(function (f) { return f && f.length; });
+    var simSet = {}, outSet = {}, lu = (leg.edge || {}).lineup || {};
+    var roomed = NFL && (lu.other_ids || []).length > 0;
+    if (!NFL) ((leg.edge || {}).similar_game_ids || []).forEach(function (g) { simSet[String(g)] = true; });
+    (NFL ? lu.other_ids || [] : []).forEach(function (g) { outSet[String(g)] = true; });
     if (!vals.length) return null;
     var line = Number(leg.line);
     var n = vals.length, n5 = Math.min(5, n);
     var top = Math.max(line * 1.6, Math.max.apply(null, vals), 1);
-    var bw = compact ? 4 : 10, gap = compact ? 1 : 3, split = compact ? 5 : 12, H = compact ? 20 : 38;
+    var bw = compact ? 4 : 10, gap = compact ? 1 : 3, split = compact ? 5 : 12, H0 = compact ? 20 : 38;
+    var row = compact ? 2.5 : 3.5, TZ = anyMark ? row * 3 + 2 : 0, H = H0 + TZ;
     var W = n * (bw + gap) + split;
-    var y = function (v) { return H - Math.max(1.5, (v / top) * H); };
+    var y = function (v) { return H - Math.max(1.5, (v / top) * H0); };
     var svg = s("svg", { class: "form-svg", width: W, height: H, viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" });
-    var overs = 0, overs5 = 0, nSim = 0, simOver = 0;
+    var overs = 0, overs5 = 0, nSim = 0, simOver = 0, nRoom = 0, roomOver = 0;
     vals.forEach(function (v, i) {
       var over = v > line, inL5 = i >= n - n5;
       if (over) { overs++; if (inL5) overs5++; }
       var x = i * (bw + gap) + (inL5 ? split : 0);
-      var sim = !!simSet[ids[i]];
+      var sim = !!simSet[ids[i]], away = !!outSet[String(ids[i])];
+      if (roomed && !away) { nRoom++; if (over) roomOver++;
+        svg.appendChild(s("rect", { x: x - 1, y: TZ, width: bw + 2, height: H0, rx: 1, style: { fill: "var(--sig-bg)" } })); }
       if (sim) { nSim++; if (over) simOver++;
-        svg.appendChild(s("rect", { x: x - 1, y: 0, width: bw + 2, height: H, rx: 1, style: { fill: "var(--sig-bg)" } })); }
+        svg.appendChild(s("rect", { x: x - 1, y: TZ, width: bw + 2, height: H0, rx: 1, style: { fill: "var(--sig-bg)" } })); }
+      var mk = markKeys(flags[i]);
+      MARKS.forEach(function (m, r) {
+        if (mk[m.key]) svg.appendChild(s("rect", { x: x, y: (r * row).toFixed(1), width: bw, height: (row - 1).toFixed(1), rx: 0.5,
+          style: { fill: m.color } }, s("title", null, mk[m.key])));
+      });
       svg.appendChild(s("rect", { x: x, y: y(v).toFixed(1), width: bw, height: (H - y(v)).toFixed(1), rx: 1.5,
-        opacity: inL5 || sim ? 1 : 0.5, "stroke-width": sim && !compact ? 1.5 : 0,
+        opacity: NFL ? (away ? 0.2 : 1) : inL5 || sim ? 1 : 0.5, "stroke-width": sim && !compact ? 1.5 : 0,
         style: { fill: over ? "var(--up, var(--pos))" : "var(--dn, var(--neg))", stroke: sim && !compact ? "var(--sig)" : "none" } }));
     });
     var ly = y(line).toFixed(1);
     svg.appendChild(s("line", { x1: 0, x2: W, y1: ly, y2: ly, "stroke-width": 1, style: { stroke: "var(--ink)" }, opacity: 0.55 }));
-    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight." }, svg);
-    return h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short. Blue = a game like tonight. Dashed line = tonight's line." },
+    var markHelp = anyMark ? " Ticks above a bar: purple = his QB was out, orange = a regular at his position was out, teal = extreme weather." : "";
+    var hl = NFL ? (roomed ? " Shaded = his games with this week's lineup around him; faded = a different lineup." : "") : " Blue = a game like tonight.";
+    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short." + hl + markHelp }, svg);
+    var strip = h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short." + hl + " Dashed line = tonight's line." + markHelp },
       svg,
       h("span", { class: "form-n" }, h("b", null, overs5 + "/" + n5), " L5"),
       h("span", { class: "form-n" }, h("b", null, overs + "/" + n), " L" + n),
-      nSim ? h("span", { class: "form-n sim" }, h("b", null, simOver + "/" + nSim), " like tonight") : null);
+      nSim ? h("span", { class: "form-n sim" }, h("b", null, simOver + "/" + nSim), " like tonight") : null,
+      roomed ? h("span", { class: "form-n sim" }, h("b", null, roomOver + "/" + nRoom), " this lineup") : null);
+    return anyMark ? h("div", { class: "form-wrap" }, strip, markLegend(flags)) : strip;
   }
 
   var PROVEN_HELP = "Validated: the signal shows up in his past games. He averages 8%+ more in games like tonight (4+ games), " +
@@ -2111,7 +2294,7 @@
         chip("Fit .30+", state.fitOnly, function () { state.fitOnly = !state.fitOnly; render(); },
           { title: "Only picks where his games this season follow the signal: fit r of 0.30 or more (the line in See the fit)" }),
         chip("Last 20 65%+", state.l20Only, function () { state.l20Only = !state.l20Only; render(); },
-          { title: "Only picks he's gone over in 13 or more of his last 20 games (65%+)" }),
+          { title: NFL ? "Only picks he's gone over in 65%+ of his games this season" : "Only picks he's gone over in 13 or more of his last 20 games (65%+)" }),
         h("div", { class: "view-toggle", role: "group", "aria-label": "Layout" },
           [["cards", "Cards"], ["table", "Table"]].map(function (o) {
             return h("button", { type: "button", "aria-pressed": String(state.singlesView === o[0]), onclick: function () { state.singlesView = o[0]; render(); } }, o[1]);
@@ -2228,7 +2411,7 @@
       h("div", { class: "c c-player" },
         h("div", { class: "p-name" }, name, proven ? h("span", { class: "val", title: PROVEN_HELP }, "V") : null),
         h("div", { class: "sub" }, leg.team_abbr + " v " + leg.opp_abbr, injuryBadge(leg.injury_status),
-          leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null)),
+          leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg), lineupBadges(leg))),
       h("div", { class: "c c-bet", onclick: stopEv },
         h("div", { class: "bet-line" }, lineStepper(leg, function (d) { stepBrowseLine(base, d); }, state.lineLoading[k]),
           h("span", { class: "mk" }, marketShort(leg.market))),
@@ -2380,7 +2563,7 @@
   // ------------------------------------------------------------------ my parlays (the slip)
   var dragLeg = null;
 
-  function slipStoreKey() { return "laybuilder.slips." + (state.date || state.slateDate || "today"); }
+  function slipStoreKey() { return "laybuilder.slips." + (NFL ? "nfl." : "") + (state.date || state.slateDate || "today"); }
   function loadSlips() {
     try {
       var d = JSON.parse(localStorage.getItem(slipStoreKey()) || "null");
@@ -2687,9 +2870,31 @@
     }
   }
 
+  // NFL: what changed this week around him, only when it moved his numbers a lot, and what the game will force
+  function lineupSection(d) {
+    if (!NFL) return null;
+    var e = d.edge || {}, lu = d.lineup || e.lineup || {}, items = [], mk = marketShort(d.market);
+    var mates = roomMates(lu);
+    mates.forEach(function (m) {
+      items.push(h("li", null, h("b", null, mateHead(m) + ". "), cap(mateNums(m, mk)) + "."));
+    });
+    if (mates.length && lu.mode === "unclear") items.push(h("li", null, roomMates(lu).some(function (m) { return m.role !== "qb"; })
+      ? (lu.n_match ? "Only " + lu.n_match + " of his " + lu.n_all : "None of his " + lu.n_all) + " games match this week, too few to know how the work splits, so our chance leans halfway to the market."
+      : "He has no games with a backup QB this season, so all his games stay in."));
+    if (mates.length && lu.mode === "matched") items.push(h("li", null, "Only the " + lu.n_match + " games that match this week count (" +
+      fmtNum(lu.avg_match, 1) + " " + mk + " a game, vs " + fmtNum(lu.avg_all, 1) + " in all " + lu.n_all + "). The rest are greyed out below."));
+    liveCautions(e, mates).forEach(function (c) {
+      items.push(h("li", null, h("b", null, c.label + ": "), c.detail + ". " + c.why + " Lowers our chance (measured on 2023-2025)."));
+    });
+    if (!items.length) return null;
+    return h("section", { class: "d-section" }, secHead("", "What changed this week", null), h("ul", { class: "plain-list" }, items));
+  }
+
   function renderDrawerBody(leg, d) {
     var body = clear($("drawer-body"));
     body.appendChild(heroSection(leg, d));
+    var lc = lineupSection(d);
+    if (lc) body.appendChild(lc);
     body.appendChild(whySection(d));
     body.appendChild(plotSection(d));
     body.appendChild(sidesSection(d));
@@ -2789,7 +2994,7 @@
     return h("div", { class: "side" },
       h("h4", null, title),
       pct != null ? h("div", { class: "side-pct" }, isTeam
-        ? "Better for him than about " + Math.round(pct * 30) + " of 30 teams"
+        ? "Better for him than about " + Math.round(pct * NTEAMS) + " of " + NTEAMS + " teams"
         : "Better than " + fmtPct(pct) + " of players") : null,
       (metrics && metrics.length) ? metrics.map(function (m) { return metricRow(m, isTeam); }) : h("div", { class: "muted small" }, "No metrics."),
       explain ? h("p", { class: "explain" }, h("b", null, "How we measure it: "), explain) : null);
@@ -2798,7 +3003,7 @@
   function metricRow(m, isTeam) {
     var meta = [];
     if (m.pct != null) {
-      if (isTeam) meta.push(h("span", null, "Better for him than about " + Math.round(m.pct * (m.of && m.of <= 30 ? m.of : 30)) + " of " + (m.of && m.of <= 30 ? m.of : 30) + " teams"));
+      if (isTeam) meta.push(h("span", null, "Better for him than about " + Math.round(m.pct * (m.of && m.of <= NTEAMS ? m.of : NTEAMS)) + " of " + (m.of && m.of <= NTEAMS ? m.of : NTEAMS) + " teams"));
       else meta.push(h("span", null, "Better than " + fmtPct(m.pct) + " of players"));
     }
     if (m.rank != null && m.of != null) meta.push(h("span", null, "Ranked " + ordinal(m.rank) + " of " + m.of + (isTeam ? "" : " players")));
@@ -2840,31 +3045,38 @@
         h("span", null, h("i", { class: "swatch", style: { background: "var(--dn)" } }), "Fell short"),
         h("span", null, h("i", { class: "swatch sim" }), "Game like tonight"),
         h("span", null, h("i", { class: "swatch", style: { background: "var(--ink)", height: "2px", verticalAlign: "3px" } }), "Tonight's line (" + line + ")"),
-        h("span", null, h("i", { class: "swatch", style: { background: "var(--accent)", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in"))));
+        h("span", null, h("i", { class: "swatch", style: { background: "var(--accent)", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in")),
+      markLegend(games.map(function (g) { return g.flags; }), "mk-legend chart-legend")));
     sec.appendChild(h("p", { class: "caption" },
       "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are " + String((d.edge && d.edge.similar_label) || "similar games").replace(/^games/, "games") +
       (sims.length ? ": he went over " + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
       " The small bronze tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
       var over = g.value != null && g.value > line;
-      return h("tr", { class: g.similar ? "sim-row" : null },
-        h("td", null, fmtGameDate(g.game_date)),
+      return h("tr", { class: g.similar ? "sim-row" : g.left_out ? "muted" : null, title: g.left_out ? "Left out of the model: the lineup was different from this week's" : null },
+        h("td", null, fmtGameDate(g.game_date), g.left_out ? h("small", null, " (left out)") : null),
         h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Similar game", "aria-label": "similar game" }, "●") : null),
         h("td", { class: "r" }, fmtNum(g.min, 0)),
         h("td", { class: "r" }, fmtNum(g.value)),
         h("td", { class: "r muted" }, fmtNum(g.usual, 1)),
-        h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")));
+        h("td", { class: "r" }, h("span", { class: over ? "yes" : "no", "aria-label": over ? "over" : "under" }, over ? "✓" : "✗")),
+        NFL ? h("td", { class: "mk-notes" }, (g.flags || []).map(function (f) {
+          var m = MARKS.filter(function (x) { return x.key === f.key; })[0];
+          return h("span", { class: "mk-key" }, h("i", { class: "mk-sw", style: { background: m ? m.color : "var(--muted)" } }), f.label);
+        })) : null);
     });
     sec.appendChild(h("details", { class: "fold-inline" }, h("summary", null, "Game-by-game table"), h("div", { class: "table-wrap" },
       h("table", { class: "data" },
         h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opponent"), h("th", { class: "r" }, "Min"),
-          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"))),
+          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"),
+          NFL ? h("th", null, "Notes") : null)),
         h("tbody", null, rows)))));
     return sec;
   }
 
   function barChart(games, line, market) {
-    var W = 600, H = 240, padL = 30, padR = 8, padT = 18, padB = 44;
+    var anyMark = games.some(function (g) { return g.flags && g.flags.length; });
+    var W = 600, H = 240 + (anyMark ? 16 : 0), padL = 30, padR = 8, padT = anyMark ? 34 : 18, padB = 44;
     var iw = W - padL - padR, ih = H - padT - padB;
     var maxV = Math.max(line, Math.max.apply(null, games.map(function (g) { return Math.max(Number(g.value) || 0, Number(g.usual) || 0); })));
     var top = niceMax(maxV * 1.1);
@@ -2888,10 +3100,11 @@
       var y0 = y(val), hgt = Math.max(1.5, padT + ih - y0);
       var opp = (g.home ? "" : "@") + g.opp;
       var dim = anySim && !g.similar;
-      var grp = s("g", { opacity: dim ? 0.5 : 1 },
-        s("title", null, fmtGameDate(g.game_date) + " · " + (g.home ? "vs " : "@ ") + g.opp + " · " + fmtNum(g.min, 0) + " min · " +
+      var grp = s("g", { opacity: g.left_out ? 0.22 : dim ? 0.5 : 1 },
+        s("title", null, fmtGameDate(g.game_date) + " · " + (g.home ? "vs " : "@ ") + g.opp + " · " + fmtNum(g.min, 0) + (NFL ? "% of snaps · " : " min · ") +
           fmtNum(g.value) + " " + marketShort(market) + (over ? " (over)" : " (under)") +
-          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · similar game" : "")));
+          (g.usual != null ? " · usual " + fmtNum(g.usual, 1) : "") + (g.similar ? " · similar game" : "") +
+          (g.left_out ? " · left out: the lineup was different from this week's" : "")));
       if (g.similar) {
         grp.appendChild(s("rect", { x: (cx - slot / 2 + 1).toFixed(1), y: padT, width: (slot - 2).toFixed(1), height: ih, rx: 1,
           style: { fill: "var(--sig-bg)" } }));
@@ -2909,6 +3122,11 @@
         "font-weight": g.similar ? 600 : 400, style: { fill: g.similar ? "var(--sig)" : "var(--muted)" },
         transform: "translate(" + (cx + 3).toFixed(1) + "," + (padT + ih + 12) + ") rotate(-50)" }, opp));
       svg.appendChild(grp);
+      var mk = markKeys(g.flags);
+      MARKS.forEach(function (m, r) {
+        if (mk[m.key]) svg.appendChild(s("rect", { x: (cx - bw / 2).toFixed(1), y: 2 + r * 6, width: bw.toFixed(1), height: 4, rx: 1,
+          style: { fill: m.color } }, s("title", null, mk[m.key])));
+      });
     });
     var ly = y(line);
     svg.appendChild(s("line", { x1: padL, x2: W - padR, y1: ly, y2: ly, "stroke-width": 1.5, "stroke-dasharray": "6 4", style: { stroke: "var(--ink)" } }));
@@ -3269,7 +3487,22 @@
   }
 
   // ------------------------------------------------------------------ wiring
+  function sportSwitch() {
+    var wrap = h("div", { class: "sport-switch", role: "group", "aria-label": "Sport" },
+      ["nba", "nfl"].map(function (sp) {
+        var on = sp === SPORT;
+        return h("button", { type: "button", class: "sport-btn" + (on ? " on" : ""), "aria-pressed": String(on),
+          title: on ? "Showing the " + sp.toUpperCase() : "Switch to the " + sp.toUpperCase(),
+          onclick: function () { if (!on) switchSport(sp); } }, sp.toUpperCase());
+      }));
+    var wm = document.querySelector(".wordmark");
+    if (wm && wm.parentNode) wm.parentNode.insertBefore(wrap, wm.nextSibling);
+    document.title = NFL ? "Signals · NFL" : "Signals";
+    document.documentElement.setAttribute("data-sport", SPORT);
+  }
+
   function init() {
+    sportSwitch();
     $("back-btn").addEventListener("click", function () { setStep(state.step - 1); });
     $("next-btn").addEventListener("click", function () { setStep(state.step + 1); });
     dropTarget($("slip-panel"), function () { return state.activeSlip; });
