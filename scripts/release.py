@@ -101,6 +101,11 @@ def main() -> None:
         print(f"Local release in {out}")
         return
     git("push", "--follow-tags", "origin", "HEAD")
+    # the installer too, so .../releases/latest/download/SGNL-Setup.cmd always works
+    repo = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd=ROOT,
+                          check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "make_setup.py"), "--repo", repo, "--out", str(out / "SGNL-Setup.cmd")], check=True)
+    files["setup"] = "SGNL-Setup.cmd"
     subprocess.run(["gh", "release", "create", tag, *[str(out / f) for f in files.values()],
                     "--title", f"SGNL {tag}", "--notes", a.notes or "Update."], cwd=ROOT, check=True)
     print(f"Published {tag}. Everyone gets it the next time they open SGNL.")
