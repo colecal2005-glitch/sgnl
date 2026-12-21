@@ -1,8 +1,12 @@
 """All tunable constants in one place."""
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "data" / "cache.db"
+# your own data (NBA cache, positions, settings, Kalshi key): <project>/data, or SGNL_DATA from the desktop launcher
+DATA_DIR = Path(os.environ.get("SGNL_DATA") or ROOT / "data")
+DB_PATH = DATA_DIR / "cache.db"
+APP_VERSION = os.environ.get("SGNL_VERSION") or "dev"
 
 SEASON = "2026-27"
 SEASON_TYPE = "Regular Season"

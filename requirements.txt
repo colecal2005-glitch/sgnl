@@ -1,6 +1,12 @@
-fastapi
-uvicorn[standard]
-nba_api
-httpx
-pdfplumber
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+nba_api==1.12.0
+httpx==0.29.0
+requests==2.34.2
+pydantic==2.14.4
+pandas==3.1.2
+numpy==2.5.5
+cryptography==51.0.1
+pdfplumber==0.11.11
+tzdata==2026.6
 pytest

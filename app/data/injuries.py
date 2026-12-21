@@ -14,14 +14,14 @@ import pdfplumber
 from nba_api.stats.static import teams as static_teams
 
 from app import store
-from app.config import BROWSER_UA, NBA_RETRIES, NBA_TIMEOUT_S, ROOT
+from app.config import BROWSER_UA, DATA_DIR, NBA_RETRIES, NBA_TIMEOUT_S
 from app.names import match_player, player_index
 
 log = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
 PDF_BASE = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_"
 LINEUPS_URL = "https://stats.nba.com/js/data/leaders/00_daily_lineups_{ymd}.json"
-RAW_INJ = ROOT / "data" / "raw" / "injuries"
+RAW_INJ = DATA_DIR / "raw" / "injuries"
 STATUSES = ("Out", "Doubtful", "Questionable", "Probable", "Available")
 
 

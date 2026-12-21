@@ -6,25 +6,17 @@ call), otherwise Kalshi's free public markets. If the DraftKings pull fails, Kal
 """
 from __future__ import annotations
 
-import os
-
 import httpx
 
 from app import store
-from app.config import ROOT
 from app.data import draftkings, kalshi
 
 CREDITS_PER_GAME = 10          # 5 markets + 5 alt ladders, one bookmaker
 
 
 def source_setting() -> str:
-    v = os.environ.get("LINES_SOURCE")
-    if not v and (ROOT / ".env").exists():
-        for line in (ROOT / ".env").read_text().splitlines():
-            k, _, val = line.partition("=")
-            if k.strip() == "LINES_SOURCE":
-                v = val.strip().strip('"').strip("'")
-    return (v or "auto").lower()
+    from app import settings
+    return (settings.get("LINES_SOURCE") or "auto").lower()
 
 
 def odds_credits_left() -> int | None:

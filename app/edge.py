@@ -267,7 +267,38 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
     if lkey not in ctx.__dict__:
         ctx.__dict__[lkey] = last_season_for(ctx, scorer, int(player_id), market)
     e["last_season"] = ctx.__dict__[lkey]
+    fkey = ("_fit", scorer.key, int(player_id), market)
+    if fkey not in ctx.__dict__:
+        ctx.__dict__[fkey] = signal_fit(logs, market, ids, ctx.__dict__.get("_dpcts", {}).get(scorer.key)
+                                        if scorer.similar_games is None else None)
+    e.update(ctx.__dict__[fkey])
     return e
+
+
+FIT_MIN_GAMES = 8
+
+
+def signal_fit(logs: pd.DataFrame, market: str, similar_ids: set, dpcts: dict | None) -> dict:
+    """How tightly his games follow the signal: Pearson r between his stat and the signal's x across every game
+    this season. x = the opponent's defense percentile at this (right = softer) for team-tendency signals, or
+    1/0 for "a game like tonight" (teammate out, their defender out), which makes r the point-biserial
+    correlation, so both kinds land on the same -1..1 scale. Same fit line as the drawer's "See the fit" plot."""
+    if logs is None or len(logs) < FIT_MIN_GAMES:
+        return {"fit_r": None, "fit_n": int(0 if logs is None else len(logs))}
+    col = STAT_COL[market]
+    y = ((logs["pts"] + logs["reb"] + logs["ast"]) if col not in logs.columns else logs[col]).astype(float)
+    if dpcts:
+        x = logs["opp_abbr"].map(dpcts)
+    else:
+        x = logs["game_id"].isin(similar_ids).astype(float)
+        n_like = int(x.sum())
+        if n_like < FIT_MIN_GAMES:  # a handful of games like tonight makes r look stronger than it is
+            return {"fit_r": None, "fit_n": int(len(x)), "fit_few": n_like}
+    ok = x.notna()
+    x, y = x[ok].astype(float), y[ok]
+    if len(x) < FIT_MIN_GAMES or x.nunique() < 2 or y.nunique() < 2:
+        return {"fit_r": None, "fit_n": int(len(x))}
+    return {"fit_r": round(float(np.corrcoef(x, y)[0, 1]), 3), "fit_n": int(len(x))}
 
 
 def season_split(logs: pd.DataFrame, market: str, similar_ids: set) -> dict | None:

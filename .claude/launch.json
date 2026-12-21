@@ -6,6 +6,18 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["run.py", "--no-browser", "--no-refresh"],
       "port": 8000
+    },
+    {
+      "name": "parlay-play",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["C:/Users/colec/LayBuilder-play/run.py", "--no-browser", "--no-refresh", "--port", "8001"],
+      "port": 8001
+    },
+    {
+      "name": "nfl-signals",
+      "runtimeExecutable": "C:/Users/colec/LayBuilder/.venv/Scripts/python.exe",
+      "runtimeArgs": ["C:/Users/colec/LayBuilder/.claude/worktrees/nfl-9f8f0e/run.py", "--no-browser", "--no-refresh", "--port", "8002"],
+      "port": 8002
     }
   ]
 }

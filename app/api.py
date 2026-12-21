@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -166,6 +167,7 @@ class BuildReq(BaseModel):
     # Pick one or more. `mismatch` (single) is still accepted for the brief's original contract.
     mismatch: MismatchKey | None = None
     mismatches: list[MismatchKey] = Field(default_factory=list)
+    positions_only: bool = False      # build only from legs already on My Board for this slate
 
 
 @app.post("/api/build")
@@ -174,7 +176,7 @@ def build(req: BuildReq) -> dict:
 
     if req.target_odds == 0 or -100 < req.target_odds < 100:
         raise HTTPException(400, "target_odds must be American odds (e.g. +500 or -150)")
-    if not req.mismatch and not req.mismatches:
+    if not req.mismatch and not req.mismatches and not req.positions_only:
         raise HTTPException(400, "pick at least one mismatch")
     t0 = time.perf_counter()
     payload = req.model_dump()
@@ -298,6 +300,297 @@ def board_live() -> dict:
 def board_remove(entry_id: int) -> dict:
     from app import board
     return board.remove(entry_id)
+
+
+# ------------------------------------------------------------------ Kalshi account (your own key, this computer only)
+def _local_only(request: Request, write: bool = False) -> None:
+    """Account data and orders only for a browser on this computer: never through the share link (the
+    Cloudflare tunnel adds cf-* / forwarding headers), and orders need a same-origin header that a
+    random website can't send without a CORS preflight this app never approves."""
+    h = request.headers
+    host = request.client.host if request.client else ""
+    tunneled = any(k in h for k in ("cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded"))
+    if tunneled or host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Your Kalshi account is only available on the computer running the app, not through a shared link.")
+    if write:
+        origin = h.get("origin")
+        if h.get("x-signals-trade") != "1" or (origin and origin.split("://", 1)[-1] != h.get("host")):
+            raise HTTPException(403, "Order refused: it didn't come from this app's page.")
+
+
+# ------------------------------------------------------------------ settings (this computer only)
+class SettingsIn(BaseModel):
+    kalshi_key_id: str | None = None
+    kalshi_private_key: str | None = None          # the PEM text of the key file Kalshi gave you
+    kalshi_env: Literal["prod", "demo"] | None = None
+    odds_api_key: str | None = None
+    lines_source: Literal["auto", "draftkings", "kalshi"] | None = None
+    disconnect_kalshi: bool = False
+    clear_odds_key: bool = False
+
+
+def _hint(v: str | None) -> str | None:
+    return ("…" + v[-4:]) if v and len(v) > 6 else ("set" if v else None)
+
+
+def _settings_view() -> dict:
+    from app import settings as st
+    from app.config import APP_VERSION, DATA_DIR
+    from app.data import kalshi_trade as kt
+    s = kt.status()
+    return {"version": APP_VERSION, "data_dir": str(DATA_DIR),
+            "kalshi": {"configured": s["configured"], "problem": s["problem"], "env": s["env"],
+                       "key_id": _hint(st.get("KALSHI_API_KEY_ID")), "source": st.source("KALSHI_API_KEY_ID")},
+            "odds": {"set": bool(st.get("ODDS_API_KEY")), "hint": _hint(st.get("ODDS_API_KEY")), "source": st.source("ODDS_API_KEY")},
+            "lines_source": (st.get("LINES_SOURCE") or "auto").lower()}
+
+
+@app.get("/api/settings")
+def settings_get(request: Request) -> dict:
+    _local_only(request)
+    return _settings_view()
+
+
+@app.post("/api/settings")
+def settings_save(request: Request, body: SettingsIn) -> dict:
+    from app import settings as st
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    up: dict = {}
+    if body.disconnect_kalshi:
+        up.update({"KALSHI_API_KEY_ID": None, "KALSHI_PRIVATE_KEY_PATH": None})
+        try:
+            st.KEY_PATH.unlink()
+        except OSError:
+            pass
+    if body.kalshi_private_key and body.kalshi_private_key.strip():
+        from cryptography.hazmat.primitives import serialization
+        pem = body.kalshi_private_key.strip().encode()
+        try:
+            serialization.load_pem_private_key(pem, password=None)
+        except Exception:
+            raise HTTPException(400, "That isn't a valid private key. Paste the whole file, including the BEGIN and END lines.")
+        st.KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        st.KEY_PATH.write_bytes(pem + b"\n")
+        up["KALSHI_PRIVATE_KEY_PATH"] = str(st.KEY_PATH)
+    if body.kalshi_key_id is not None and body.kalshi_key_id.strip():
+        kid = body.kalshi_key_id.strip()
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", kid):
+            raise HTTPException(400, "That key ID doesn't look right. Copy the ID Kalshi shows next to your API key.")
+        up["KALSHI_API_KEY_ID"] = kid
+    if body.kalshi_env:
+        up["KALSHI_ENV"] = body.kalshi_env
+    if body.clear_odds_key:
+        up["ODDS_API_KEY"] = None
+    elif body.odds_api_key and body.odds_api_key.strip():
+        up["ODDS_API_KEY"] = body.odds_api_key.strip()
+    if body.lines_source:
+        up["LINES_SOURCE"] = body.lines_source
+    if up:
+        st.save(up)
+        kt.forget_account()
+    return _settings_view()
+
+
+@app.post("/api/settings/test")
+def settings_test(request: Request) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    kt.forget_account()
+    a = _kalshi_call(kt.account)
+    return {"ok": True, "env": a.get("env"), "balance": a.get("balance"), "positions": len(a.get("positions") or [])}
+
+
+def _kalshi_call(fn, *a):
+    from app.data import kalshi_trade as kt
+    try:
+        return fn(*a)
+    except kt.NotConfigured as e:
+        raise HTTPException(409, str(e))
+    except kt.KalshiError as e:
+        raise HTTPException(502 if e.status >= 500 else 400, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/kalshi/market")
+def kalshi_market(request: Request, date: str, market: str, line: float, player_name: str,
+                  team: str | None = None, opp: str | None = None) -> dict:
+    """The Kalshi market for a position, its order book, and (on this computer, if connected) your position there."""
+    from app.data import kalshi_trade as kt
+    st = kt.status()
+    try:
+        _local_only(request)
+        local = True
+    except HTTPException:
+        local = False
+    out = {"connected": st["configured"] and local, "env": st["env"], "local": local,
+           "problem": None if local else "Trading and your account are only available on the computer running the app."}
+    if local and not st["configured"]:
+        out["problem"] = st["problem"]
+    m = kt.find_market(_check_date(date) or date, market, line, player_name, team, opp)
+    if not m:
+        out["market"] = None
+        return out
+    out["market"] = {"ticker": m["ticker"], "title": m.get("title"), "status": m.get("status"),
+                     "close_time": m.get("close_time"), "yes_bid": m.get("yes_bid_dollars"), "yes_ask": m.get("yes_ask_dollars"),
+                     "last_price": m.get("last_price_dollars"), "volume": m.get("volume_fp") or m.get("volume"),
+                     "exchange_index": m.get("exchange_index")}
+    out["book"] = kt.orderbook(m["ticker"])
+    if out["connected"]:
+        try:
+            out["account"] = _kalshi_call(kt.account, m["ticker"], m.get("exchange_index"))
+        except HTTPException as e:
+            out["account_error"] = e.detail
+    return out
+
+
+class KalshiOrderIn(BaseModel):
+    ticker: str
+    action: Literal["buy", "sell"]
+    count: float = Field(gt=0)
+    price: float = Field(gt=0, lt=1)
+    tif: Literal["good_till_canceled", "immediate_or_cancel"] = "good_till_canceled"
+
+
+@app.post("/api/kalshi/order")
+def kalshi_order(request: Request, body: KalshiOrderIn) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.place_order, body.ticker, body.action, body.count, body.price, body.tif)
+    log.info("Kalshi %s order %s %s x%s @ %s -> %s", kt.env(), body.action, body.ticker, body.count, body.price, res.get("order_id"))
+    return {"env": kt.env(), **res}
+
+
+@app.get("/api/kalshi/holdings")
+def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "month", "all"] = "today", date: str | None = None) -> dict:
+    """What you hold on Kalshi behind each position on the board (this computer only; empty through a share link)."""
+    from app import board
+    from app.data import kalshi_trade as kt
+    try:
+        _local_only(request)
+    except HTTPException:
+        return {"connected": False, "holdings": {}}
+    if not kt.status()["configured"]:
+        return {"connected": False, "holdings": {}}
+    d = board.results(period, _check_date(date))
+    legs = [{"key": f"{e['id']}:{l.get('idx', i)}", "slate_date": e["slate_date"], **{k: l.get(k) for k in
+             ("player_name", "market", "line", "team_abbr", "opp_abbr")}}
+            for e in d.get("entries", []) if e.get("result") is None for i, l in enumerate(e.get("legs", []))]
+    keep = ("player_name", "market", "line", "team_abbr", "opp_abbr")
+    parlays = [{"key": f"{e['id']}:parlay", "slate_date": e["slate_date"], "legs": [{k: l.get(k) for k in keep} for l in e.get("legs", [])]}
+               for e in d.get("entries", []) if e.get("result") is None and len(e.get("legs", [])) > 1]
+    res = _kalshi_call(kt.holdings, legs, parlays)
+    return {"connected": True, **res}
+
+
+class KalshiMoveIn(BaseModel):
+    amount: float = Field(gt=0)
+    from_shard: int = Field(ge=0, le=100)
+    to_shard: int = Field(ge=0, le=100)
+
+
+@app.post("/api/kalshi/move")
+def kalshi_move(request: Request, body: KalshiMoveIn) -> dict:
+    """Move your own cash between Kalshi pots (exchange shards), e.g. into the Sports pot NBA props trade in."""
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.move_cash, body.amount, body.from_shard, body.to_shard)
+    log.info("Kalshi %s move $%.2f pot %s -> %s -> %s", kt.env(), body.amount, body.from_shard, body.to_shard, res.get("transfer_id"))
+    return {"env": kt.env(), **res}
+
+
+@app.delete("/api/kalshi/order/{order_id}")
+def kalshi_cancel(request: Request, order_id: str, ticker: str) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    return _kalshi_call(kt.cancel_order, order_id, ticker)
+
+
+# ------------------------------------------------------------------ Kalshi parlays (combos, priced by request-for-quote)
+class ParlayLegIn(BaseModel):
+    market: Literal["pts", "reb", "ast", "3pm", "pra"]
+    line: float
+    player_name: str
+    team: str | None = None
+    opp: str | None = None
+    date: str | None = None
+
+
+class ParlayIn(BaseModel):
+    date: str
+    legs: list[ParlayLegIn] = Field(min_length=2, max_length=12)
+
+
+@app.post("/api/kalshi/parlay")
+def kalshi_parlay(request: Request, body: ParlayIn) -> dict:
+    """Find (or create on Kalshi: idempotent, no money) the combo market for these legs, plus your cash in its pot."""
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    if not kt.status()["configured"]:
+        raise HTTPException(409, kt.status()["problem"])
+    legs = [l.model_dump() for l in body.legs]
+    for l in legs:
+        l["date"] = _check_date(l.get("date")) or _check_date(body.date) or body.date
+    res = _kalshi_call(kt.combo, _check_date(body.date) or body.date, legs)
+    out = {"env": kt.env(), **res}
+    if res.get("ok"):
+        try:
+            out["account"] = _kalshi_call(kt.account, res["ticker"], res.get("exchange_index"))
+        except HTTPException as e:
+            out["account_error"] = e.detail
+    return out
+
+
+class RfqIn(BaseModel):
+    ticker: str
+    contracts: int = Field(ge=1, le=500)
+
+
+@app.post("/api/kalshi/parlay/rfq")
+def kalshi_rfq(request: Request, body: RfqIn) -> dict:
+    """Ask Kalshi's market makers to quote this parlay. Not an order: nothing trades until you accept a quote."""
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.request_quotes, body.ticker, body.contracts)
+    log.info("Kalshi %s RFQ %s x%s -> %s", kt.env(), body.ticker, body.contracts, res.get("rfq_id"))
+    return res
+
+
+@app.get("/api/kalshi/parlay/quotes")
+def kalshi_quotes(request: Request, ticker: str, rfq_id: str | None = None, shard: int | None = None, full: bool = False) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request)
+    out = {"quotes": _kalshi_call(kt.quotes, rfq_id) if rfq_id else []}
+    if not full:  # fills + balance only when asked: three calls every poll trips Kalshi's rate limit
+        return out
+    try:
+        out["fills"] = _kalshi_call(kt.combo_fills, ticker)
+        out["account"] = _kalshi_call(kt.account, ticker, shard)
+    except HTTPException as e:
+        out["account_error"] = e.detail
+    return out
+
+
+class AcceptIn(BaseModel):
+    rfq_id: str
+    quote_id: str
+
+
+@app.post("/api/kalshi/parlay/accept")
+def kalshi_accept(request: Request, body: AcceptIn) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    res = _kalshi_call(kt.accept_quote, body.rfq_id, body.quote_id)
+    log.info("Kalshi %s accepted quote %s on RFQ %s (side %s)", kt.env(), body.quote_id, body.rfq_id, kt.BUY_YES_SIDE)
+    return {"env": kt.env(), **res}
+
+
+@app.delete("/api/kalshi/parlay/rfq/{rfq_id}")
+def kalshi_rfq_cancel(request: Request, rfq_id: str) -> dict:
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    return _kalshi_call(kt.cancel_rfq, rfq_id)
 
 
 @app.get("/")

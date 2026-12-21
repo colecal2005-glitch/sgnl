@@ -4,8 +4,9 @@
    saved theme is applied before the page paints. */
 (function () {
   "use strict";
-  var KEY = "signals-theme";
+  var KEY = "signals-theme-v2";   // v2: everyone starts on Neon once; pick any other theme in the picker
   var PRESETS = [
+    { id: "neon", name: "Neon", skin: "neon", c: { bg: "#05060D", surface: "#0B0F1F", ink: "#E8F3FF", accent: "#00F0FF" } },
     { id: "parchment", name: "Parchment", c: null },   // the stylesheet's own colors
     { id: "graphite", name: "Graphite", c: { bg: "#0E1013", surface: "#171A1F", ink: "#E8EBEF", accent: "#F97316" } },
     { id: "midnight", name: "Midnight", c: { bg: "#0A0F1E", surface: "#111A2E", ink: "#E4EAF6", accent: "#38BDF8" } },
@@ -46,6 +47,11 @@
     VARS.forEach(function (v) { root.style.removeProperty(v); });
     root.style.removeProperty("color-scheme");
     root.removeAttribute("data-theme");
+    root.removeAttribute("data-skin");
+    if (t && t.skin) {   // a full skin (neon.css) brings its own colors, fonts and effects
+      root.setAttribute("data-skin", t.skin); root.setAttribute("data-theme", "dark"); root.style.setProperty("color-scheme", "dark");
+      return;
+    }
     if (!t || !t.c) return;
     var p = palette(t.c);
     VARS.forEach(function (v) { root.style.setProperty(v, p[v]); });
@@ -53,7 +59,10 @@
     root.setAttribute("data-theme", p.dark ? "dark" : "light");
   }
 
+  var NEON = { id: "neon", skin: "neon", c: PRESETS[0].c };
   var current = load();
+  if (current === null) current = NEON;            // new default look
+  else if (current && current.id === "neon") current = NEON;
   apply(current);
 
   // What the page is showing right now, as four colors (for seeding the wheels from the default theme).
@@ -82,13 +91,16 @@
     function render() {
       panel.innerHTML = "";
       var active = (current && current.id) || "parchment";
+      if (current && current.id === "parchment") current = null;
       panel.appendChild(el("div", { class: "tp-head" }, [el("b", {}, ["Theme"]),
         el("button", { type: "button", class: "tp-x", "aria-label": "Close", on: { click: close } }, ["✕"])]));
       panel.appendChild(el("div", { class: "tp-presets" }, PRESETS.map(function (p) {
         var c = p.c || shown();
         if (!p.c && current && current.c) c = { bg: "#F1E8D6", surface: "#FBF6EC", ink: "#1F1A12", accent: "#E8590C" };
         return el("button", { type: "button", class: "tp-swatch" + (active === p.id ? " on" : ""), "aria-pressed": String(active === p.id),
-          on: { click: function () { current = p.c ? { id: p.id, c: Object.assign({}, p.c) } : null; save(current); apply(current); render(); } } },
+          on: { click: function () {
+            current = p.skin ? NEON : p.c ? { id: p.id, c: Object.assign({}, p.c) } : null;
+            save(current || { id: "parchment" }); apply(current); render(); } } },
           [el("span", { class: "tp-chip", style: "background:" + c.bg + ";border-color:" + c.surface }, [
             el("i", { style: "background:" + c.surface }), el("i", { style: "background:" + c.accent })]), p.name]);
       })));
@@ -103,7 +115,7 @@
         return el("label", { class: "tp-wheel" }, [input, el("span", {}, [f[1]])]);
       })));
       panel.appendChild(el("button", { type: "button", class: "btn btn-sm tp-reset",
-        on: { click: function () { current = null; save(null); apply(null); render(); } } }, ["Reset to original"]));
+        on: { click: function () { current = NEON; save(null); apply(NEON); render(); } } }, ["Reset to Neon"]));
     }
     function open() { render(); panel.hidden = false; btn.setAttribute("aria-expanded", "true"); }
     function close() { panel.hidden = true; btn.setAttribute("aria-expanded", "false"); }

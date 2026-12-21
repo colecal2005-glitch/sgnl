@@ -397,14 +397,34 @@ def requested_mismatches(req: dict) -> list[str]:
     return keys
 
 
+def board_legs(date_et: str) -> set[tuple[int, str, float]]:
+    """(player, market, line) for every leg on My Board for this slate: singles and parlay legs alike."""
+    from app import board, store
+    board.init()
+    rows = store.query("SELECT DISTINCT g.player_id, g.market, g.line FROM board_leg g JOIN board_entry e ON e.id=g.entry_id "
+                       "WHERE e.slate_date=?", (date_et,))
+    return {(int(r["player_id"]), r["market"], float(r["line"])) for r in rows}
+
+
 def build(req: dict, ctx: Context | None = None) -> dict:
     """Full pipeline for /api/build. req keys as in the brief section 7, plus `mismatches: [...]`."""
     ctx = ctx or Context()
     keys = requested_mismatches(req)
-    all_legs, diag = build_legs_multi(ctx, keys, req.get("game_ids") or None,
-                                  req.get("markets") or ALL_MARKETS, k=10_000,
-                                  include_alt=bool(req.get("include_alt", True)),
-                                  min_edge=req.get("min_edge") or DEFAULT_MIN_EDGE)
+    positions_only = bool(req.get("positions_only"))
+    if positions_only:
+        # Build only from what's already on My Board for this slate: every signal, line and market, any edge,
+        # so a position isn't dropped by today's sheet filters.
+        from app.mismatches import ORDER
+        keys = list(ORDER)
+    all_legs, diag = build_legs_multi(ctx, keys, None if positions_only else (req.get("game_ids") or None),
+                                  ALL_MARKETS if positions_only else (req.get("markets") or ALL_MARKETS), k=10_000,
+                                  include_alt=True if positions_only else bool(req.get("include_alt", True)),
+                                  min_edge="any" if positions_only else (req.get("min_edge") or DEFAULT_MIN_EDGE))
+    n_positions = None
+    if positions_only:
+        held = board_legs(ctx.date_et)
+        n_positions = len(held)
+        all_legs = [l for l in all_legs if (l["player_id"], l["market"], float(l["line"])) in held]
     from app.legs import top_groups
     legs = top_groups(all_legs, TOP_K)          # parlay search works on the best groups only (speed)
     if req.get("same_game_only") and legs:
@@ -445,11 +465,15 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         message = ("Not enough qualifying legs to combine "
                    f"({diag['qualifying_legs']} found{', same-game only' if req.get('same_game_only') else ''}). "
                    "Try more games, more bet types, or turn off same-game only.")
+    if positions_only and not parlays:
+        message = ("You have no positions for this slate yet. Add some with + Pos first." if not n_positions else
+                   f"Only {len({l['player_id'] for l in legs})} of your {n_positions} positions could be priced tonight; "
+                   "a parlay needs at least 2 different players" + (" in the same game." if req.get("same_game_only") else "."))
     if mode == "recommended" and legs and not parlays and not picks:
         message = ("Nothing cleared the bar for today's best picks (a Solid edge at a price between "
                    f"{REC_MIN_ODDS} and +{REC_MAX_ODDS}). Try Best value, or add mismatches or games.")
     return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message,
-            "mode": mode, "top_picks": picks, "singles": singles(all_legs), "best_mismatches": best_mismatches(all_legs)}
+            "mode": mode, "top_picks": picks, "positions_only": positions_only, "n_positions": n_positions, "singles": singles(all_legs), "best_mismatches": best_mismatches(all_legs)}
 
 
 # ---------------------------------------------------------------- CLI

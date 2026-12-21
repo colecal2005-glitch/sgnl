@@ -83,6 +83,19 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
     res = (ctx.__dict__.get("_score_cache", {}).get(mismatch) or scorer.score(ctx)).get(int(player_id))
     names = ctx.players.set_index("player_id")["name"]
     stat = STAT_NAME[market]
+    from app.defense import defense_profile, signal_plots, signals_both_sides
+    try:
+        defense = defense_profile(ctx, opp, market, player_id)
+    except Exception:  # noqa: BLE001  (extra context only: never break the drawer)
+        defense = None
+    try:
+        sides = signals_both_sides(ctx, player_id, market)
+    except Exception:  # noqa: BLE001
+        sides = None
+    try:
+        plots = signal_plots(ctx, player_id, market, line, opp, mismatch, sides)
+    except Exception:  # noqa: BLE001
+        plots = []
     return {
         "player_id": int(player_id), "player_name": names.get(int(player_id)), "team": team, "opp": opp,
         "market": market, "stat_name": stat, "line": line, "over_odds": over_odds,
@@ -92,6 +105,9 @@ def leg_evidence(ctx: Context, player_id: int, market: str, line: float, mismatc
         "game_log": glog,
         "splits": splits,
         "score": None if res is None else res.to_dict(),
+        "defense": defense,
+        "sides": sides,
+        "plots": plots,
         "explain": {"player_side": scorer.player_side, "defense_side": scorer.defense_side,
                     "data_source": scorer.data_source},
         "disclaimer": ("This is a pattern in past games, not a guarantee. Small samples swing a lot, and the "

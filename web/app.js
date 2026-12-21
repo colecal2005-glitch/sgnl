@@ -75,6 +75,8 @@
     l10: 7,
     l20: 60,               // percent in the UI; sent as fraction
     minEdge: "lean",       // any | lean | solid | strong
+    positionsOnly: false,  // Hit my targets: build only from today's positions
+    draft: null,           // Hit my targets: edits waiting for the Build button
     date: null,            // slate date YYYY-MM-DD; null = today (server decides)
     dates: [],             // [{date, label: Today|Tomorrow, games, props}]
     mode: "recommended",   // recommended (Today's best picks) | targets = closest to odds/legs/hit targets; best_value = biggest edges
@@ -85,6 +87,7 @@
     browseTab: "singles",     // singles | parlays
     provenOnly: false,        // singles: only picks whose matchup is proven in his past games
     simLineOnly: false,       // singles: only picks that cleared tonight's line in 85%+ of similar games
+    fitOnly: false,           // singles: only picks whose signal fits his games (r >= FIT_MIN)
     l20Only: false,           // singles: only picks over tonight's line in 65%+ of his last 20
     filtersOpen: false,
     browseMarket: "all",      // bet-type filter on the singles lists
@@ -151,7 +154,7 @@
 
   function api(path, opts) {
     opts = opts || {};
-    var init = { method: opts.method || "GET", headers: {} };
+    var init = { method: opts.method || "GET", headers: Object.assign({}, opts.headers || {}) };
     if (opts.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
@@ -284,6 +287,7 @@
       mismatches: pickedMismatches().map(function (m) { return m.key; }),
       min_edge: state.minEdge,
       target_mode: state.mode,
+      positions_only: state.mode === "targets" && state.positionsOnly,
       date: state.date || state.slateDate
     };
   }
@@ -813,7 +817,7 @@
       board.live = r; board.liveAt = new Date(); fast = !!r.any_live;
       renderTicker(false);
       if (r.settled) { boardChanged(); }
-      if (boardVisible()) { renderStep(); focusEntry(); }
+      if (boardVisible()) { loadHoldings(); renderStep(); focusEntry(); }
     }, function () { /* keep the last numbers */ })
       .then(function () { board.liveTimer = setTimeout(pollLive, fast ? 20000 : 30000); });
   }
@@ -853,7 +857,7 @@
   // ------------------------------------------------------------------ live feed box
   // Every time a player on your positions adds to his number, a line goes on top of the feed and pushes the
   // rest down. Tap a line to see where he's at right now and which of your tickets he's on.
-  var feed = { items: null, itemsKey: null, open: null, collapsed: false };
+  var feed = { items: null, itemsKey: null, open: null, collapsed: (function () { try { return localStorage.getItem("feed-collapsed") === "1"; } catch (e) { return false; } })() };
   function feedKey() { return "signals-feed-" + (state.slateDate || "today"); }
   function feedItems() {
     if (feed.items && feed.itemsKey === feedKey()) return feed.items;
@@ -931,8 +935,8 @@
     el.classList.toggle("collapsed", feed.collapsed);
     var live = board.live && board.live.any_live;
     el.appendChild(h("button", { type: "button", class: "tk-head", "aria-expanded": String(!feed.collapsed),
-      onclick: function () { feed.collapsed = !feed.collapsed; renderTicker(false); } },
-      h("i", { class: "live-dot" + (live ? "" : " off") }), h("span", null, "Live feed"),
+      title: feed.collapsed ? "Open the live feed" : "Collapse", onclick: function () { feed.collapsed = !feed.collapsed; try { localStorage.setItem("feed-collapsed", feed.collapsed ? "1" : "0"); } catch (e) {} renderTicker(false); } },
+      h("i", { class: "live-dot" + (live ? "" : " off") }), h("span", { class: "tk-title" }, feed.collapsed ? "Live" : "Live feed"),
       h("span", { class: "tk-count" }, items.length ? String(items.length) : ""),
       h("span", { class: "tk-caret", "aria-hidden": "true" }, feed.collapsed ? "▴" : "▾")));
     if (!feed.collapsed) {
@@ -1002,12 +1006,43 @@
       render();
     }, function () { board.today = board.today || []; });
   }
+  // Your Kalshi holdings behind each board leg (this computer only; quietly empty otherwise).
+  function loadHoldings() {
+    if (board.holdBusy) return;
+    board.holdBusy = true;
+    var q = "period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "");
+    api("/api/kalshi/holdings?" + q).then(function (r) { board.hold = r; board.holdErr = null; },
+      function (e) { board.holdErr = e.message; })
+      .then(function () { board.holdBusy = false; if (boardVisible()) { renderStep(); focusEntry(); } });
+  }
+  function holdFor(e, l, i) {
+    var hs = board.hold && board.hold.holdings;
+    return hs ? hs[e.id + ":" + (l.idx != null ? l.idx : i)] : null;
+  }
+  function parlayHold(e) { var hs = board.hold && board.hold.holdings; return hs && e.kind === "parlay" ? hs[e.id + ":parlay"] : null; }
+  function money(v) { return (v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2); }
+  function holdingStrip(hd) {
+    var pnl = hd.pnl, pct = hd.cost > 0 && pnl != null ? pnl / hd.cost : null;
+    var cls = pnl == null ? "" : pnl > 0.004 ? "pos" : pnl < -0.004 ? "neg" : "";
+    function cell(k, v, sub, c) { return h("div", { class: "kh-cell" }, h("div", { class: "kh-k" }, k), h("div", { class: "kh-v " + (c || "") }, v), sub ? h("div", { class: "kh-s" }, sub) : null); }
+    return h("div", { class: "kh" },
+      h("span", { class: "kh-tag" }, "Kalshi"),
+      cell("You hold", fmtNum(hd.contracts, 0) + " " + hd.side, "cost " + money(hd.cost)),
+      cell("Bought at", hd.avg_price != null ? cents(hd.avg_price) : "—", hd.avg_price != null ? centsOdds(hd.avg_price) : null),
+      hd.parlay ? cell("If it " + (hd.side === "NO" ? "misses" : "hits"), money(hd.contracts), "+" + money(hd.contracts - hd.cost) + " profit", "pos")
+        : cell("Now", hd.now != null ? cents(hd.now) : "—", "bid" + (hd.last != null ? " · last " + cents(hd.last) : "")),
+      hd.parlay ? cell("Otherwise", "$0", "−" + money(hd.cost) + " loss", "neg")
+        : cell("Worth now", hd.value != null ? money(hd.value) : "—", "pays " + money(hd.contracts) + " if it " + (hd.side === "NO" ? "misses" : "hits")),
+      hd.parlay ? cell("Settles", "After the games", "parlays have no live price") : cell("Profit / loss", pnl != null ? (pnl > 0 ? "+" : "") + money(pnl) : "—", pct != null ? (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(Math.round(pct * 100)) + "%" : null, cls));
+  }
+
   function loadBoard(force) {
     var key = board.period + "|" + (board.date || "");
     if (!force && (board.key === key || board.loading)) return;
     board.loading = true; board.error = null; board.key = key;
     api("/api/board?period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "")).then(function (d) {
       board.data = d;
+      loadHoldings();
     }, function (e) { board.error = e.message; })
       .then(function () { board.loading = false; if (state.step === 1) { renderStep(); focusEntry(); } });
   }
@@ -1112,6 +1147,449 @@
         " · ", "$1 each: " + (s.roi >= 0 ? "+" : "") + fmtPct(s.roi, 1) + " " + what));
   }
 
+  function openPosition(e, l) {
+    openDrawer(Object.assign({}, l, { slate_date: e.slate_date }), l.mismatch || null);
+  }
+
+  // ------------------------------------------------------------------ Kalshi: order book + order ticket for a position
+  var kx = { timer: null, leg: null, data: null, err: null, form: null, confirm: false, busy: false, msg: null, move: null };
+  function cents(p) { return p == null ? "—" : Math.round(Number(p) * 100) + "¢"; }
+  function centsOdds(p) { p = Number(p); return p > 0 && p < 1 ? fmtOdds(p >= .5 ? Math.round(-100 * p / (1 - p)) : Math.round(100 * (1 - p) / p)) : ""; }
+  function openKalshi(e, l) {
+    if (kx.timer) clearInterval(kx.timer);
+    lastFocus = document.activeElement;
+    kx.mode = "single"; kx.rfq = null;
+    kx.leg = Object.assign({}, l, { slate_date: e.slate_date });
+    kx.data = null; kx.err = null; kx.confirm = false; kx.msg = null; kx.busy = false; kx.move = null;
+    kx.form = { action: "buy", count: 1, price: null, tif: "good_till_canceled" };
+    $("drawer").hidden = false; $("drawer-backdrop").hidden = false; document.body.style.overflow = "hidden";
+    drawerToken++;
+    var wrap = clear($("drawer-title-wrap"));
+    wrap.appendChild(h("h2", { id: "drawer-title" }, l.player_name));
+    wrap.appendChild(h("div", { class: "drawer-sub" }, l.team_abbr + " v " + l.opp_abbr + " · Kalshi"));
+    wrap.appendChild(h("div", { class: "drawer-line" }, h("span", { class: "big" }, "Over " + l.line + " " + marketName(l.market)),
+      h("span", { class: "muted small" }, "= YES on “" + (Math.round(l.line + .5)) + "+”")));
+    renderKalshi();
+    loadKalshi();
+    kx.timer = setInterval(function () { if (!document.hidden && !kx.busy && !kx.confirm && !(kx.move && kx.move.confirm)) loadKalshi(); }, 5000);
+    $("drawer-close").focus();
+  }
+  // ---- Kalshi parlays: combo market + request-for-quote
+  function openKalshiParlay(e) {
+    if (kx.timer) clearInterval(kx.timer);
+    lastFocus = document.activeElement;
+    kx.mode = "parlay"; kx.entry = e; kx.leg = null;
+    kx.data = null; kx.err = null; kx.confirm = false; kx.msg = null; kx.busy = false; kx.move = null;
+    kx.rfq = null; kx.quotes = null; kx.fills = null; kx.pick = null; kx.accepted = false; kx.acceptedAt = null; kx.gaveUp = false; kx.bought = null; kx.pollErr = null;
+    kx.form = { count: 1 };
+    $("drawer").hidden = false; $("drawer-backdrop").hidden = false; document.body.style.overflow = "hidden";
+    drawerToken++;
+    var wrap = clear($("drawer-title-wrap"));
+    wrap.appendChild(h("h2", { id: "drawer-title" }, e.name || (e.n_legs + "-leg parlay")));
+    wrap.appendChild(h("div", { class: "drawer-sub" }, fmtGameDate(e.slate_date) + " · " + e.n_legs + " legs · Kalshi parlay"));
+    wrap.appendChild(h("div", { class: "drawer-line" }, h("span", { class: "big" }, "Every leg goes over"),
+      h("span", { class: "muted small" }, (e.american_odds != null ? fmtOdds(e.american_odds) + " at the sheet's price · " : "") + "model " + fmtPct(e.our_chance))));
+    renderKalshi();
+    refreshParlay();
+    $("drawer-close").focus();
+  }
+  function refreshParlay() {
+    var e = kx.entry, token = drawerToken;
+    api("/api/kalshi/parlay", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { date: e.slate_date,
+      legs: e.legs.map(function (l) { return { market: l.market, line: l.line, player_name: l.player_name, team: l.team_abbr, opp: l.opp_abbr, date: e.slate_date }; }) } })
+      .then(function (d) { if (token === drawerToken) { kx.data = d; kx.err = null; renderKalshi(); } })
+      .catch(function (err) { if (token === drawerToken) { kx.err = err.message; renderKalshi(); } });
+  }
+  // Parlay buying, one step at a time: 1 size → 2 live price → 3 confirm → 4 done (fill read back from Kalshi).
+  function kpStep() {
+    if (kx.accepted) return 4;
+    if (kx.confirm && kx.pick) return 3;
+    if (kx.rfq) return 2;
+    return 1;
+  }
+  function pollParlay(full) {
+    var d = kx.data, token = drawerToken;
+    if (!d || (!kx.rfq && !full)) return;
+    var q = { ticker: d.ticker, shard: d.exchange_index == null ? "" : d.exchange_index };
+    if (kx.rfq) q.rfq_id = kx.rfq;
+    if (full || kx.accepted) q.full = "true";
+    api("/api/kalshi/parlay/quotes?" + new URLSearchParams(q).toString())
+      .then(function (r) {
+        if (token !== drawerToken) return;
+        kx.pollErr = null;
+        if (kx.rfq && !kx.accepted) kx.quotes = r.quotes || [];
+        if (r.fills) kx.fills = r.fills;
+        if (r.account) d.account = r.account;
+        if (kx.pick && !kx.accepted && !(kx.quotes || []).some(function (x) { return x.id === kx.pick.id; })) {
+          kx.pick = null; kx.confirm = false;
+          kx.msg = { kind: "warn", text: "That quote expired before you confirmed. Here's the latest price." };
+        }
+        if (kx.accepted && kpNewFills().length && kx.timer) { clearInterval(kx.timer); kx.timer = null; }
+        var ae = document.activeElement;
+        if (ae && /INPUT|SELECT/.test(ae.tagName) && $("drawer-body").contains(ae)) return;
+        renderKalshi();
+      }).catch(function (err) {
+        if (token !== drawerToken) return;
+        // a busy moment at Kalshi shouldn't look like a failure; just note it and keep polling
+        kx.pollErr = /too many/i.test(err.message) ? "Kalshi is busy; retrying…" : err.message;
+        renderKalshi();
+      });
+  }
+  function kpStartTimer(ms, maxTries) {
+    if (kx.timer) clearInterval(kx.timer);
+    var tries = 0;
+    kx.timer = setInterval(function () {
+      if (document.hidden || kx.busy || kx.confirm) return;
+      tries++; pollParlay();
+      if (maxTries && tries >= maxTries) { clearInterval(kx.timer); kx.timer = null; kx.gaveUp = true; renderKalshi(); }
+    }, ms);
+  }
+  function askQuotes() {
+    var d = kx.data, n = Math.max(1, Math.min(500, Math.floor(Number(kx.form.count) || 1)));
+    kx.form.count = n; kx.busy = true; kx.msg = null; kx.quotes = []; kx.pick = null; kx.confirm = false; kx.pollErr = null;
+    renderKalshi();
+    api("/api/kalshi/parlay/rfq", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { ticker: d.ticker, contracts: n } })
+      .then(function (r) { kx.rfq = r.rfq_id; kx.askedAt = Date.now(); kpStartTimer(3000); pollParlay(); })
+      .catch(function (err) { kx.msg = { kind: "bad", text: err.message }; })
+      .then(function () { kx.busy = false; renderKalshi(); });
+  }
+  function stopQuotes(silent) {
+    var id = kx.rfq;
+    if (kx.timer) { clearInterval(kx.timer); kx.timer = null; }
+    kx.rfq = null; kx.quotes = null; kx.pick = null; kx.confirm = false; kx.pollErr = null;
+    if (id && !kx.accepted) api("/api/kalshi/parlay/rfq/" + encodeURIComponent(id), { method: "DELETE", headers: { "X-Signals-Trade": "1" } }).catch(function () {});
+    if (!silent) renderKalshi();
+  }
+  function kpReset() {   // after a buy, start over for another one
+    stopQuotes(true);
+    kx.accepted = false; kx.acceptedAt = null; kx.gaveUp = false; kx.msg = null; kx.bought = null;
+    renderKalshi(); pollParlay(true);
+  }
+  function acceptQuote() {
+    var q = kx.pick;
+    kx.busy = true; kx.msg = null; renderKalshi();
+    api("/api/kalshi/parlay/accept", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { rfq_id: kx.rfq, quote_id: q.id } })
+      .then(function () {
+        kx.accepted = true; kx.acceptedAt = Date.now(); kx.gaveUp = false;
+        kx.bought = { count: kx.form.count, price: q.yes };
+        kpStartTimer(4000, 10); pollParlay(true);
+      })
+      .catch(function (err) {
+        var t = err.message;
+        if (/insufficient/i.test(t)) t += " Parlays trade from pot " + kx.data.exchange_index + "; move cash there first.";
+        if (/not found|expired|closed/i.test(t)) t = "That quote expired before Kalshi got your accept. Nothing was bought. Pick the latest price below.";
+        kx.msg = { kind: "bad", text: t };
+      })
+      .then(function () { kx.busy = false; kx.confirm = false; renderKalshi(); });
+  }
+  function kpNewFills() {
+    var since = (kx.acceptedAt || 0) - 120000;
+    return (kx.fills || []).filter(function (f) { return f.time && Date.parse(f.time) >= since; });
+  }
+  function kpSteps(cur) {
+    var names = ["Size", "Live price", "Confirm", "Done"];
+    return h("ol", { class: "kp-steps", "aria-label": "Steps" }, names.map(function (n, i) {
+      var s = i + 1;
+      return h("li", { class: s < cur ? "done" : s === cur ? "on" : "", "aria-current": s === cur ? "step" : null },
+        h("span", { class: "kp-n" }, s < cur ? "✓" : String(s)), n);
+    }));
+  }
+  function renderKalshiParlay(body) {
+    var e = kx.entry, d = kx.data;
+    if (kx.err && !d) { body.appendChild(h("div", { class: "empty error" }, h("strong", null, "Couldn't set up this parlay on Kalshi"), kx.err)); return; }
+    if (!d) { body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Finding each leg on Kalshi and building the parlay…")); return; }
+    var live = d.env === "prod", step = kpStep(), n = Number(kx.form.count) || 1;
+    var avail = d.account ? Number(d.account.available) : null;
+
+    body.appendChild(h("ul", { class: "kp-legs" }, (d.legs || []).map(function (l) {
+      return h("li", null, h("span", { class: "kp-ok" }, "✓"), h("strong", null, l.player_name), " over " + l.line + " " + marketShort(l.market),
+        h("span", { class: "muted small" }, " · Kalshi " + Math.round(l.line + .5) + "+ · " + cents(l.yes_ask)));
+    })));
+    if (!d.ok) { body.appendChild(h("div", { class: "kx-msg bad" }, d.problem || "Kalshi can't price this parlay.")); return; }
+
+    body.appendChild(kpSteps(step));
+    body.appendChild(h("div", { class: "kp-cash" },
+      h("span", { class: "badge " + (live ? "kx-live" : "") }, live ? "LIVE" : "DEMO"),
+      h("span", null, "Parlay cash ", h("b", null, avail != null ? "$" + avail.toFixed(2) : "…")),
+      d.account && (d.account.positions || [])[0] ? h("span", { class: "muted" }, " · you hold " + (function (p) { var x = Number(p.position_fp); return x > 0 ? fmtNum(x, 0) + " YES" : fmtNum(-x, 0) + " NO"; })(d.account.positions[0])) : null));
+    if (kx.msg) body.appendChild(h("div", { class: "kx-msg " + kx.msg.kind }, kx.msg.text));
+
+    var t = h("section", { class: "kx-ticket kp-ticket" });
+    var ref = d.legs_ask_product;
+
+    if (step === 1) {
+      t.appendChild(h("div", { class: "kp-q" }, "How many contracts?"));
+      t.appendChild(h("p", { class: "small muted" }, "Each pays $1 if every leg goes over."));
+      var input = h("input", { type: "number", min: "1", max: "500", step: "1", value: String(n), class: "kp-count", "aria-label": "Contracts",
+        oninput: function (ev) { kx.form.count = ev.target.value; var est = $("kp-est"); if (est) est.textContent = kpEst(ev.target.value); } });
+      t.appendChild(h("div", { class: "kp-stepper" },
+        h("button", { type: "button", class: "btn", "aria-label": "One fewer", onclick: function () { kx.form.count = Math.max(1, n - 1); renderKalshi(); } }, "−"),
+        input,
+        h("button", { type: "button", class: "btn", "aria-label": "One more", onclick: function () { kx.form.count = Math.min(500, n + 1); renderKalshi(); } }, "+"),
+        [1, 5, 10, 25].map(function (k) { return h("button", { type: "button", class: "chip" + (n === k ? " on" : ""), onclick: function () { kx.form.count = k; renderKalshi(); } }, String(k)); })));
+      function kpEst(v) {
+        var c = Math.max(1, Math.floor(Number(v) || 1));
+        return ref ? "Rough cost ≈ $" + (ref * c).toFixed(2) + " (legs bought separately would be " + cents(ref) + " each). Pays $" + c + " if it hits." : "Pays $" + c + " if it hits.";
+      }
+      t.appendChild(h("p", { class: "small kp-est", id: "kp-est" }, kpEst(n)));
+      t.appendChild(h("button", { type: "button", class: "btn btn-primary kx-go", disabled: kx.busy, onclick: askQuotes }, kx.busy ? "Asking…" : "Get live price"));
+      t.appendChild(h("p", { class: "small muted" }, "Getting a price is free and isn't an order. Nothing is bought until you confirm."));
+    }
+
+    if (step === 2) {
+      var qs = (kx.quotes || []).filter(function (q) { return q.yes != null; }), best = qs[0];
+      var waited = kx.askedAt ? Math.round((Date.now() - kx.askedAt) / 1000) : 0;
+      if (!best) {
+        t.appendChild(h("div", { class: "kp-wait" }, h("span", { class: "spinner" }),
+          h("div", null, h("b", null, "Asking Kalshi's market makers for a price on " + n + " contract" + (n > 1 ? "s" : "") + "…"),
+            h("div", { class: "small muted" }, waited < 25 ? "Usually a few seconds." : "Nobody has priced this combo yet (" + waited + "s). Makers may be skipping it; you can keep waiting or stop."))));
+      } else {
+        var cost = best.yes * n, short = avail != null && cost > avail + 1e-9, edge = e.our_chance != null ? e.our_chance - best.yes : null;
+        t.appendChild(h("div", { class: "kp-best" },
+          h("div", { class: "kp-best-l" }, h("div", { class: "kp-big" }, cents(best.yes)), h("div", { class: "small muted" }, "per contract · " + centsOdds(best.yes))),
+          h("div", { class: "kp-best-r" },
+            h("div", null, "Total ", h("b", null, "$" + cost.toFixed(2)), " → pays ", h("b", null, "$" + n), " if all " + e.n_legs + " hit"),
+            h("div", { class: "small" }, "Price implies " + fmtPct(best.yes) + " · model " + fmtPct(e.our_chance) + " · ",
+              edge != null ? h("b", { class: edge >= 0 ? "pos" : "neg" }, (edge >= 0 ? "+" : "−") + Math.abs(Math.round(edge * 100)) + " pts " + (edge >= 0 ? "in your favor" : "against you")) : null),
+            ref ? h("div", { class: "small muted" }, "Legs bought separately: " + cents(ref)) : null)));
+        t.appendChild(h("button", { type: "button", class: "btn btn-primary kx-go", disabled: kx.busy || short,
+          onclick: function () { kx.pick = best; kx.confirm = true; kx.msg = null; renderKalshi(); } },
+          short ? "Not enough parlay cash ($" + cost.toFixed(2) + " needed)" : "Buy " + n + " YES for $" + cost.toFixed(2) + "…"));
+        if (qs.length > 1) t.appendChild(h("div", { class: "small muted kp-others" }, "Other makers: " + qs.slice(1, 5).map(function (q) { return cents(q.yes); }).join(", ") + " · the price refreshes every 3s"));
+        else t.appendChild(h("div", { class: "small muted kp-others" }, "The price refreshes every 3s while you look."));
+      }
+      if (kx.pollErr) t.appendChild(h("div", { class: "small muted" }, kx.pollErr));
+      t.appendChild(h("div", { class: "kp-row" },
+        h("button", { type: "button", class: "link-btn", onclick: function () { stopQuotes(); } }, "← Change size"),
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "link-btn danger", onclick: function () { stopQuotes(); } }, "Stop")));
+    }
+
+    if (step === 3) {
+      var p = kx.pick, c3 = p.yes * n;
+      t.appendChild(h("div", { class: "kx-confirm" + (live ? " live" : "") },
+        h("div", { class: "kp-q" }, "Confirm your parlay"),
+        h("div", { class: "kp-confirm-grid" },
+          h("span", null, "You buy"), h("b", null, n + " YES (all " + e.n_legs + " legs go over)"),
+          h("span", null, "Price"), h("b", null, cents(p.yes) + " each · " + centsOdds(p.yes)),
+          h("span", null, "You pay"), h("b", null, "$" + c3.toFixed(2)),
+          h("span", null, "If it hits"), h("b", { class: "pos" }, "$" + n.toFixed(2) + " back (+$" + (n - c3).toFixed(2) + ")"),
+          h("span", null, "If any leg misses"), h("b", { class: "neg" }, "$0 (−$" + c3.toFixed(2) + ")")),
+        h("div", { class: "kx-env" }, live ? "Real money · your live Kalshi account" : "Demo account (play money)"),
+        h("div", { class: "kx-confirm-btns" },
+          h("button", { type: "button", class: "btn", onclick: function () { kx.confirm = false; kx.pick = null; renderKalshi(); } }, "Back"),
+          h("button", { type: "button", class: "btn btn-primary", disabled: kx.busy, onclick: acceptQuote }, kx.busy ? "Sending…" : "Confirm buy · $" + c3.toFixed(2)))));
+    }
+
+    if (step === 4) {
+      var nf = kpNewFills();
+      var yesN = 0, noN = 0, spent = 0;
+      nf.forEach(function (f) { var c = Number(f.count) || 0; if (f.side === "yes" && f.action === "buy") { yesN += c; spent += c * (f.yes_price || 0); } else if (f.side === "no" && f.action === "buy") noN += c; });
+      if (yesN) {
+        t.appendChild(h("div", { class: "kp-result good" }, h("div", { class: "kp-big" }, "✓ Bought"),
+          h("div", null, h("b", null, fmtNum(yesN, 0) + " YES at " + cents(spent / yesN)), " · $" + spent.toFixed(2) + " paid · pays $" + fmtNum(yesN, 0) + " if every leg goes over"),
+          h("div", { class: "small muted" }, "Confirmed from your Kalshi fills. It settles on its own after the games.")));
+      } else if (noN) {
+        t.appendChild(h("div", { class: "kp-result bad" }, h("div", { class: "kp-big" }, "⚠ Filled as NO"),
+          h("div", null, "Kalshi filled " + fmtNum(noN, 0) + " NO, not YES. Something is wrong with the buy side; don't buy again until it's fixed.")));
+      } else if (kx.gaveUp) {
+        t.appendChild(h("div", { class: "kp-result" }, h("b", null, "No fill showed up yet"),
+          h("div", { class: "small" }, "The maker may have declined to confirm, which happens. Check Positions, or start over for a fresh price."),
+          h("button", { type: "button", class: "btn btn-sm", onclick: function () { kx.gaveUp = false; kpStartTimer(4000, 6); pollParlay(true); renderKalshi(); } }, "Check again")));
+      } else {
+        t.appendChild(h("div", { class: "kp-wait" }, h("span", { class: "spinner" }),
+          h("div", null, h("b", null, "Placing " + kx.bought.count + " YES at " + cents(kx.bought.price) + "…"),
+            h("div", { class: "small muted" }, "Kalshi gives the market maker a few seconds to confirm. Your fill appears here."))));
+      }
+      if (kx.pollErr) t.appendChild(h("div", { class: "small muted" }, kx.pollErr));
+      if (yesN || noN || kx.gaveUp) t.appendChild(h("button", { type: "button", class: "btn kx-go", onclick: kpReset }, "Buy more of this parlay"));
+    }
+    body.appendChild(t);
+    if (d.account) { var acct = kalshiAccount(d.account); acct.classList.add("kp-acct"); body.appendChild(h("details", { class: "kp-more", open: avail != null && avail < 1 ? "" : null }, h("summary", null, avail != null && avail < 1 ? "Move cash into the parlay pot" : "Account details"), acct)); }
+  }
+
+  function loadKalshi() {
+    if (kx.mode === "parlay") return kx.rfq ? pollParlay() : refreshParlay();
+    var l = kx.leg, token = drawerToken;
+    var q = { date: l.slate_date, market: l.market, line: l.line, player_name: l.player_name, team: l.team_abbr || "", opp: l.opp_abbr || "" };
+    api("/api/kalshi/market?" + new URLSearchParams(q).toString()).then(function (d) {
+      if (token !== drawerToken) return;
+      kx.data = d; kx.err = null;
+      if (kx.form.price == null && d.book) {
+        var best = kx.form.action === "buy" ? d.book.asks[0] : d.book.bids[0];
+        kx.form.price = best ? Math.round(best.price * 100) : 50;
+      }
+      var ae = document.activeElement;
+      if (ae && /INPUT|SELECT/.test(ae.tagName) && $("drawer-body").contains(ae)) return;   // don't yank the field you're typing in
+      renderKalshi();
+    }).catch(function (err) { if (token === drawerToken) { kx.err = err.message; renderKalshi(); } });
+  }
+  function kalshiBook(book) {
+    function side(rows, cls, label, act) {
+      return h("div", { class: "kx-side " + cls },
+        h("div", { class: "kx-side-h" }, label),
+        rows.length ? rows.map(function (r) {
+          return h("button", { type: "button", class: "kx-lvl", title: "Use this price",
+            onclick: function () { kx.form.action = act; kx.form.price = Math.round(r.price * 100); kx.confirm = false; renderKalshi(); } },
+            h("span", { class: "kx-p" }, cents(r.price)), h("span", { class: "kx-o muted" }, centsOdds(r.price)),
+            h("span", { class: "kx-q" }, fmtNum(r.size, 0)));
+        }) : h("div", { class: "muted small kx-empty" }, "No orders"));
+    }
+    return h("div", { class: "kx-book" },
+      side(book.asks, "ask", "Sellers · you buy here", "buy"),
+      side(book.bids, "bid", "Buyers · you sell here", "sell"));
+  }
+  function kalshiAccount(a) {
+    var pos = (a.positions || [])[0], orders = a.orders || [];
+    var held = pos ? Number(pos.position_fp) : 0, avail = Number(a.available), total = Number(a.balance);
+    var split = a.shard != null && Math.abs(avail - total) >= 0.01;
+    return h("section", { class: "kx-acct" },
+      h("div", { class: "kx-row" }, h("span", null, "Cash you can use on this market"), h("b", { class: avail < 1 ? "neg" : "" }, "$" + avail.toFixed(2))),
+      split ? h("div", { class: "kx-row muted small" }, h("span", null, "Total Kalshi cash"), h("span", null, "$" + total.toFixed(2))) : null,
+      split && avail < total ? kalshiMove(a) : null,
+      h("div", { class: "kx-row" }, h("span", null, "Your position in this market"),
+        h("b", null, held ? (held > 0 ? fmtNum(held, 0) + " YES" : fmtNum(-held, 0) + " NO") + " · cost $" + Number(pos.market_exposure_dollars || 0).toFixed(2) : "Nothing")),
+      orders.length ? h("div", { class: "kx-orders" }, h("div", { class: "kx-side-h" }, "Your resting orders"), orders.map(function (o) {
+        var buy = (o.book_side || o.action || "").indexOf("bid") >= 0 || o.action === "buy";
+        return h("div", { class: "kx-row" },
+          h("span", null, (buy ? "Buy " : "Sell ") + fmtNum(Number(o.remaining_count_fp || 0), 0) + " @ " + cents(o.yes_price_dollars)),
+          h("button", { type: "button", class: "link-btn danger", disabled: kx.busy, onclick: function () { cancelKalshi(o); } }, "Cancel"));
+      })) : null);
+  }
+  // Move your own cash from your fullest other pot into the pot this market trades in.
+  function kalshiMove(a) {
+    var pots = a.pots || {}, src = null;
+    Object.keys(pots).forEach(function (k) { if (Number(k) !== a.shard && (src == null || pots[k] > pots[src])) src = k; });
+    if (src == null || pots[src] < 0.01) return null;
+    var have = Math.floor(pots[src] * 100) / 100;
+    if (!kx.move) kx.move = { amount: Math.min(have, 25), confirm: false };
+    var mv = kx.move, amt = Math.round(Math.min(have, Math.max(0, Number(mv.amount) || 0)) * 100) / 100;
+    var box = h("div", { class: "kx-move" },
+      h("div", { class: "small" }, "Kalshi keeps cash in separate pots, and an order can only use the pot its market trades in. " +
+        (kx.mode === "parlay" ? "Parlays trade in " : "NBA props trade in "),
+        h("b", null, "pot " + a.shard + (kx.mode === "parlay" ? "" : " (Sports)")), "; $" + have.toFixed(2) + " of your cash is in pot " + src + "."));
+    if (!mv.confirm) {
+      box.appendChild(h("div", { class: "kx-move-row" },
+        h("span", null, "Move $"),
+        h("input", { type: "number", min: "1", max: String(have), step: "1", value: String(amt), "aria-label": "Amount to move",
+          oninput: function (ev) { mv.amount = ev.target.value; }, onchange: function () { renderKalshi(); } }),
+        h("span", { class: "muted small" }, "pot " + src + " → pot " + a.shard),
+        h("button", { type: "button", class: "link-btn", onclick: function () { mv.amount = have; renderKalshi(); } }, "All"),
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "btn btn-sm", disabled: kx.busy || amt < 0.01,
+          onclick: function () { mv.amount = amt; mv.confirm = true; renderKalshi(); } }, "Move cash")));
+    } else {
+      box.appendChild(h("div", { class: "kx-confirm" + (a.env === "prod" ? " live" : "") },
+        h("b", null, "Move $" + amt.toFixed(2) + " from pot " + src + " to pot " + a.shard),
+        h("div", null, "Stays in your Kalshi account; you can move it back the same way or on Kalshi under Account → Exchange indexes."),
+        h("div", { class: "kx-env" }, a.env === "prod" ? "Your live Kalshi account" : "Demo account (play money)"),
+        h("div", { class: "kx-confirm-btns" },
+          h("button", { type: "button", class: "btn", onclick: function () { mv.confirm = false; renderKalshi(); } }, "Back"),
+          h("button", { type: "button", class: "btn btn-primary", disabled: kx.busy, onclick: function () { moveKalshi(amt, Number(src), a.shard); } },
+            kx.busy ? "Moving…" : "Confirm move"))));
+    }
+    return box;
+  }
+  function moveKalshi(amount, from, to) {
+    kx.busy = true; renderKalshi();
+    api("/api/kalshi/move", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { amount: amount, from_shard: from, to_shard: to } })
+      .then(function () { kx.msg = { kind: "good", text: "Moved $" + amount.toFixed(2) + " to pot " + to + ". Kalshi can take a few seconds to show it." }; kx.move = null; })
+      .catch(function (err) {
+        var t = err.message;
+        if (/scope|permission|forbidden|unauthori/i.test(t)) t += " Your API key may not be allowed to move cash; on Kalshi, give the key transfer permission or move it under Account → Exchange indexes.";
+        kx.msg = { kind: "bad", text: t }; if (kx.move) kx.move.confirm = false;
+      })
+      .then(function () { kx.busy = false; renderKalshi(); loadKalshi(); setTimeout(loadKalshi, 4000); });
+  }
+
+  function kalshiTicket(d) {
+    var f = kx.form, live = d.env === "prod";
+    var price = Math.min(99, Math.max(1, Math.round(Number(f.price) || 50))), count = Math.max(1, Math.floor(Number(f.count) || 1));
+    var cost = count * price / 100, win = count * (100 - price) / 100;
+    var avail = d.account ? Number(d.account.available) : null, short = f.action === "buy" && avail != null && cost > avail + 1e-9;
+    function set(k, v) { f[k] = v; kx.confirm = false; renderKalshi(); }
+    var form = h("section", { class: "kx-ticket" },
+      h("div", { class: "seg kx-seg" }, [["buy", "Buy YES (over)"], ["sell", "Sell YES"]].map(function (o) {
+        return h("button", { type: "button", class: "seg-btn", "aria-selected": String(f.action === o[0]), onclick: function () { set("action", o[0]); } }, o[1]);
+      })),
+      h("div", { class: "kx-fields" },
+        h("label", null, h("span", null, "Contracts"), h("input", { type: "number", min: "1", max: "500", step: "1", value: String(count),
+          oninput: function (ev) { f.count = ev.target.value; kx.confirm = false; } , onchange: function () { renderKalshi(); } })),
+        h("label", null, h("span", null, "Limit price (¢)"), h("input", { type: "number", min: "1", max: "99", step: "1", value: String(price),
+          oninput: function (ev) { f.price = ev.target.value; kx.confirm = false; }, onchange: function () { renderKalshi(); } })),
+        h("label", null, h("span", null, "If not filled"), h("select", { onchange: function (ev) { set("tif", ev.target.value); } },
+          h("option", { value: "good_till_canceled", selected: f.tif === "good_till_canceled" ? "" : null }, "Rest on the book"),
+          h("option", { value: "immediate_or_cancel", selected: f.tif === "immediate_or_cancel" ? "" : null }, "Cancel the rest")))),
+      h("p", { class: "small muted" }, f.action === "buy"
+        ? "Costs up to $" + cost.toFixed(2) + " · pays $" + count.toFixed(0) + " if he goes over (profit $" + win.toFixed(2) + ", before fees) · " + centsOdds(price / 100)
+        : "Sells up to " + count + " YES you hold at " + price + "¢ or better · brings in up to $" + cost.toFixed(2)));
+    if (!kx.confirm) {
+      if (short) form.appendChild(h("p", { class: "small neg" }, "This costs $" + cost.toFixed(2) + " but only $" + avail.toFixed(2) +
+        " is in the pot this market uses. Move cash above first, or lower the size."));
+      form.appendChild(h("button", { type: "button", class: "btn btn-primary kx-go", disabled: kx.busy || short,
+        onclick: function () { f.count = count; f.price = price; kx.confirm = true; renderKalshi(); } }, "Review order"));
+    } else {
+      form.appendChild(h("div", { class: "kx-confirm" + (live ? " live" : "") },
+        h("b", null, (f.action === "buy" ? "Buy " : "Sell ") + count + " YES at " + price + "¢"),
+        h("div", null, (f.action === "buy" ? "Max cost $" + cost.toFixed(2) : "Up to $" + cost.toFixed(2) + " back") + " · " +
+          (f.tif === "good_till_canceled" ? "rests until filled or canceled" : "anything not filled now is canceled")),
+        h("div", { class: "kx-env" }, live ? "Real money: your live Kalshi account" : "Demo account (play money)"),
+        h("div", { class: "kx-confirm-btns" },
+          h("button", { type: "button", class: "btn", onclick: function () { kx.confirm = false; renderKalshi(); } }, "Back"),
+          h("button", { type: "button", class: "btn btn-primary", disabled: kx.busy, onclick: placeKalshi }, kx.busy ? "Sending…" : "Place order"))));
+    }
+    return form;
+  }
+  function renderKalshi() {
+    if ($("drawer").hidden || !(kx.leg || kx.mode === "parlay")) return;
+    var body = $("drawer-body"), keep = body.scrollTop;
+    clear(body);
+    if (kx.mode === "parlay") { renderKalshiParlay(body); body.scrollTop = keep; return; }
+    var d = kx.data;
+    if (kx.err && !d) { body.appendChild(h("div", { class: "empty error" }, h("strong", null, "Couldn't reach Kalshi"), kx.err)); return; }
+    if (!d) { body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Finding this market on Kalshi…")); return; }
+    if (!d.market) {
+      body.appendChild(h("div", { class: "empty" }, h("strong", null, "Kalshi has no open market for this"),
+        "Kalshi lists " + marketName(kx.leg.market).toLowerCase() + " as N+ ladders; there's no open “" + Math.round(kx.leg.line + .5) +
+        "+” market for " + kx.leg.player_name + " on " + fmtGameDate(kx.leg.slate_date) + ". It may have closed or settled."));
+      return;
+    }
+    var m = d.market;
+    body.appendChild(h("div", { class: "kx-head" },
+      h("span", { class: "badge " + (d.env === "prod" ? "kx-live" : "") }, d.connected ? (d.env === "prod" ? "LIVE account" : "DEMO account") : "Order book only"),
+      h("span", { class: "muted small" }, m.ticker), h("span", { class: "spacer" }),
+      h("span", { class: "muted small" }, "Bid " + cents(m.yes_bid) + " · Ask " + cents(m.yes_ask) + " · updates every 5s")));
+    if (kx.msg) body.appendChild(h("div", { class: "kx-msg " + kx.msg.kind }, kx.msg.text));
+    body.appendChild(kalshiBook(d.book || { bids: [], asks: [] }));
+    if (d.account) body.appendChild(kalshiAccount(d.account));
+    if (d.account_error) body.appendChild(h("div", { class: "kx-msg bad" }, d.account_error));
+    if (d.connected && !d.account_error) body.appendChild(kalshiTicket(d));
+    else if (d.problem) body.appendChild(h("div", { class: "kx-msg" }, d.problem));
+    body.scrollTop = keep;
+  }
+  function placeKalshi() {
+    var f = kx.form, m = kx.data.market;
+    kx.busy = true; renderKalshi();
+    api("/api/kalshi/order", { method: "POST", headers: { "X-Signals-Trade": "1" },
+      body: { ticker: m.ticker, action: f.action, count: Number(f.count), price: Number(f.price) / 100, tif: f.tif } }).then(function (r) {
+      var filled = Number(r.fill_count || 0), rest = Number(r.remaining_count || 0);
+      kx.msg = { kind: "good", text: "Order sent. Filled " + fmtNum(filled, 0) + (rest ? ", " + fmtNum(rest, 0) + " resting" : "") +
+        (r.average_fill_price ? " at avg " + cents(r.average_fill_price) : "") + "." };
+    }).catch(function (err) {
+      var t = err.message;
+      if (/insufficient/i.test(t)) t += " Kalshi only lets an order use the cash in its market's pot (pot " + m.exchange_index +
+        " for NBA props). Move money there under Account → Exchange indexes on kalshi.com.";
+      kx.msg = { kind: "bad", text: t };
+    }).then(function () { kx.busy = false; kx.confirm = false; renderKalshi(); loadKalshi(); });
+  }
+  function cancelKalshi(o) {
+    kx.busy = true; renderKalshi();
+    api("/api/kalshi/order/" + encodeURIComponent(o.order_id) + "?ticker=" + encodeURIComponent(kx.data.market.ticker),
+      { method: "DELETE", headers: { "X-Signals-Trade": "1" } }).then(function () { kx.msg = { kind: "good", text: "Order canceled." }; })
+      .catch(function (err) { kx.msg = { kind: "bad", text: err.message }; })
+      .then(function () { kx.busy = false; renderKalshi(); loadKalshi(); });
+  }
+
   function boardResults() {
     loadBoard(false);
     if (!board.liveTimer) pollLive();
@@ -1150,9 +1628,15 @@
 
     wrap.appendChild(h("h4", { class: "rs-h" }, "All positions"));
     wrap.appendChild(h("div", { class: "bd-list" }, d.entries.map(function (e) {
-      return h("article", { class: "bd-entry " + (e.result || "wait"), id: "pos-" + e.id },
+      var single = e.kind !== "parlay" && e.legs[0];
+      return h("article", { class: "bd-entry " + (e.result || "wait") + (single ? " clickable" : ""), id: "pos-" + e.id,
+          title: single ? "Click for the full analysis" : null,
+          onclick: single ? function (ev) { if (!ev.target.closest("button, a")) openPosition(e, e.legs[0]); } : null },
         h("div", { class: "bd-head" },
-          h("div", { class: "bd-title" }, h("strong", null, e.kind === "parlay" ? e.name : (e.legs[0] ? e.legs[0].player_name : e.name)),
+          h("div", { class: "bd-title" }, e.kind !== "parlay" && e.legs[0]
+              ? h("button", { type: "button", class: "bd-open", title: "Open the analysis", onclick: function () { openPosition(e, e.legs[0]); } },
+                  h("strong", null, e.legs[0].player_name), h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " ›"))
+              : h("strong", null, e.name),
             h("span", { class: "muted small" }, " " + fmtGameDate(e.slate_date) + (e.kind === "parlay" ? " · " + e.n_legs + " legs" : ""))),
           entryStatus(e)),
         h("div", { class: "bd-nums small" },
@@ -1161,16 +1645,32 @@
           e.result === "hit" ? h("span", { class: "pos" }, "+" + (dec(e.american_odds) - 1).toFixed(2) + "u")
             : e.result === "miss" ? h("span", { class: "neg" }, "−1.00u") : null,
           h("span", { class: "spacer" }),
+          e.kind === "parlay" && e.result == null ? h("button", { type: "button", class: "kx-btn kx-btn-parlay", title: "Get Kalshi quotes on this parlay and buy it",
+            onclick: function (ev) { ev.stopPropagation(); openKalshiParlay(e); } }, "Kalshi parlay") : null,
           !e.locked && e.result == null ? h("button", { type: "button", class: "link-btn danger", disabled: !!board.busy["rm" + e.id],
             onclick: function () { removeFromBoard(e.id); } }, "Remove") : null),
-        h("div", { class: "bd-legs" }, e.legs.map(function (l) {
-          return h("div", { class: "bd-leg" + (l.result === "void" ? " void" : "") },
-            h("span", { class: "bd-leg-name" }, e.kind === "parlay" ? l.player_name : "", e.kind === "parlay" ? " " : "",
+        h("div", { class: "bd-legs" }, e.legs.map(function (l, i) {
+          return h("div", { class: "bd-leg clickable" + (l.result === "void" ? " void" : ""),
+              onclick: function (ev) { if (!ev.target.closest("button, a")) { ev.stopPropagation(); openPosition(e, l); } } },
+            h("button", { type: "button", class: "bd-leg-name bd-open", title: "Open the analysis", onclick: function () { openPosition(e, l); } },
+              e.kind === "parlay" ? h("strong", null, l.player_name + " ") : null,
               "O " + l.line + " " + marketShort(l.market), h("span", { class: "muted small" }, " " + l.team_abbr + " v " + l.opp_abbr +
-                " · " + (l.estimated ? "est. " : "") + fmtOdds(l.over_odds) + " · model " + fmtPct(l.our_chance))),
-            liveCell(e, l));
-        })));
+                " · " + (l.estimated ? "est. " : "") + fmtOdds(l.over_odds) + " · model " + fmtPct(l.our_chance)),
+              h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " See analysis ›")),
+            l.market && l.result == null ? h("button", { type: "button", class: "kx-btn", title: "Kalshi order book and order ticket",
+              onclick: function (ev) { ev.stopPropagation(); openKalshi(e, l); } }, "Kalshi") : null,
+            liveCell(e, l),
+            holdFor(e, l, i) ? holdingStrip(holdFor(e, l, i)) : null);
+        })),
+        parlayHold(e) ? h("div", { class: "kh-parlay" }, h("div", { class: "kh-ph" }, "Your Kalshi parlay"), holdingStrip(parlayHold(e))) : null);
     })));
+    var others = (board.hold && board.hold.other) || [];
+    if (others.length) wrap.appendChild(h("section", { class: "kh-others" },
+      h("div", { class: "sec-head" }, h("h3", null, "Also on your Kalshi account"), h("span", { class: "muted small" }, " · held, but not one of the positions above")),
+      others.map(function (o) {
+        return h("div", { class: "kh-other" }, h("div", { class: "kh-ot" }, o.parlay ? h("span", { class: "badge" }, "Parlay") : null, " " + (o.title || o.ticker)),
+          holdingStrip(o));
+      })));
     wrap.appendChild(h("details", { class: "rs-how" }, h("summary", null, "How positions are scored"),
       h("p", null, "Each pick or parlay is frozen when you add it: the line, DraftKings' price, our chance and the book's chance with DK's cut taken out. " +
         "You can remove it until its game tips; after that it stays on the record."),
@@ -1396,6 +1896,7 @@
       strip,
       h("div", { class: "leg-facts" }, tierBadge(t),
         opts.proven ? h("span", { class: "badge proven", title: PROVEN_HELP }, "✓ Validated") : null,
+        fitBadge(e),
         e && e.small_sample ? h("span", { class: "badge warn", title: "Only a few past games behind this" }, "small sample") : null,
         h("span", null, facts.join(" · "))));
   }
@@ -1511,6 +2012,7 @@
   ];
   var SINGLES_SORTS = [
     { key: "edge", name: "Largest edge", val: function (p) { return (p.edge || {}).edge_pts || 0; } },
+    { key: "fit", name: "Best signal fit", val: function (p) { var r = (effLeg(p).edge || {}).fit_r; return r == null ? -2 : r; } },
     { key: "chance", name: "Highest probability", val: function (p) { return (p.edge || {}).our_chance || 0; } },
     { key: "roi", name: "Expected return", val: function (p) { return p.expected_roi || 0; } },
     { key: "proof", name: "Widest signal gap", val: function (p) { return (p.edge || {}).matchup_diff_pct || 0; } },
@@ -1606,6 +2108,8 @@
         chip("Validated only", state.provenOnly, function () { state.provenOnly = !state.provenOnly; render(); }, { title: PROVEN_HELP }),
         chip("Similar 85%+", state.simLineOnly, function () { state.simLineOnly = !state.simLineOnly; render(); },
           { title: "Only picks that cleared tonight's exact line in 85% or more of his similar games this season" }),
+        chip("Fit .30+", state.fitOnly, function () { state.fitOnly = !state.fitOnly; render(); },
+          { title: "Only picks where his games this season follow the signal: fit r of 0.30 or more (the line in See the fit)" }),
         chip("Last 20 65%+", state.l20Only, function () { state.l20Only = !state.l20Only; render(); },
           { title: "Only picks he's gone over in 13 or more of his last 20 games (65%+)" }),
         h("div", { class: "view-toggle", role: "group", "aria-label": "Layout" },
@@ -1619,7 +2123,7 @@
       box.appendChild(h("div", { class: "empty" }, h("strong", null, "No validated signals tonight"), "Turn off Validated only to see the full sheet."));
       return box;
     }
-    var list = base.filter(function (l) { return (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)); });
+    var list = base.filter(function (l) { return (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)) && (!state.fitOnly || fitOk(l)); });
     list = list.slice().sort(function (a, b) { return sort.val(b) - sort.val(a); });   // base line: rows don't jump while you step
     if (state.singlesView === "table") {
       box.appendChild(h("div", { class: "sig-table", role: "table", "aria-label": "Signals" },
@@ -1677,6 +2181,19 @@
   }
   function simLineOk(l) { var e = effLeg(l).edge || {}; return e.sim_line_n > 0 && e.sim_line_rate >= SIM_LINE_MIN; }
   var L20_MIN = 0.65;
+  var FIT_MIN = 0.30;
+  function fitOk(l) { var r = (effLeg(l).edge || {}).fit_r; return r != null && r >= FIT_MIN; }
+  function fitBadge(e) {
+    if (e && e.fit_r == null && e.fit_few != null)
+      return h("span", { class: "badge fit-badge fit-none", title: "Only " + e.fit_few + " games like tonight this season; a fit needs 8+ to count" },
+        "fit · " + e.fit_few + " games");
+    if (!e || e.fit_r == null) return null;
+    var r = e.fit_r, a = Math.abs(r);
+    var cls = r >= .5 ? "fit-strong" : r >= .3 ? "fit-good" : r >= .1 ? "fit-weak" : "fit-none";
+    var word = r < 0 && a >= .1 ? "wrong way" : a < .1 ? "no fit" : a < .3 ? "weak fit" : a < .5 ? "good fit" : "strong fit";
+    return h("span", { class: "badge fit-badge " + cls, title: "How closely his " + (e.fit_n || "") + " games this season follow this signal (r from −1 to 1; the fit line in See the fit)" },
+      "r " + (r < 0 ? "−" : "") + a.toFixed(2).replace(/^0/, "") + " · " + word);
+  }
   function l20Ok(l) { var e = effLeg(l).edge || {}; return e.n20 > 0 && e.hits20 / e.n20 >= L20_MIN; }
 
   function sigHeader(cur) {
@@ -1733,35 +2250,63 @@
     return row;
   }
 
+  // In "Hit my targets" the controls edit a draft; nothing rebuilds until you press Build.
+  function tv(k) { return state.mode === "targets" && state.draft && k in state.draft ? state.draft[k] : state[k]; }
+  function setT(k, v) {
+    if (state.mode !== "targets") state[k] = v;
+    else { state.draft = state.draft || {}; state.draft[k] = v; }
+    render();
+  }
+  function draftDirty() {
+    return !!state.draft && Object.keys(state.draft).some(function (k) { return state.draft[k] !== state[k]; });
+  }
+  function applyDraft() { if (state.draft) Object.assign(state, state.draft); state.draft = null; render(); }
+
   function parlaysTab(r) {
     var box = h("div");
     var goal = GOALS.filter(function (g) { return g.key === state.mode; })[0] || GOALS[0];
+    var tgt = state.mode === "targets";
     box.appendChild(h("div", { class: "chips", role: "group", "aria-label": "Parlay style" },
-      GOALS.map(function (g) { return chip(g.name, state.mode === g.key, function () { state.mode = g.key; render(); }); })));
+      GOALS.map(function (g) { return chip(g.name, state.mode === g.key, function () { state.mode = g.key; state.draft = null; render(); }); })));
     box.appendChild(h("p", { class: "muted small goal-help" }, goal.help));
+    var legsV = tv("legs"), oddsV = tv("targetOdds"), l10V = tv("l10"), sameV = tv("sameGame");
     var grid = h("div", { class: "stepper-grid" },
-      stepper("Legs", [String(state.legs), h("small", null, " legs")],
-        function () { state.legs = Math.max(2, state.legs - 1); render(); },
-        function () { state.legs = Math.min(6, state.legs + 1); render(); },
-        state.legs > 2, state.legs < 6, "legs"));
-    if (state.mode === "targets") {
-      grid.appendChild(stepper("Target odds", fmtOdds(state.targetOdds),
-        function () { state.targetOdds = Math.max(100, state.targetOdds - 50); render(); },
-        function () { state.targetOdds = Math.min(10000, state.targetOdds + 50); render(); },
-        state.targetOdds > 100, state.targetOdds < 10000, "target odds"));
-      grid.appendChild(stepper("Hit rate · last 10", [String(state.l10), h("small", null, " / 10")],
-        function () { state.l10 = Math.max(0, state.l10 - 1); render(); },
-        function () { state.l10 = Math.min(10, state.l10 + 1); render(); },
-        state.l10 > 0, state.l10 < 10, "last 10 hit target"));
+      stepper("Legs", [String(legsV), h("small", null, " legs")],
+        function () { setT("legs", Math.max(2, legsV - 1)); },
+        function () { setT("legs", Math.min(6, legsV + 1)); },
+        legsV > 2, legsV < 6, "legs"));
+    if (tgt) {
+      grid.appendChild(stepper("Target odds", fmtOdds(oddsV),
+        function () { setT("targetOdds", Math.max(100, oddsV - 50)); },
+        function () { setT("targetOdds", Math.min(10000, oddsV + 50)); },
+        oddsV > 100, oddsV < 10000, "target odds"));
+      grid.appendChild(stepper("Hit rate · last 10", [String(l10V), h("small", null, " / 10")],
+        function () { setT("l10", Math.max(0, l10V - 1)); },
+        function () { setT("l10", Math.min(10, l10V + 1)); },
+        l10V > 0, l10V < 10, "last 10 hit target"));
     }
     grid.appendChild(h("div", { class: "stepper" }, h("div", { class: "stepper-label" }, "Games"),
       h("div", { class: "chips chips-sm" },
-        chip("Any", !state.sameGame, function () { state.sameGame = false; render(); }),
-        chip("Same game", state.sameGame, function () { state.sameGame = true; render(); }))));
+        chip("Any", !sameV, function () { setT("sameGame", false); }),
+        chip("Same game", sameV, function () { setT("sameGame", true); }))));
     box.appendChild(grid);
-    if (state.mode === "targets") box.appendChild(h("div", { class: "chips chips-sm" }, ODDS_PICKS.map(function (o) {
-      return chip(fmtOdds(o), state.targetOdds === o, function () { state.targetOdds = o; render(); });
-    })));
+    if (tgt) {
+      box.appendChild(h("div", { class: "chips chips-sm" }, ODDS_PICKS.map(function (o) {
+        return chip(fmtOdds(o), oddsV === o, function () { setT("targetOdds", o); });
+      })));
+      var posV = tv("positionsOnly"), dirty = draftDirty();
+      box.appendChild(h("div", { class: "tgt-build" + (dirty ? " dirty" : "") },
+        h("label", { class: "tgt-pos" }, h("input", { type: "checkbox", checked: posV ? "" : null,
+            onchange: function (ev) { setT("positionsOnly", ev.target.checked); } }),
+          h("span", null, h("b", null, "Use only today's positions"), h("small", { class: "muted" }, " · parlays built from picks already on your Positions tab"))),
+        h("span", { class: "spacer" }),
+        dirty ? h("span", { class: "small tgt-note" }, "Targets changed") : null,
+        dirty ? h("button", { type: "button", class: "link-btn", onclick: function () { state.draft = null; render(); } }, "Undo") : null,
+        h("button", { type: "button", class: "btn " + (dirty ? "btn-primary" : ""), disabled: state.building || !dirty, onclick: applyDraft },
+          state.building ? "Building…" : "Build parlays")));
+      if (state.positionsOnly && r.positions_only && r.n_positions != null)
+        box.appendChild(h("p", { class: "muted small" }, "Built from your " + r.n_positions + " position leg" + (r.n_positions === 1 ? "" : "s") + " on this slate."));
+    }
     var ps = r.parlays || [];
     if (!ps.length) {
       box.appendChild(h("div", { class: "empty" }, h("strong", null, r.message || "No parlays found."), "Try another style, fewer legs, or more games."));
@@ -2084,12 +2629,12 @@
     body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Pulling the evidence, the record and the price…"));
     $("drawer-close").focus();
 
-    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch].join("|");
+    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch, leg.slate_date || state.date || state.slateDate || ""].join("|");
     var token = ++drawerToken;
     var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
     if (leg.over_odds != null) q.odds = leg.over_odds;
     else if (leg.edge && leg.edge.est_odds != null) q.odds = leg.edge.est_odds;
-    if (state.date || state.slateDate) q.date = state.date || state.slateDate;
+    if (leg.slate_date || state.date || state.slateDate) q.date = leg.slate_date || state.date || state.slateDate;
     var p = legCache[key] ? Promise.resolve(legCache[key]) : api("/api/leg?" + new URLSearchParams(q).toString());
     p.then(function (data) {
       legCache[key] = data;
@@ -2105,6 +2650,9 @@
 
   function closeDrawer() {
     if ($("drawer").hidden) return;
+    if (kx.timer) { clearInterval(kx.timer); kx.timer = null; }
+    if (kx.mode === "parlay" && kx.rfq && !kx.accepted) stopQuotes(true);
+    kx.mode = null;
     drawerToken++;
     $("drawer").hidden = true;
     $("drawer-backdrop").hidden = true;
@@ -2143,6 +2691,9 @@
     var body = clear($("drawer-body"));
     body.appendChild(heroSection(leg, d));
     body.appendChild(whySection(d));
+    body.appendChild(plotSection(d));
+    body.appendChild(sidesSection(d));
+    body.appendChild(defenseSection(d));
     body.appendChild(stepsSection(d));
     body.appendChild(splitsSection(d));
     body.appendChild(gameLogSection(leg, d));
@@ -2400,6 +2951,200 @@
     return sec;
   }
 
+  // --- the defense: what tonight's opponent gives up in this stat
+  function defenseSection(d) {
+    var df = d.defense, stat = d.stat_name || "this stat";
+    var sec = h("section", { class: "d-section def-sec" }, secHead("", "The defense", df ? df.opp + " · " + stat + " allowed" : null));
+    if (!df) { sec.appendChild(h("div", { class: "empty" }, "No defense numbers for tonight's opponent yet.")); return sec; }
+    function rankTxt(r, n) {
+      if (r == null) return "";
+      var soft = r <= Math.round(n / 3), tough = r > n - Math.round(n / 3);
+      return h("span", { class: "def-rank " + (soft ? "soft" : tough ? "tough" : "mid") },
+        ordinal(r) + "-most of " + n + (soft ? " · gives it up" : tough ? " · stingy" : ""));
+    }
+    var vs = df.vs_avg_pct;
+    var cards = [
+      h("div", { class: "def-card" }, h("div", { class: "def-k" }, "Per game, whole team"),
+        h("div", { class: "def-v" }, fmtNum(df.allowed, 1)),
+        h("div", { class: "def-s" }, "League avg " + fmtNum(df.league_avg, 1) + (vs != null ? " (" + (vs >= 0 ? "+" : "") + Math.round(vs * 100) + "%)" : "")),
+        rankTxt(df.rank, df.teams))
+    ];
+    if (df.pos) cards.push(h("div", { class: "def-card" }, h("div", { class: "def-k" }, "Per game, to " + df.pos),
+      h("div", { class: "def-v" }, fmtNum(df.pos_allowed, 1)),
+      h("div", { class: "def-s" }, "League avg " + fmtNum(df.pos_league_avg, 1)),
+      rankTxt(df.pos_rank, df.teams)));
+    if (df.last10 != null) cards.push(h("div", { class: "def-card" }, h("div", { class: "def-k" }, "Last 10 games"),
+      h("div", { class: "def-v" }, fmtNum(df.last10, 1)),
+      h("div", { class: "def-s" }, df.last10 > df.allowed ? "giving up more lately" : df.last10 < df.allowed ? "tightening up lately" : "same as season")));
+    sec.appendChild(h("div", { class: "def-grid" }, cards));
+    if (df.beat_rate != null) {
+      var diff = Math.round((df.beat_rate - df.beat_league) * 100);
+      sec.appendChild(h("p", { class: "def-line" }, "Players who face " + df.opp + " beat their own season average in " + stat + " ",
+        h("strong", null, fmtPct(df.beat_rate)), " of the time (" + df.beat_n + " player-games), vs " + fmtPct(df.beat_league) + " against everyone",
+        diff ? h("span", { class: diff > 0 ? "def-good" : "def-bad" }, " · " + (diff > 0 ? "+" : "") + diff + " pts") : null, "."));
+    }
+    return sec;
+  }
+
+  // --- the plot behind each signal: his games vs how soft that defense was, with the fit line
+  var plotPick = {};
+  function plotSection(d) {
+    var plots = d.plots || [];
+    var sec = h("section", { class: "d-section plot-sec" }, secHead("", "See the fit", plots.length ? (plots.length + " signal" + (plots.length > 1 ? "s" : "")) : null));
+    if (!plots.length) { sec.appendChild(h("div", { class: "empty" }, "No signal has enough games to plot for this stat.")); return sec; }
+    var id = d.player_id + ":" + d.market;
+    var cur = plots.filter(function (p) { return p.key === plotPick[id]; })[0] || plots[0];
+    var box = h("div", { class: "plot-box" });
+    function draw() {
+      clear(box);
+      box.appendChild(cur.kind === "binary" ? binaryPlot(cur, d) : scatterPlot(cur, d));
+    }
+    if (plots.length > 1) sec.appendChild(h("div", { class: "plot-pills", role: "tablist" }, plots.map(function (p) {
+      return h("button", { type: "button", role: "tab", class: "plot-pill " + p.side + (p === cur ? " on" : ""), "aria-selected": String(p === cur),
+        onclick: function (ev) {
+          plotPick[id] = p.key; cur = p;
+          ev.currentTarget.parentNode.querySelectorAll(".plot-pill").forEach(function (b) { b.classList.remove("on"); b.setAttribute("aria-selected", "false"); });
+          ev.currentTarget.classList.add("on"); ev.currentTarget.setAttribute("aria-selected", "true");
+          draw();
+        } }, h("span", { class: "pp-mark" }, p.side === "against" ? "−" : "+"), p.label + (p.lead ? " · this pick" : ""));
+    })));
+    sec.appendChild(box);
+    draw();
+    return sec;
+  }
+  function plotScale(v) { var m = Math.max(1, v); var step = m <= 6 ? 1 : m <= 15 ? 3 : m <= 30 ? 5 : 10; return { max: Math.ceil(m / step) * step, step: step }; }
+  function fitWords(r) { var a = Math.abs(r); return a < .1 ? "no real" : a < .3 ? "a weak" : a < .5 ? "a moderate" : "a strong"; }
+  function scatterPlot(p, d) {
+    var W = 600, H = 290, L = 42, R = 16, T = 16, B = 44, iw = W - L - R, ih = H - T - B;
+    var stat = d.stat_name || "stat", line = p.line;
+    var ys = p.points.map(function (q) { return q.y; });
+    var ym = plotScale(Math.max.apply(null, ys.concat([line || 0, p.tonight_fit || 0])) * 1.08);
+    function X(v) { return L + v * iw; } function Y(v) { return T + ih - (v / ym.max) * ih; }
+    var g = s("svg", { viewBox: "0 0 " + W + " " + H, class: "plot-svg", role: "img",
+      "aria-label": p.label + ": his " + stat + " in each game against how soft that defense was" });
+    g.appendChild(s("rect", { x: X(0), y: T, width: iw / 3, height: ih, class: "pz-tough" }));
+    g.appendChild(s("rect", { x: X(2 / 3), y: T, width: iw / 3, height: ih, class: "pz-soft" }));
+    for (var t = 0; t <= ym.max; t += ym.step) {
+      g.appendChild(s("line", { x1: L, x2: W - R, y1: Y(t), y2: Y(t), class: "p-grid" }));
+      g.appendChild(s("text", { x: L - 8, y: Y(t) + 4, class: "p-tick", "text-anchor": "end" }, String(t)));
+    }
+    [["Toughest 10", 1 / 6], ["Middle 10", .5], ["Softest 10", 5 / 6]].forEach(function (a) {
+      g.appendChild(s("text", { x: X(a[1]), y: H - 22, class: "p-tick", "text-anchor": "middle" }, a[0]));
+    });
+    g.appendChild(s("text", { x: L + iw / 2, y: H - 5, class: "p-axis", "text-anchor": "middle" }, "Opponent's defense at this  →  easier for him"));
+    if (line != null) {
+      g.appendChild(s("line", { x1: L, x2: W - R, y1: Y(line), y2: Y(line), class: "p-line" }));
+      g.appendChild(s("text", { x: W - R - 4, y: Y(line) - 5, class: "p-line-t", "text-anchor": "end" }, "Line " + line));
+    }
+    if (p.tonight_x != null) {
+      g.appendChild(s("line", { x1: X(p.tonight_x), x2: X(p.tonight_x), y1: T, y2: T + ih, class: "p-tonight" }));
+      g.appendChild(s("text", { x: X(p.tonight_x) + (p.tonight_x > .8 ? -5 : 5), y: T + 12, class: "p-tonight-t", "text-anchor": p.tonight_x > .8 ? "end" : "start" }, "Tonight · " + (p.opp || "")));
+    }
+    var f = p.fit, x0 = 0, x1 = 1;
+    g.appendChild(s("line", { x1: X(x0), x2: X(x1), y1: Y(Math.max(0, f.intercept)), y2: Y(Math.max(0, f.intercept + f.slope)), class: "p-fit" + (f.slope < 0 ? " neg" : "") }));
+    p.points.forEach(function (q) {
+      var hit = line != null && q.y > line;
+      var c = s("circle", { cx: X(q.x), cy: Y(q.y), r: 4.5, class: "p-dot " + (line == null ? "" : hit ? "hit" : "miss") + (q.min < 15 ? " low" : "") + (q.opp === p.opp ? " same" : "") });
+      c.appendChild(s("title", null, fmtGameDate(q.date) + " vs " + q.opp + ": " + q.y + " " + stat + " in " + q.min + " min" + (q.min < 15 ? " (short night)" : "")));
+      g.appendChild(c);
+    });
+    if (p.tonight_x != null && p.tonight_fit != null) {
+      var tx = X(p.tonight_x), ty = Y(p.tonight_fit);
+      g.appendChild(s("path", { d: "M" + tx + " " + (ty - 7) + " L" + (tx + 7) + " " + ty + " L" + tx + " " + (ty + 7) + " L" + (tx - 7) + " " + ty + " Z", class: "p-pred" },
+        s("title", null, "The fit's estimate vs " + p.opp + ": " + p.tonight_fit)));
+    }
+    var wrap = h("div", null, g);
+    var dir = f.slope >= 0;
+    var per = Math.abs(f.slope / 3);
+    var read = [
+      h("b", null, fitWords(f.r).replace(/^./, function (c) { return c.toUpperCase(); }) + " " + (dir ? "upward" : "downward") + " fit"),
+      " (r = " + f.r.toFixed(2) + ", " + p.n + " games): going from the toughest 10 to the next 10 to the softest 10 " + (dir ? "adds" : "takes away") + " about ",
+      h("b", null, fmtNum(per, 1) + " " + stat), " per step."
+    ];
+    if (p.tonight_fit != null && line != null) read.push(" Against " + p.opp + " (" + ordinal(Math.round(p.tonight_x * 100)) + " pct) the fit says ",
+      h("b", { class: p.tonight_fit > line ? "pos" : "neg" }, fmtNum(p.tonight_fit, 1)), " vs the line of " + line + ".");
+    if (p.side !== "against" && !dir && Math.abs(f.r) >= .1) read.push(" ", h("span", { class: "neg" }, "His games go the wrong way for this signal."));
+    wrap.appendChild(h("p", { class: "plot-read" }, read));
+    wrap.appendChild(h("div", { class: "plot-legend" },
+      h("span", null, h("i", { class: "lg hit" }), "over the line"), h("span", null, h("i", { class: "lg miss" }), "under"),
+      h("span", null, h("i", { class: "lg low" }), "under 15 min"), h("span", null, h("i", { class: "lg fit" }), "fit line"),
+      h("span", null, h("i", { class: "lg pred" }), "fit at tonight's opponent")));
+    return wrap;
+  }
+  function binaryPlot(p, d) {
+    var W = 600, H = 270, L = 42, R = 16, T = 16, B = 40, iw = W - L - R, ih = H - T - B;
+    var stat = d.stat_name || "stat", line = p.line, gs = p.groups;
+    var all = []; gs.forEach(function (g0) { g0.points.forEach(function (q) { all.push(q.y); }); });
+    var ym = plotScale(Math.max.apply(null, all.concat([line || 0])) * 1.08);
+    function Y(v) { return T + ih - (v / ym.max) * ih; }
+    var g = s("svg", { viewBox: "0 0 " + W + " " + H, class: "plot-svg", role: "img", "aria-label": p.label + ": his " + stat + " in each group of games" });
+    for (var t = 0; t <= ym.max; t += ym.step) {
+      g.appendChild(s("line", { x1: L, x2: W - R, y1: Y(t), y2: Y(t), class: "p-grid" }));
+      g.appendChild(s("text", { x: L - 8, y: Y(t) + 4, class: "p-tick", "text-anchor": "end" }, String(t)));
+    }
+    if (line != null) {
+      g.appendChild(s("line", { x1: L, x2: W - R, y1: Y(line), y2: Y(line), class: "p-line" }));
+      g.appendChild(s("text", { x: W - R - 4, y: Y(line) - 5, class: "p-line-t", "text-anchor": "end" }, "Line " + line));
+    }
+    gs.forEach(function (g0, i) {
+      var cx = L + iw * (i === 0 ? .3 : .72), bw = iw * .3;
+      if (g0.tonight) g.appendChild(s("rect", { x: cx - bw / 2, y: T, width: bw, height: ih, class: "pz-soft" }));
+      g0.points.forEach(function (q, j) {
+        var jit = (((j * 37) % 17) / 16 - .5) * bw * .7;
+        var hit = line != null && q.y > line;
+        var c = s("circle", { cx: cx + jit, cy: Y(q.y), r: 4.5, class: "p-dot " + (line == null ? "" : hit ? "hit" : "miss") + (q.min < 15 ? " low" : "") });
+        c.appendChild(s("title", null, fmtGameDate(q.date) + " vs " + q.opp + ": " + q.y + " " + stat + " in " + q.min + " min"));
+        g.appendChild(c);
+      });
+      if (g0.avg != null) {
+        g.appendChild(s("line", { x1: cx - bw / 2, x2: cx + bw / 2, y1: Y(g0.avg), y2: Y(g0.avg), class: "p-fit" }));
+        g.appendChild(s("text", { x: cx + bw / 2 + 4, y: Y(g0.avg) + 4, class: "p-avg-t" }, fmtNum(g0.avg, 1)));
+      }
+      g.appendChild(s("text", { x: cx, y: H - 20, class: "p-axis" + (g0.tonight ? " on" : ""), "text-anchor": "middle" }, (g0.tonight ? "Like tonight: " : "") + g0.name));
+      g.appendChild(s("text", { x: cx, y: H - 5, class: "p-tick", "text-anchor": "middle" },
+        g0.n + " games" + (g0.hit != null ? " · over " + fmtPct(g0.hit) : "")));
+    });
+    var a = gs[0], b = gs[1];
+    var wrap = h("div", null, g);
+    if (a.avg != null && b.avg != null) wrap.appendChild(h("p", { class: "plot-read" },
+      h("b", null, a.name), ": " + fmtNum(a.avg, 1) + " " + stat + " a game" + (a.hit != null ? ", over " + line + " in " + fmtPct(a.hit) : "") + ". ",
+      h("b", null, b.name), ": " + fmtNum(b.avg, 1) + (b.hit != null ? ", over in " + fmtPct(b.hit) : "") + ". ",
+      a.n < 8 ? h("span", { class: "muted" }, "Only " + a.n + " games like tonight, so read it loosely.") : null));
+    wrap.appendChild(h("div", { class: "plot-legend" },
+      h("span", null, h("i", { class: "lg hit" }), "over the line"), h("span", null, h("i", { class: "lg miss" }), "under"),
+      h("span", null, h("i", { class: "lg low" }), "under 15 min"), h("span", null, h("i", { class: "lg fit" }), "group average")));
+    return wrap;
+  }
+
+  // --- both sides: every signal for him tonight, and any working against him
+  function sidesSection(d) {
+    var s = d.sides, stat = d.stat_name || "this stat";
+    var sec = h("section", { class: "d-section sides-sec" }, secHead("", "Signals for and against", null));
+    if (!s) { sec.appendChild(h("div", { class: "empty" }, "Couldn't check the other signals for this one.")); return sec; }
+    function item(i, against) {
+      var sp = i.split;
+      var splitTxt = sp && sp.tough_avg != null && sp.friendly_avg != null
+        ? "He averages " + fmtNum(sp.friendly_avg, 1) + " " + stat + " vs the 10 weakest defenses at this (" + sp.friendly_n + " games) and "
+          + fmtNum(sp.tough_avg, 1) + " vs the 10 toughest (" + sp.tough_n + ")." : null;
+      return h("li", { class: "side-item " + (against ? "con" : "pro") },
+        h("div", { class: "side-top" }, h("span", { class: "side-mark", "aria-hidden": "true" }, against ? "−" : "+"),
+          h("strong", null, i.label),
+          h("span", { class: "muted small" }, " · him " + ordinal(Math.round(i.player_pct * 100)) + " pct · " + (d.opp || "defense") + " "
+            + (i.defense_pct != null ? ordinal(Math.round(i.defense_pct * 100)) + " pct" : "n/a"))),
+        against ? h("div", { class: "side-why" }, "He's good at this, but " + (d.opp || "this defense") + " is one of the best at stopping it.") :
+          (i.plain ? h("div", { class: "side-why" }, i.plain) : null),
+        splitTxt ? h("div", { class: "side-split" }, splitTxt) : null);
+    }
+    sec.appendChild(h("div", { class: "sides-cols" },
+      h("div", null, h("div", { class: "sides-h pro" }, "Working for him (" + s["for"].length + ")"),
+        s["for"].length ? h("ul", { class: "side-list" }, s["for"].map(function (i) { return item(i, false); }))
+          : h("p", { class: "muted small" }, "No signal qualifies for this stat.")),
+      h("div", null, h("div", { class: "sides-h con" }, "Working against him (" + s.against.length + ")"),
+        s.against.length ? h("ul", { class: "side-list" }, s.against.map(function (i) { return item(i, true); }))
+          : h("p", { class: "muted small" }, "Nothing he's good at runs into one of the league's tougher defenses tonight."))));
+    return sec;
+  }
+
   function glossarySection() {
     var items = [];
     Object.keys(GLOSSARY).forEach(function (k) { items.push(GLOSSARY[k]); });
@@ -2407,6 +3152,120 @@
     return h("details", { class: "d-section glossary" },
       h("summary", null, "Terms"),
       h("dl", null, items.map(function (it) { return [h("dt", null, it[0]), h("dd", null, it[1])]; })));
+  }
+
+  // ------------------------------------------------------------------ Settings: connect your own Kalshi account (this computer only)
+  var stg = { data: null, err: null, busy: false, msg: null, test: null, form: { env: null, pem: "", keyId: "", odds: "", lines: null } };
+  function openSettings() {
+    if (kx.timer) { clearInterval(kx.timer); kx.timer = null; }
+    lastFocus = document.activeElement;
+    kx.mode = "settings";
+    stg.msg = null; stg.test = null; stg.form = { env: null, pem: "", keyId: "", odds: "", lines: null };
+    $("drawer").hidden = false; $("drawer-backdrop").hidden = false; document.body.style.overflow = "hidden";
+    drawerToken++;
+    var wrap = clear($("drawer-title-wrap"));
+    wrap.appendChild(h("h2", { id: "drawer-title" }, "Settings"));
+    wrap.appendChild(h("div", { class: "drawer-sub" }, "Saved on this computer only. Updates never touch them."));
+    renderSettings();
+    api("/api/settings").then(function (d) { stg.data = d; stg.err = null; renderSettings(); },
+      function (e) { stg.err = e.message; renderSettings(); });
+    $("drawer-close").focus();
+  }
+  function saveSettings(body, okText) {
+    stg.busy = true; stg.msg = null; renderSettings();
+    return api("/api/settings", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: body })
+      .then(function (d) { stg.data = d; stg.msg = { kind: "good", text: okText }; stg.form.pem = ""; stg.form.keyId = ""; stg.form.odds = ""; checkSetup(); return d; },
+        function (e) { stg.msg = { kind: "bad", text: e.message }; throw e; })
+      .finally(function () { stg.busy = false; renderSettings(); });
+  }
+  function testKalshi() {
+    stg.busy = true; stg.test = null; renderSettings();
+    api("/api/settings/test", { method: "POST", headers: { "X-Signals-Trade": "1" } })
+      .then(function (r) { stg.test = { ok: true, text: "Connected to your " + (r.env === "prod" ? "live" : "demo") + " account · cash $" + Number(r.balance || 0).toFixed(2) + " · " + r.positions + " open position" + (r.positions === 1 ? "" : "s") }; },
+        function (e) { stg.test = { ok: false, text: e.message }; })
+      .finally(function () { stg.busy = false; renderSettings(); });
+  }
+  function renderSettings() {
+    if (kx.mode !== "settings") return;
+    var body = clear($("drawer-body")), d = stg.data, f = stg.form;
+    if (stg.err && !d) { body.appendChild(h("div", { class: "empty error" }, h("strong", null, "Settings aren't available here"), stg.err)); return; }
+    if (!d) { body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading…")); return; }
+    if (stg.msg) body.appendChild(h("div", { class: "kx-msg " + stg.msg.kind }, stg.msg.text));
+    var k = d.kalshi, env = f.env || k.env;
+
+    // --- Kalshi
+    var ks = h("section", { class: "st-sec" }, h("h3", null, "Kalshi account"),
+      h("div", { class: "st-status " + (k.configured ? "ok" : "off") }, h("span", { class: "st-dot" }),
+        k.configured ? h("span", null, "Connected · key " + (k.key_id || "") + " · ", h("b", null, k.env === "prod" ? "LIVE (real money)" : "DEMO (play money)"))
+          : h("span", null, "Not connected")));
+    if (k.configured) {
+      ks.appendChild(h("div", { class: "st-row" },
+        h("button", { type: "button", class: "btn btn-sm", disabled: stg.busy, onclick: testKalshi }, "Test connection"),
+        k.source === "app" ? h("button", { type: "button", class: "link-btn danger", disabled: stg.busy,
+          onclick: function () { if (window.confirm("Disconnect Kalshi on this computer? The saved key is deleted here; your Kalshi account isn't touched.")) saveSettings({ disconnect_kalshi: true }, "Disconnected."); } }, "Disconnect") : null));
+      if (stg.test) ks.appendChild(h("div", { class: "kx-msg " + (stg.test.ok ? "good" : "bad") }, stg.test.text));
+      if (k.source === "dotenv" || k.source === "env") ks.appendChild(h("p", { class: "small muted" }, "This key comes from your " + (k.source === "env" ? "environment" : ".env file") + ". Saving a new key here takes priority over it."));
+    }
+    ks.appendChild(h("details", { class: "st-how", open: !k.configured ? "" : null },
+      h("summary", null, k.configured ? "Use a different key" : "How to connect (2 minutes)"),
+      h("ol", { class: "small" },
+        h("li", null, "On kalshi.com, open Account & security → API keys → Create key."),
+        h("li", null, "Kalshi shows a Key ID and downloads a private key file (.txt or .pem). Keep that file private."),
+        h("li", null, "Paste the Key ID below, then choose that file (or paste its text).")),
+      h("label", { class: "st-field" }, h("span", null, "Key ID"),
+        h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "e.g. 1a2b3c4d-…", value: f.keyId, oninput: function (ev) { f.keyId = ev.target.value; } })),
+      h("label", { class: "st-field" }, h("span", null, "Private key file"),
+        h("input", { type: "file", accept: ".pem,.txt,.key", onchange: function (ev) {
+          var file = ev.target.files && ev.target.files[0]; if (!file) return;
+          var r = new FileReader(); r.onload = function () { f.pem = String(r.result || ""); var ta = $("st-pem"); if (ta) ta.value = f.pem ? "(key file loaded: " + file.name + ")" : ""; }; r.readAsText(file);
+        } })),
+      h("label", { class: "st-field" }, h("span", null, "…or paste the key text"),
+        h("textarea", { id: "st-pem", rows: "3", spellcheck: "false", placeholder: "-----BEGIN RSA PRIVATE KEY-----", oninput: function (ev) { if (!/^\(key file loaded/.test(ev.target.value)) f.pem = ev.target.value; } })),
+      h("div", { class: "st-field" }, h("span", null, "Account"),
+        h("div", { class: "seg" }, [["demo", "Demo (play money)"], ["prod", "Live (real money)"]].map(function (o) {
+          return h("button", { type: "button", class: "seg-btn", "aria-selected": String(env === o[0]), onclick: function () { f.env = o[0]; renderSettings(); } }, o[1]);
+        }))),
+      h("p", { class: "small muted" }, "Demo keys come from demo.kalshi.co and only work with Demo; live keys from kalshi.com only with Live."),
+      h("button", { type: "button", class: "btn btn-primary", disabled: stg.busy, onclick: function () {
+        var b = { kalshi_env: env };
+        if (f.keyId.trim()) b.kalshi_key_id = f.keyId.trim();
+        if (f.pem.trim()) b.kalshi_private_key = f.pem;
+        if (!k.configured && (!b.kalshi_key_id || !b.kalshi_private_key)) { stg.msg = { kind: "bad", text: "Add both the Key ID and the private key." }; renderSettings(); return; }
+        saveSettings(b, "Saved.").then(function (dd) { if (dd.kalshi.configured) testKalshi(); }, function () {});
+      } }, stg.busy ? "Saving…" : "Save and test")));
+    body.appendChild(ks);
+
+    // --- Lines
+    var o = d.odds, lines = f.lines || d.lines_source;
+    body.appendChild(h("section", { class: "st-sec" }, h("h3", null, "Prop lines"),
+      h("p", { class: "small muted" }, "Kalshi's lines are free and work with no setup. DraftKings lines need your own key from the-odds-api.com."),
+      h("div", { class: "seg" }, [["auto", "Auto"], ["kalshi", "Kalshi only"], ["draftkings", "DraftKings"]].map(function (x) {
+        return h("button", { type: "button", class: "seg-btn", "aria-selected": String(lines === x[0]),
+          onclick: function () { f.lines = x[0]; saveSettings({ lines_source: x[0] }, "Lines source saved. It applies at the next refresh."); } }, x[1]);
+      })),
+      h("p", { class: "small muted" }, "Auto uses DraftKings when your Odds API key has enough credits, otherwise Kalshi."),
+      h("label", { class: "st-field" }, h("span", null, "Odds API key " + (o.set ? "(saved " + (o.hint || "") + ")" : "(optional)")),
+        h("input", { type: "password", autocomplete: "off", value: f.odds, placeholder: o.set ? "Enter a new key to replace it" : "Paste your key", oninput: function (ev) { f.odds = ev.target.value; } })),
+      h("div", { class: "st-row" },
+        h("button", { type: "button", class: "btn btn-sm", disabled: stg.busy, onclick: function () { if (f.odds.trim()) saveSettings({ odds_api_key: f.odds }, "Odds API key saved."); } }, "Save key"),
+        o.set && o.source === "app" ? h("button", { type: "button", class: "link-btn danger", disabled: stg.busy, onclick: function () { saveSettings({ clear_odds_key: true }, "Odds API key removed."); } }, "Remove") : null)));
+
+    body.appendChild(h("section", { class: "st-sec st-about" }, h("h3", null, "About"),
+      h("div", { class: "small muted" }, "Version " + d.version + " · your data lives in " + d.data_dir),
+      d.version !== "dev" ? h("div", { class: "small muted" }, "Updates install automatically each time you open SGNL.") : null));
+  }
+  // First run: nudge to connect Kalshi (only on the computer running the app; the share link gets 403 and shows nothing).
+  function checkSetup() {
+    api("/api/settings").then(function (d) {
+      var bar = $("setup-bar");
+      if (d.kalshi.configured || sessionStorage.getItem("sgnl-setup-later")) { if (bar) bar.remove(); return; }
+      if (bar) return;
+      bar = h("div", { id: "setup-bar", class: "setup-bar", role: "status" },
+        h("span", null, "Connect your Kalshi account to trade and track holdings from the app."),
+        h("button", { type: "button", class: "btn btn-sm btn-primary", onclick: openSettings }, "Connect Kalshi"),
+        h("button", { type: "button", class: "link-btn", onclick: function () { sessionStorage.setItem("sgnl-setup-later", "1"); bar.remove(); } }, "Later"));
+      document.querySelector(".topbar").after(bar);
+    }, function () { /* share link or server down: no nudge */ });
   }
 
   // ------------------------------------------------------------------ wiring
@@ -2417,6 +3276,7 @@
     $("slip-bar").addEventListener("click", function () { $("slip-panel").scrollIntoView({ behavior: "smooth", block: "start" }); });
     document.addEventListener("click", function () { if (state.addMenu) { state.addMenu = null; render(); } });
     $("refresh-btn").addEventListener("click", doRefresh);
+    $("settings-btn").addEventListener("click", openSettings);
     $("drawer-close").addEventListener("click", closeDrawer);
     $("drawer-backdrop").addEventListener("click", closeDrawer);
     document.addEventListener("keydown", function (e) {
@@ -2437,6 +3297,7 @@
     loadDates();
     loadMismatches();
     loadBoardToday(false);
+    checkSetup();
     board.liveTimer = setTimeout(pollLive, 1500);
     setTimeout(function () { renderTicker(false); }, 800);
   }

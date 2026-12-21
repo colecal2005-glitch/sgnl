@@ -13,7 +13,6 @@ on-demand (manual button / first build of the day), throttled to DK_REFRESH_MINU
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -21,7 +20,7 @@ import httpx
 from nba_api.stats.static import teams as nba_teams
 
 from app import store
-from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN, DK_REFRESH_MINUTES, INCLUDE_ALT_LINES, ROOT
+from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN, DK_REFRESH_MINUTES, INCLUDE_ALT_LINES
 
 BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
 MARKETS = {
@@ -45,15 +44,8 @@ class OddsError(RuntimeError):
 
 def api_key() -> str | None:
     """ODDS_API_KEY from the environment, else from a gitignored .env in the project root."""
-    if os.environ.get("ODDS_API_KEY"):
-        return os.environ["ODDS_API_KEY"].strip()
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            k, _, v = line.partition("=")
-            if k.strip() == "ODDS_API_KEY" and v.strip():
-                return v.strip().strip('"').strip("'")
-    return None
+    from app import settings
+    return settings.get("ODDS_API_KEY")
 
 
 def team_abbr(full_name: str) -> str | None:
