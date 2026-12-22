@@ -121,6 +121,8 @@
     mismatch: NFL ? "pass_d" : "pnr",          // mismatch shown in the detail box (last one clicked)
     picked: {},               // mismatches the build will use (one or more); all by default
     browseTab: "singles",     // singles | parlays
+    propQuery: "",            // search bar: player / team / bet type
+    propHits: null,           // /api/props results for propQuery (every prop on the slate, not only signals)
     provenOnly: false,        // singles: only picks whose matchup is proven in his past games
     simLineOnly: false,       // singles: only picks that cleared tonight's line in 85%+ of similar games
     fitOnly: false,           // singles: only picks whose signal fits his games (r >= FIT_MIN)
@@ -545,13 +547,105 @@
 
   // ------------------------------------------------------------------ render root
   function render() {
+    var ae = document.activeElement, caret = ae && ae.id === "prop-search" ? ae.selectionStart : null;   // keep typing in the search bar
     renderTabs();
     renderStep();
+    if (caret != null) { var ps = $("prop-search"); if (ps) { ps.focus(); try { ps.setSelectionRange(caret, caret); } catch (e) { /* ignore */ } } }
     renderNav();
     renderSlip();
     var d = $("slate-date");
     d.textContent = state.slateDate ? longDate(state.slateDate) + (state.games.length ? " · " + state.games.length + " games on the slate" : "") : "";
     renderDateSwitch();
+    renderTape();
+  }
+
+  // Stock-ticker tape in the top bar: tonight's signals as quotes, plus a slower board of bet-type "indexes" and games.
+  // Hover a quote for the quick read; click it for the full report. (Shown by themes that style .tape.)
+  function quickWhy(leg) {
+    var e = leg.edge || {};
+    var js = leg.mismatches && leg.mismatches.length ? leg.mismatches : (leg.mismatch ? [{ key: leg.mismatch, reason: leg.reason }] : []);
+    var primary = js.filter(function (j) { return j.key === leg.mismatch; })[0] || js[0];
+    if (e.matchup_diff != null && e.avg_other > 0)
+      return "Averages " + fmtNum(e.avg_similar, 1) + " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") + " vs " + fmtNum(e.avg_other, 1) + " otherwise";
+    return primary && primary.reason ? String(primary.reason) : "";
+  }
+  function spark(leg) {
+    var vals = (leg.last20 || []).slice(0, 12).reverse(), line = Number(leg.line);
+    if (vals.length < 3) return null;
+    var hi = Math.max.apply(null, vals.concat([line])) || 1, w = 46, hgt = 16, n = vals.length;
+    var pts = vals.map(function (v, i) { return (i * w / (n - 1)).toFixed(1) + "," + (hgt - (v / hi) * hgt).toFixed(1); }).join(" ");
+    var ly = (hgt - (line / hi) * hgt).toFixed(1), over = vals.filter(function (v) { return v > line; }).length;
+    return s("svg", { class: "tape-spark " + (over / n >= .5 ? "up" : "dn"), width: w, height: hgt, viewBox: "0 0 " + w + " " + hgt, "aria-hidden": "true" },
+      s("line", { x1: 0, x2: w, y1: ly, y2: ly, class: "ts-line" }), s("polyline", { points: pts, class: "ts-path" }));
+  }
+  function tapePop(leg, anchor) {
+    var pop = $("tape-pop");
+    if (!pop) { pop = h("div", { id: "tape-pop", class: "tape-pop", role: "tooltip" }); document.body.appendChild(pop); }
+    var e = leg.edge || {}, t = tierOf(e || leg), name = leg.player_name || leg.player_name_raw || "Player";
+    var n20 = e.n20 || 0, l5 = (leg.last20 || []).slice(0, 5), o5 = l5.filter(function (v) { return v > Number(leg.line); }).length;
+    clear(pop);
+    pop.setAttribute("data-mk", leg.market);
+    pop.appendChild(h("div", { class: "tp-top" },
+      h("div", null, h("div", { class: "tp-name" }, name), h("div", { class: "tp-sub" }, leg.team_abbr + " v " + leg.opp_abbr + " · Over " + leg.line + " " + marketShort(leg.market) +
+        (leg.over_odds != null ? " · " + fmtOdds(leg.over_odds) : ""))),
+      e.edge_pts != null ? h("div", { class: "tp-edge " + (e.edge_pts > 0 ? "up" : "dn") }, signedPts(e.edge_pts), h("small", null, "edge")) : null));
+    if (e.our_chance != null) pop.appendChild(h("div", { class: "tp-bars" },
+      h("div", { class: "tp-bar" }, h("span", null, "Model"), h("i", null, h("b", { class: "m", style: { width: Math.round(e.our_chance * 100) + "%" } })), h("em", null, fmtPct(e.our_chance))),
+      e.book_chance != null ? h("div", { class: "tp-bar" }, h("span", null, "Market"), h("i", null, h("b", { class: "k", style: { width: Math.round(e.book_chance * 100) + "%" } })), h("em", null, fmtPct(e.book_chance))) : null));
+    var why = quickWhy(leg);
+    if (why) pop.appendChild(h("p", { class: "tp-why" }, h("span", { class: "tp-tag" }, mmShort(leg.mismatch) || "Signal"), " " + why));
+    pop.appendChild(h("div", { class: "tp-facts" },
+      h("span", null, h("b", null, tierName(t)), " signal"),
+      l5.length ? h("span", null, h("b", null, o5 + "/" + l5.length), " L5") : null,
+      n20 ? h("span", null, h("b", null, e.hits20 + "/" + n20), " L" + n20) : null,
+      e.sim_line_n ? h("span", null, h("b", null, e.sim_line_hits + "/" + e.sim_line_n), " like tonight") : null,
+      e.fit_r != null ? h("span", null, "fit ", h("b", null, (e.fit_r < 0 ? "−" : "") + Math.abs(e.fit_r).toFixed(2).replace(/^0/, ""))) : null));
+    pop.appendChild(h("div", { class: "tp-foot" }, "Click for the full report"));
+    pop.hidden = false;
+    var r = anchor.getBoundingClientRect(), pw = pop.offsetWidth;
+    pop.style.top = Math.round(r.bottom + 8) + "px";
+    pop.style.left = Math.round(Math.max(8, Math.min(innerWidth - pw - 8, r.left + r.width / 2 - pw / 2))) + "px";
+  }
+  function hideTapePop() { var p = $("tape-pop"); if (p) p.hidden = true; }
+
+  function renderTape() {
+    var tape = $("tape");
+    if (!tape) {
+      tape = h("div", { id: "tape", class: "tape" });
+      document.querySelector(".topbar").appendChild(tape);   // rides along with the sticky top bar
+      tape.addEventListener("mouseleave", hideTapePop);
+    }
+    var r = state.result, items = [];
+    if (r) items = singlesData(r).all.map(effLeg).filter(function (l) { return l.edge && l.edge.edge_pts != null; })
+      .sort(function (a, b) { return b.edge.edge_pts - a.edge.edge_pts; }).slice(0, 28);
+    var key = (NFL ? "nfl" : "nba") + items.map(function (l) { return legKey(l) + l.line + l.edge.edge_pts; }).join("|") + state.games.length;
+    if (tape.dataset.key === key) return;
+    tape.dataset.key = key;
+    clear(tape);
+    hideTapePop();
+    if (!items.length) { tape.hidden = true; return; }
+    tape.hidden = false;
+    var proven = singlesData(r).proven;
+
+    function quote(l) {
+      var up = l.edge.edge_pts > 0;
+      return h("span", { class: "tape-q", "data-mk": l.market, tabindex: "-1",
+        onmouseenter: function (ev) { tapePop(l, ev.currentTarget); },
+        onclick: function () { hideTapePop(); openDrawer(l); } },
+        h("b", { class: "tape-sym" }, lastName(l.player_name || l.player_name_raw || "").toUpperCase()),
+        h("span", { class: "tape-mk" }, marketShort(l.market).toUpperCase() + " o" + l.line),
+        spark(l),
+        h("span", { class: "tape-px" }, fmtPct(l.edge.our_chance)),
+        h("span", { class: "tape-ch " + (up ? "up" : "dn") }, (up ? "▲ " : "▼ ") + signedPts(l.edge.edge_pts)),
+        proven[legKey(l)] ? h("span", { class: "tape-v", title: "Validated" }, "✓") : null);
+    }
+    function run(arr, fn) { return h("div", { class: "tape-run" }, arr.map(fn)); }
+    var main = h("div", { class: "tape-row tape-main" },
+      h("div", { class: "tape-badge" }, h("i", { class: "tape-dot" }), "SGNL", h("small", null, NFL ? "NFL" : "NBA")),
+      h("div", { class: "tape-win" }, h("div", { class: "tape-track" }, run(items, quote), run(items, quote))));
+    main.querySelector(".tape-track").style.animationDuration = Math.max(40, items.length * 5) + "s";
+
+    tape.appendChild(main);
   }
 
   function setStep(i) {
@@ -634,10 +728,64 @@
   function positionsPage() {
     var wrap = h("div", { class: "page results" });
     wrap.appendChild(pageHead("Positions", "Frozen at the price when taken · live in-game · graded at the final"));
+    var pl = pnlPanel();
+    if (pl) wrap.appendChild(pl);
     var sc = edgeScoreboard();
     if (sc) wrap.appendChild(sc);
     wrap.appendChild(boardResults());
     return wrap;
+  }
+
+  // ------------------------------------------------------------------ Kalshi P&L (this computer only)
+  var pnl = { data: null, err: null, busy: false, at: 0, period: "week" };
+  function loadPnl(force) {
+    if (pnl.busy || (!force && Date.now() - pnl.at < 30000)) return;
+    pnl.busy = true;
+    api("/api/kalshi/pnl").then(function (r) { pnl.data = r; pnl.err = null; }, function (e) { pnl.err = e.message; })
+      .then(function () { pnl.busy = false; pnl.at = Date.now(); if (state.step === 1) renderStep(); });
+  }
+  function pnlMoney(v) { return (v > 0 ? "+$" : v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2); }
+  function pnlPanel() {
+    loadPnl(false);
+    var d = pnl.data;
+    if (!d) return pnl.err ? h("div", { class: "pnl pnl-err muted small" }, "Kalshi P&L: " + pnl.err) : null;
+    if (!d.connected) return null;
+    var P = [["today", "Today"], ["week", "7 days"], ["month", "30 days"], ["all", "All time"]];
+    var w = d[pnl.period] || d.all, up = w.pnl > 0, dn = w.pnl < 0;
+    var max = Math.max.apply(null, d.series.map(function (x) { return Math.abs(x.pnl); }).concat([1]));
+    var code = String(d.env || "").toUpperCase() + "·" + (d.all.wins + d.all.losses) + "·" + Math.round(d.all.pnl * 100);
+    return h("section", { class: "pnl", "aria-label": "Kalshi profit and loss" },
+      h("div", { class: "pnl-head" },
+        h("span", { class: "pnl-kicker" }, h("i", { class: "pnl-mark", "aria-hidden": "true" }), "Kalshi P&L"),
+        h("div", { class: "pnl-seg", role: "group", "aria-label": "Period" }, P.map(function (p) {
+          return h("button", { type: "button", "aria-pressed": String(pnl.period === p[0]), onclick: function () { pnl.period = p[0]; renderStep(); } }, p[1]);
+        }))),
+      h("div", { class: "pnl-main" },
+        h("div", { class: "pnl-num" }, h("span", null, "Cost"), h("b", null, "$" + (w.cost + w.fees).toFixed(2))),
+        h("div", { class: "pnl-num pay" }, h("span", null, "Payout"), h("b", null, "$" + w.payout.toFixed(2))),
+        h("div", { class: "pnl-num big " + (up ? "up" : dn ? "dn" : "") }, h("span", null, "Profit"), h("b", null, pnlMoney(w.pnl)),
+          w.roi != null ? h("em", null, (w.roi > 0 ? "+" : "") + (w.roi * 100).toFixed(1) + "%") : null)),
+      h("div", { class: "pnl-status" }, (w.wins + w.losses) ? w.wins + "W  " + w.losses + "L  SETTLED" : "NOTHING SETTLED"),
+      h("div", { class: "pnl-strip", "aria-hidden": "true" }, h("div", { class: "pnl-strip-run" },
+        [0, 1, 2, 3, 4, 5].map(function () { return h("span", null, h("b", null, "SGNL"), " " + code); }))),
+      h("div", { class: "pnl-chart", title: "Settled profit by day, last 30 days" }, d.series.map(function (x) {
+        var hgt = Math.max(x.pnl ? 6 : 0, Math.round(Math.abs(x.pnl) / max * 100)) + "%";
+        return h("span", { class: "pc", title: x.date + ": " + pnlMoney(x.pnl) },
+          h("span", { class: "pc-t" }, x.pnl > 0 ? h("i", { class: "up", style: { height: hgt } }) : null),
+          h("span", { class: "pc-b" }, x.pnl < 0 ? h("i", { class: "dn", style: { height: hgt } }) : null));
+      })),
+      h("div", { class: "pnl-facts" },
+        h("span", null, "Cash ", h("b", null, "$" + d.cash.toFixed(2))),
+        h("span", null, "Open ", h("b", null, d.open_count + " · $" + d.open_cost.toFixed(2) + " in")),
+        h("span", null, "Fees ", h("b", null, "$" + w.fees.toFixed(2))),
+        d.best && d.best.pnl > 0 ? h("span", null, "Best ", h("b", { class: "up" }, pnlMoney(d.best.pnl)), " on $" + (d.best.cost + d.best.fees).toFixed(2)) : null),
+      d.recent && d.recent.length ? h("details", { class: "pnl-recent" }, h("summary", null, "Recent settlements"),
+        d.recent.map(function (x) {
+          return h("div", { class: "pnl-row" }, h("span", { class: "pnl-ok " + (x.pnl > 0 ? "up" : "dn"), "aria-hidden": "true" }, x.pnl > 0 ? "✓" : "✕"),
+            h("span", { class: "pnl-what" }, x.combo ? "Parlay" : "Single", h("small", null, " " + x.date)),
+            h("span", { class: "muted" }, "$" + (x.cost + x.fees).toFixed(2) + " → $" + x.payout.toFixed(2)),
+            h("b", { class: x.pnl > 0 ? "up" : "dn" }, pnlMoney(x.pnl)));
+        })) : null);
   }
 
   // ------------------------------------------------------------------ tonight: model vs market
@@ -2009,7 +2157,7 @@
       (e.oth_line_n ? " (" + Math.round(e.sim_line_rate * 100) + "% vs " + Math.round(e.oth_line_rate * 100) + "% otherwise)" : ""));
     var others = js.filter(function (j) { return j !== primary; });
     return h("div", {
-      class: "leg", role: "button", tabindex: "0",
+      class: "leg", role: "button", tabindex: "0", "data-mk": leg.market, "data-tier": t,
       "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") +
         ". " + tierName(t) + ". " + edgeWords(e) + ". Open details",
       onclick: open,
@@ -2239,6 +2387,7 @@
         onclick: function () { state.filtersOpen = !state.filtersOpen; render(); }
       }, h("span", { class: "ft-label" }, "Filters"), h("span", { class: "ft-sum" }, requestSummaryText()),
         h("span", { class: "ft-caret", "aria-hidden": "true" }, state.filtersOpen ? "▴" : "▾")),
+      propSearchBox(),
       state.building ? h("span", { class: "muted small", "aria-live": "polite" }, "Updating…") : null));
     if (state.filtersOpen) wrap.appendChild(filtersPanel());
     if (blocker) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, blocker))); return wrap; }
@@ -2276,11 +2425,73 @@
       }));
   }
 
+  // ------------------------------------------------------------------ prop search
+  function propText(l) {
+    return [l.player_name || l.player_name_raw || "", l.team_abbr || "", l.opp_abbr || "", marketName(l.market), marketShort(l.market)].join(" ").toLowerCase();
+  }
+  function propMatch(l) {
+    var q = state.propQuery.trim().toLowerCase();
+    if (q.length < 2) return true;
+    var t = propText(effLeg(l));
+    return q.split(/\s+/).every(function (w) { return t.indexOf(w) >= 0; });
+  }
+  var propTimer = null, propToken = 0;
+  function fetchProps() {
+    var q = state.propQuery.trim(), tok = ++propToken;
+    if (q.length < 2) { state.propHits = null; return; }
+    var words0 = q.split(/\s+/), first = words0[0];
+    var qs = new URLSearchParams({ q: first });
+    if (state.date || state.slateDate) qs.set("date", state.date || state.slateDate);
+    api("/api/props?" + qs.toString()).then(function (r) {
+      if (tok !== propToken) return;
+      var rest = words0.slice(1).map(function (w) { return w.toLowerCase(); });
+      state.propHits = (r.props || []).filter(function (p) { var t = propText(p); return rest.every(function (w) { return t.indexOf(w) >= 0; }); });
+      render();
+    }).catch(function () { if (tok === propToken) { state.propHits = []; render(); } });
+  }
+  function propSearchBox() {
+    return h("label", { class: "prop-search" + (state.propQuery ? " has-q" : "") },
+      h("span", { class: "ps-icon", "aria-hidden": "true" }, "⌕"),
+      h("input", { id: "prop-search", type: "search", placeholder: "Search props: player, team or bet (e.g. castle ast)", value: state.propQuery,
+        "aria-label": "Search props", autocomplete: "off",
+        oninput: function (ev) {
+          var v = ev.target.value, pos = ev.target.selectionStart;
+          state.propQuery = v;
+          if (state.browseTab !== "singles") state.browseTab = "singles";
+          clearTimeout(propTimer); propTimer = setTimeout(fetchProps, 220);
+          render();
+          var el = $("prop-search"); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* type=search */ } }
+        },
+        onkeydown: function (ev) { if (ev.key === "Escape") { state.propQuery = ""; state.propHits = null; render(); } } }),
+      state.propQuery ? h("button", { type: "button", class: "ps-x", "aria-label": "Clear search",
+        onclick: function (ev) { ev.preventDefault(); state.propQuery = ""; state.propHits = null; render(); } }, "✕") : null);
+  }
+  // Props on the slate that match the search but aren't on the signal sheet: open any of them for the full report.
+  function otherProps(all) {
+    var hits = state.propHits;
+    if (!hits || !hits.length) return null;
+    var have = {};
+    all.forEach(function (l) { have[legKey(l)] = true; });
+    var rest = hits.filter(function (p) { return !have[legKey(p)]; });
+    if (!rest.length) return null;
+    return h("div", { class: "other-props" },
+      h("div", { class: "op-head" }, "Other props on the slate", h("span", { class: "muted" }, " · no signal, open for the full report")),
+      h("div", { class: "op-list" }, rest.slice(0, 30).map(function (p) {
+        var leg = { player_id: p.player_id, player_name: p.player_name_raw, team_abbr: p.team_abbr, opp_abbr: p.opp_abbr,
+          market: p.market, line: p.line, over_odds: p.over_odds, mismatch: state.mismatch };
+        return h("button", { type: "button", class: "op-row", "data-mk": p.market, onclick: function () { openDrawer(leg); } },
+          h("span", { class: "op-name" }, p.player_name_raw), h("span", { class: "op-team muted" }, p.team_abbr + " v " + p.opp_abbr),
+          h("span", { class: "op-line" }, "Over " + p.line + " " + marketShort(p.market)),
+          h("span", { class: "op-odds" }, p.over_odds != null ? fmtOdds(p.over_odds) : "—"));
+      })));
+  }
+
   function singlesTab(r) {
     var box = h("div");
     var d = singlesData(r);
     var base = state.provenOnly ? d.provenList : d.all;
     if (!d.all.length) {
+      if (state.propQuery.trim().length >= 2) { var more0 = otherProps([]); if (more0) { box.appendChild(more0); return box; } }
       box.appendChild(h("div", { class: "empty" }, h("strong", null, "No signals passed the screen"), r.message || "Open the screen to add games or signal types, or lower the minimum edge."));
       return box;
     }
@@ -2306,7 +2517,14 @@
       box.appendChild(h("div", { class: "empty" }, h("strong", null, "No validated signals tonight"), "Turn off Validated only to see the full sheet."));
       return box;
     }
-    var list = base.filter(function (l) { return (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)) && (!state.fitOnly || fitOk(l)); });
+    var list = base.filter(function (l) { return (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)) && (!state.fitOnly || fitOk(l)) && propMatch(l); });
+    if (state.propQuery.trim().length >= 2) {
+      var more = otherProps(d.all);
+      box.appendChild(h("div", { class: "search-sum muted small" }, list.length + " signal" + (list.length === 1 ? "" : "s") + " match “" + state.propQuery.trim() + "”" +
+        (more ? " · plus other props below" : "")));
+      if (more) box.appendChild(more);
+      if (!list.length) return box;
+    }
     list = list.slice().sort(function (a, b) { return sort.val(b) - sort.val(a); });   // base line: rows don't jump while you step
     if (state.singlesView === "table") {
       box.appendChild(h("div", { class: "sig-table", role: "table", "aria-label": "Signals" },

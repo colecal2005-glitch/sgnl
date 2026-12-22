@@ -7,6 +7,8 @@
   var KEY = "signals-theme-v2";   // v2: everyone starts on Neon once; pick any other theme in the picker
   var PRESETS = [
     { id: "neon", name: "Neon", skin: "neon", c: { bg: "#05060D", surface: "#0B0F1F", ink: "#E8F3FF", accent: "#00F0FF" } },
+    { id: "deathnote", name: "Death Note", skin: "deathnote", c: { bg: "#070707", surface: "#101010", ink: "#ECE6DA", accent: "#D21F2C" } },
+    { id: "ticket", name: "Winning ticket", skin: "ticket", c: { bg: "#050D0A", surface: "#0C1D16", ink: "#F5F7F4", accent: "#00DD94" } },
     { id: "parchment", name: "Parchment", c: null },   // the stylesheet's own colors
     { id: "graphite", name: "Graphite", c: { bg: "#0E1013", surface: "#171A1F", ink: "#E8EBEF", accent: "#F97316" } },
     { id: "midnight", name: "Midnight", c: { bg: "#0A0F1E", surface: "#111A2E", ink: "#E4EAF6", accent: "#38BDF8" } },
@@ -60,9 +62,13 @@
   }
 
   var NEON = { id: "neon", skin: "neon", c: PRESETS[0].c };
+  function skinOf(p) { return { id: p.id, skin: p.skin, c: p.c }; }
   var current = load();
   if (current === null) current = NEON;            // new default look
-  else if (current && current.id === "neon") current = NEON;
+  else if (current && current.skin) {               // a saved skin: use the preset as it is now
+    var sp = PRESETS.filter(function (p) { return p.id === current.id && p.skin; })[0];
+    current = sp ? skinOf(sp) : NEON;
+  }
   apply(current);
 
   // What the page is showing right now, as four colors (for seeding the wheels from the default theme).
@@ -99,7 +105,7 @@
         if (!p.c && current && current.c) c = { bg: "#F1E8D6", surface: "#FBF6EC", ink: "#1F1A12", accent: "#E8590C" };
         return el("button", { type: "button", class: "tp-swatch" + (active === p.id ? " on" : ""), "aria-pressed": String(active === p.id),
           on: { click: function () {
-            current = p.skin ? NEON : p.c ? { id: p.id, c: Object.assign({}, p.c) } : null;
+            current = p.skin ? skinOf(p) : p.c ? { id: p.id, c: Object.assign({}, p.c) } : null;
             save(current || { id: "parchment" }); apply(current); render(); } } },
           [el("span", { class: "tp-chip", style: "background:" + c.bg + ";border-color:" + c.surface }, [
             el("i", { style: "background:" + c.surface }), el("i", { style: "background:" + c.accent })]), p.name]);

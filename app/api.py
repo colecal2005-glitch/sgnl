@@ -325,6 +325,25 @@ def line(player_id: int, market: str, line: float,
     return out
 
 
+@app.get("/api/props")
+def props_search(q: str = "", date: str | None = None, limit: int = 40) -> dict:
+    """Search tonight's props by player or team (main lines only), for the search bar."""
+    q = q.strip()
+    if len(q) < 2:
+        return {"props": []}
+    ctx = _ctx(_check_date(date))
+    ids = [g["game_id"] for g in ctx.games]
+    if not ids:
+        return {"props": []}
+    like = f"%{q.lower()}%"
+    rows = store.query(
+        f"SELECT player_id, player_name_raw, team_abbr, opp_abbr, market, line, over_odds, game_id FROM props "
+        f"WHERE player_id IS NOT NULL AND COALESCE(is_alt,0)=0 AND game_id IN ({','.join('?' * len(ids))}) "
+        f"AND (LOWER(player_name_raw) LIKE ? OR LOWER(team_abbr)=? OR LOWER(opp_abbr)=?) "
+        f"ORDER BY player_name_raw, market, line LIMIT ?", (*ids, like, q.lower(), q.lower(), max(1, min(limit, 100))))
+    return {"props": [dict(r) for r in rows]}
+
+
 @app.post("/api/refresh")
 def refresh(force: bool = False, date: str | None = None) -> dict:
     from app.refresh import refresh_all
@@ -569,6 +588,19 @@ def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "m
                for e in d.get("entries", []) if e.get("result") is None and len(e.get("legs", [])) > 1]
     res = _kalshi_call(kt.holdings, legs, parlays)
     return {"connected": True, **res}
+
+
+@app.get("/api/kalshi/pnl")
+def kalshi_pnl(request: Request) -> dict:
+    """Your Kalshi profit and loss (this computer only; empty through a share link)."""
+    from app.data import kalshi_trade as kt
+    try:
+        _local_only(request)
+    except HTTPException:
+        return {"connected": False}
+    if not kt.status()["configured"]:
+        return {"connected": False}
+    return {"connected": True, **_kalshi_call(kt.pnl)}
 
 
 class KalshiMoveIn(BaseModel):

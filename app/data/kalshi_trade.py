@@ -112,9 +112,14 @@ def auth_headers(method: str, path: str, key=None, now_ms: int | None = None) ->
 def _call(method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
     base = BASES[env()]
     full_path = "/trade-api/v2" + path
-    headers = auth_headers(method, full_path)
-    with httpx.Client(timeout=15) as c:
-        r = c.request(method, base + path, params=params, json=body, headers=headers)
+    tries = 3 if method == "GET" else 1               # reads retry briefly when Kalshi rate-limits; orders never do
+    for i in range(tries):
+        headers = auth_headers(method, full_path)
+        with httpx.Client(timeout=15) as c:
+            r = c.request(method, base + path, params=params, json=body, headers=headers)
+        if r.status_code != 429 or i == tries - 1:
+            break
+        time.sleep(0.8 * (i + 1))
     if r.status_code >= 400:
         try:
             j = r.json()
@@ -247,7 +252,9 @@ def _account(ticker: str | None = None, shard: int | None = None) -> dict:
             pass
     out = {"env": env(), "balance": total, "shard": shard, "transfer_url": TRANSFER_URL,
            "available": per.get(shard, total if not per else 0.0) if shard is not None else total,
-           "pots": {str(k): round(v, 4) for k, v in sorted(per.items())}}
+           "pots": {str(k): round(v, 4) for k, v in sorted(per.items())},
+           "portfolio_value": _fnum(bal.get("portfolio_value_dollars")) if bal.get("portfolio_value_dollars") is not None
+           else (bal.get("portfolio_value") or 0) / 100}
     params = {"ticker": ticker} if ticker else {"count_filter": "position"}
     pos = _call("GET", "/portfolio/positions", params=params)
     out["positions"] = [p for p in pos.get("market_positions", []) if float(p.get("position_fp") or 0) != 0]
@@ -312,6 +319,73 @@ def holdings(legs: list[dict], parlays: list[dict] | None = None) -> dict:
                                                "contracts": abs(float(p.get("position_fp") or 0)), "cost": float(p.get("market_exposure_dollars") or 0)}
         other.append(h)
     return {"env": acct.get("env"), "holdings": out, "other": other, "other_tickers": [o["ticker"] for o in other]}
+
+
+_pnl_cache: dict = {}
+
+
+def pnl(tz: str = "America/New_York") -> dict:
+    """Profit and loss from Kalshi: settled markets (payout minus what you paid minus fees), grouped by day,
+    plus open positions marked at Kalshi's own portfolio value. Cached 30s."""
+    hit = _pnl_cache.get("v")
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(tz)
+    rows, cursor = [], None
+    for _ in range(20):                                  # up to 4000 settlements
+        params = {"limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        j = _call("GET", "/portfolio/settlements", params=params)
+        rows += j.get("settlements") or []
+        cursor = j.get("cursor")
+        if not cursor:
+            break
+    days: dict[str, dict] = {}
+    items = []
+    for r in rows:
+        cost = (_fnum(r.get("yes_total_cost_dollars")) or 0) + (_fnum(r.get("no_total_cost_dollars")) or 0)
+        fee = _fnum(r.get("fee_cost")) or 0
+        pay = _fnum(r.get("revenue_dollars"))
+        if pay is None:
+            pay = (r.get("revenue") or 0) / 100
+        net = pay - cost - fee
+        try:
+            when = datetime.fromisoformat(str(r.get("settled_time")).replace("Z", "+00:00")).astimezone(zone)
+        except ValueError:
+            continue
+        d = when.date().isoformat()
+        b = days.setdefault(d, {"date": d, "pnl": 0.0, "cost": 0.0, "payout": 0.0, "fees": 0.0, "wins": 0, "losses": 0})
+        b["pnl"] += net; b["cost"] += cost; b["payout"] += pay; b["fees"] += fee
+        b["wins" if net > 0 else "losses"] += 1
+        items.append({"ticker": r.get("ticker"), "date": d, "time": when.isoformat(), "cost": round(cost, 2), "payout": round(pay, 2),
+                      "fees": round(fee, 2), "pnl": round(net, 2), "result": r.get("market_result"),
+                      "combo": str(r.get("ticker", "")).startswith("KXMVE")})
+    today = datetime.now(zone).date()
+
+    def window(n: int | None) -> dict:
+        keep = [b for b in days.values() if n is None or (today - datetime.fromisoformat(b["date"]).date()).days < n]
+        out = {k: round(sum(b[k] for b in keep), 2) for k in ("pnl", "cost", "payout", "fees")}
+        out.update(wins=sum(b["wins"] for b in keep), losses=sum(b["losses"] for b in keep))
+        out["roi"] = round(out["pnl"] / out["cost"], 4) if out["cost"] else None
+        return out
+
+    acct = account()                                   # cached ~15s: cash, Kalshi's value of open positions, positions
+    cash, pv = acct.get("balance") or 0.0, acct.get("portfolio_value") or 0.0
+    open_cost = sum(float(p.get("market_exposure_dollars") or 0) for p in acct.get("positions", []))
+    series = []
+    for i in range(29, -1, -1):
+        d = (today - timedelta(days=i)).isoformat()
+        series.append({"date": d, "pnl": round(days.get(d, {}).get("pnl", 0.0), 2)})
+    items.sort(key=lambda x: x["time"], reverse=True)
+    out = {"env": env(), "cash": round(cash, 2), "open_value": round(pv, 2), "open_cost": round(open_cost, 2),
+           "open_pnl": round(pv - open_cost, 2), "open_count": len(acct.get("positions", [])),
+           "today": window(1), "week": window(7), "month": window(30), "all": window(None),
+           "series": series, "recent": items[:12], "best": max(items, key=lambda x: x["pnl"]) if items else None}
+    _pnl_cache["v"] = (time.time(), out)
+    return out
 
 
 _cm_cache: dict[str, tuple[float, dict]] = {}
