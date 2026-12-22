@@ -1794,6 +1794,52 @@
       .then(function () { kx.busy = false; renderKalshi(); loadKalshi(); });
   }
 
+  // Your own ranking of positions (drag to reorder; the top one is your favorite). Saved in this browser, per sport.
+  function posRankKey() { return "sgnl-pos-rank-" + (NFL ? "nfl" : "nba"); }
+  function posRank() { try { return JSON.parse(localStorage.getItem(posRankKey()) || "[]"); } catch (e) { return []; } }
+  function savePosRank(ids) { try { localStorage.setItem(posRankKey(), JSON.stringify(ids)); } catch (e) { /* private mode */ } }
+  // Put `id` just before `beforeId` (null = at the end) in the order shown. Everything from the top down to the
+  // lowest ranked position counts as ranked; ranks of positions not shown (other periods) are kept after them.
+  function movePos(ordered, id, beforeId) {
+    if (id === beforeId) return;
+    var ids = ordered.map(function (e) { return e.id; }).filter(function (x) { return x !== id; });
+    var at = beforeId == null ? ids.length : ids.indexOf(beforeId);
+    ids.splice(at < 0 ? ids.length : at, 0, id);
+    var old = posRank(), known = {}, shown = {};
+    old.forEach(function (x) { known[x] = 1; }); known[id] = 1;
+    ids.forEach(function (x) { shown[x] = 1; });
+    var cut = 0;
+    ids.forEach(function (x, i) { if (known[x]) cut = i + 1; });
+    savePosRank(ids.slice(0, cut).concat(old.filter(function (x) { return !shown[x]; })));
+    renderStep();
+  }
+  var dragPos = null;
+  function posDrag(card, ordered) {
+    var id = Number(card.getAttribute("data-id"));
+    card.addEventListener("dragstart", function (ev) {
+      dragPos = id; card.classList.add("dragging");
+      try { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", String(id)); } catch (e) { /* old browsers */ }
+    });
+    card.addEventListener("dragend", function () {
+      dragPos = null; card.classList.remove("dragging");
+      document.querySelectorAll(".bd-entry.drop-before, .bd-entry.drop-after").forEach(function (x) { x.classList.remove("drop-before", "drop-after"); });
+    });
+    card.addEventListener("dragover", function (ev) {
+      if (dragPos == null || dragPos === id) return;
+      ev.preventDefault();
+      var r = card.getBoundingClientRect(), after = ev.clientY > r.top + r.height / 2;
+      card.classList.toggle("drop-after", after); card.classList.toggle("drop-before", !after);
+    });
+    card.addEventListener("dragleave", function () { card.classList.remove("drop-before", "drop-after"); });
+    card.addEventListener("drop", function (ev) {
+      if (dragPos == null || dragPos === id) return;
+      ev.preventDefault();
+      var after = card.classList.contains("drop-after"), i = ordered.map(function (e) { return e.id; }).indexOf(id);
+      var before = after ? (ordered[i + 1] && ordered[i + 1].id !== dragPos ? ordered[i + 1].id : (ordered[i + 2] ? ordered[i + 2].id : null)) : id;
+      movePos(ordered, dragPos, before);
+    });
+  }
+
   function boardResults() {
     loadBoard(false);
     if (!board.liveTimer) pollLive();
@@ -1831,12 +1877,29 @@
       boardCard("Parlays", d.parlays, "at the combined price"),
       boardCard("Every leg (singles + parlay legs)", d.legs, "if each leg were bet alone")));
 
-    wrap.appendChild(h("h4", { class: "rs-h" }, "All positions"));
-    wrap.appendChild(h("div", { class: "bd-list" }, d.entries.map(function (e) {
-      var single = e.kind !== "parlay" && e.legs[0];
-      return h("article", { class: "bd-entry " + (e.result || "wait") + (single ? " clickable" : ""), id: "pos-" + e.id,
-          title: single ? "Click for the full analysis" : null,
+    wrap.appendChild(h("h4", { class: "rs-h" }, "All positions", h("span", { class: "muted small rank-hint" }, " · drag ⠿ to rank them; the top one is your favorite")));
+    var rank = posRank(), rpos = {};
+    rank.forEach(function (id, i) { rpos[id] = i; });
+    var ordered = d.entries.slice().sort(function (a, b) {
+      var ra = rpos[a.id], rb = rpos[b.id];
+      if (ra != null || rb != null) return ra == null ? 1 : rb == null ? -1 : ra - rb;
+      return 0;
+    });
+    var list = h("div", { class: "bd-list" });
+    wrap.appendChild(list);
+    ordered.forEach(function (e, idx) {
+      var single = e.kind !== "parlay" && e.legs[0], ranked = rpos[e.id] != null;
+      var card = h("article", { class: "bd-entry " + (e.result || "wait") + (single ? " clickable" : "") + (ranked && idx === 0 ? " fav" : ""), id: "pos-" + e.id,
+          "data-id": e.id, draggable: "true",
+          title: single ? "Click for the full analysis · drag to rank" : "Drag to rank",
           onclick: single ? function (ev) { if (!ev.target.closest("button, a")) openPosition(e, e.legs[0]); } : null },
+        h("div", { class: "bd-rank" },
+          h("span", { class: "bd-grip", "aria-hidden": "true", title: "Drag to rank" }, "⠿"),
+          ranked && idx === 0 ? h("span", { class: "bd-fav" }, "★ Favorite") : ranked ? h("span", { class: "bd-rn" }, "#" + (idx + 1)) : null,
+          h("button", { type: "button", class: "bd-star" + (ranked && idx === 0 ? " on" : ""), title: idx === 0 && ranked ? "Your favorite" : "Make this your favorite (move to top)",
+            "aria-label": "Make favorite", onclick: function (ev) { ev.stopPropagation(); movePos(ordered, e.id, ordered[0].id); } }, ranked && idx === 0 ? "★" : "☆"),
+          ranked ? h("button", { type: "button", class: "link-btn bd-unrank", title: "Take this out of your ranking",
+            onclick: function (ev) { ev.stopPropagation(); savePosRank(posRank().filter(function (x) { return x !== e.id; })); renderStep(); } }, "unrank") : null),
         h("div", { class: "bd-head" },
           h("div", { class: "bd-title" }, e.kind !== "parlay" && e.legs[0]
               ? h("button", { type: "button", class: "bd-open", title: "Open the analysis", onclick: function () { openPosition(e, e.legs[0]); } },
@@ -1868,7 +1931,9 @@
             holdFor(e, l, i) ? holdingStrip(holdFor(e, l, i)) : null);
         })),
         parlayHold(e) ? h("div", { class: "kh-parlay" }, h("div", { class: "kh-ph" }, "Your Kalshi parlay"), holdingStrip(parlayHold(e))) : null);
-    })));
+      posDrag(card, ordered);
+      list.appendChild(card);
+    });
     var others = (board.hold && board.hold.other) || [];
     if (others.length) wrap.appendChild(h("section", { class: "kh-others" },
       h("div", { class: "sec-head" }, h("h3", null, "Also on your Kalshi account"), h("span", { class: "muted small" }, " · held, but not one of the positions above")),
