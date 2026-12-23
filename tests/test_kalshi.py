@@ -32,5 +32,5 @@ def test_normalize_ladder():
     by = {r["line"]: r for r in rows}
     assert set(by) == {9.5, 14.5}
     assert by[9.5]["is_alt"] == 0 and by[9.5]["over_odds"] == -144 and by[9.5]["under_odds"] == 117
-    assert by[14.5]["is_alt"] == 1 and by[14.5]["under_odds"] is None
+    assert by[14.5]["is_alt"] == 1 and by[14.5]["under_odds"] is not None   # Kalshi sells NO on every rung
     assert by[9.5]["home_abbr"] == "DAL" and by[9.5]["away_abbr"] == "CHI"

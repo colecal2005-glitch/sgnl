@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS props (
     event_id TEXT, game_id TEXT,
     player_name_raw TEXT, player_id INTEGER,
     team_abbr TEXT, opp_abbr TEXT,
-    market TEXT,                      -- pts | reb | ast | 3pm | pra
+    market TEXT,                      -- pts | reb | ast | 3pm | pra | stl | blk | dd2 | td3
     line REAL, over_odds INTEGER, under_odds INTEGER,
     fetched_at TEXT,
     is_alt INTEGER DEFAULT 0          -- 1 = alternate-line ladder (Over only)
@@ -138,7 +138,8 @@ def db():
         con.close()
 
 
-MIGRATIONS = [("props", "is_alt", "INTEGER DEFAULT 0")]
+MIGRATIONS = [("props", "is_alt", "INTEGER DEFAULT 0"),
+              ("board_leg", "side", "TEXT DEFAULT 'over'"), ("pick_log", "side", "TEXT DEFAULT 'over'")]
 
 
 def init_db() -> None:
@@ -146,7 +147,7 @@ def init_db() -> None:
         con.executescript(NFL_SCHEMA if sport.is_nfl() else SCHEMA)
         for table, col, decl in MIGRATIONS:
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
-            if col not in cols:
+            if cols and col not in cols:          # (a table made later gets the column from its own schema)
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 

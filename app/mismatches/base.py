@@ -201,7 +201,8 @@ class Context:
     def logs(self) -> pd.DataFrame:
         """All game logs (DNPs already excluded), sorted newest first."""
         df = store.read_df("game_logs")
-        df["pra"] = df["pts"] + df["reb"] + df["ast"]
+        from app.hitrates import add_derived
+        df = add_derived(df)
         df["3pm"] = df["fg3m"]
         return df.sort_values("game_date", ascending=False)
 
@@ -246,7 +247,8 @@ class PrevSeasonContext(Context):
             df = store.read_df(self.prefix + "game_logs")
         except Exception:  # noqa: BLE001  (not fetched yet)
             return pd.DataFrame(columns=["player_id", "game_id", "game_date", "opp_abbr"])
-        df["pra"] = df["pts"] + df["reb"] + df["ast"]
+        from app.hitrates import add_derived
+        df = add_derived(df)
         df["3pm"] = df["fg3m"]
         return df.sort_values("game_date", ascending=False)
 

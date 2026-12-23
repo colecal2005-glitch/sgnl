@@ -16,7 +16,8 @@ shows, logs or sends the key anywhere but Kalshi's API, where it signs each requ
 Requests are signed as Kalshi documents: timestamp(ms) + METHOD + path (with /trade-api/v2, no query),
 with RSA-PSS/SHA-256 (salt = digest length) or Ed25519, base64, in the KALSHI-ACCESS-* headers.
 Orders go to the V2 endpoint POST /portfolio/events/orders: side "bid" buys YES (= the Over),
-side "ask" sells YES; price is always the YES price as a dollar string.
+side "ask" sells YES; price is always the YES price as a dollar string. Kalshi nets YES and NO in a market, so
+buying NO (the Under) at p is selling YES at 1 - p, and selling NO you hold is buying YES back at 1 - p.
 """
 from __future__ import annotations
 
@@ -173,6 +174,8 @@ def find_market(date_et: str, market: str, line: float, player_name: str, team: 
         if mk != market:
             continue
         name, _, n = (m.get("yes_sub_title") or "").rpartition(": ")
+        if market in ("dd2", "td3"):              # Yes/No: the sub-title is just the name
+            name, n = m.get("yes_sub_title") or "", f"{want_n}+"
         if not n.endswith("+") or _norm(name) != who:
             continue
         try:
@@ -197,6 +200,12 @@ def _levels(rows) -> list[tuple[float, float]]:
         except (TypeError, ValueError):
             pass
     return out
+
+
+def flip_book(book: dict) -> dict:
+    """A YES book seen from the NO side: NO asks = 1 - YES bids, NO bids = 1 - YES asks."""
+    return {"bids": [{"price": round(1 - a["price"], 4), "size": a["size"]} for a in book.get("asks", [])],
+            "asks": [{"price": round(1 - b["price"], 4), "size": b["size"]} for b in book.get("bids", [])]}
 
 
 def orderbook(ticker: str, depth: int = 10) -> dict:
@@ -457,8 +466,11 @@ def move_cash(amount: float, from_shard: int, to_shard: int) -> dict:
     return {"transfer_id": res.get("transfer_id"), "amount": round(amount, 2), "from": from_shard, "to": to_shard}
 
 
-def build_order(ticker: str, action: str, count: float, price: float, tif: str) -> dict:
-    """Validated V2 order body. action: buy (YES / the Over) or sell (YES you hold)."""
+def build_order(ticker: str, action: str, count: float, price: float, tif: str, side: str = "yes") -> dict:
+    """Validated V2 order body. action: buy or sell; side: yes (the Over) or no (the Under).
+    price is the price of `side`; a NO order is sent as the opposite YES order at 1 - price."""
+    if side not in ("yes", "no"):
+        raise ValueError("side must be yes or no")
     if action not in ("buy", "sell"):
         raise ValueError("action must be buy or sell")
     if tif not in ("good_till_canceled", "immediate_or_cancel"):
@@ -469,8 +481,10 @@ def build_order(ticker: str, action: str, count: float, price: float, tif: str) 
         raise ValueError("price must be between $0.01 and $0.99")
     if not re.fullmatch(r"[A-Z0-9.\-]+", ticker or ""):
         raise ValueError("bad ticker")
-    body = {"ticker": ticker, "side": "bid" if action == "buy" else "ask",
-            "count": f"{round(count, 2):.2f}", "price": f"{round(price, 2):.4f}",
+    buys_yes = (action == "buy") == (side == "yes")
+    yes_price = price if side == "yes" else 1 - price
+    body = {"ticker": ticker, "side": "bid" if buys_yes else "ask",
+            "count": f"{round(count, 2):.2f}", "price": f"{round(yes_price, 2):.4f}",
             "time_in_force": tif, "self_trade_prevention_type": "taker_at_cross",
             "client_order_id": "sig-" + uuid.uuid4().hex[:20]}
     if action == "sell" and tif == "immediate_or_cancel":
@@ -478,8 +492,8 @@ def build_order(ticker: str, action: str, count: float, price: float, tif: str) 
     return body
 
 
-def place_order(ticker: str, action: str, count: float, price: float, tif: str) -> dict:
-    res = _call("POST", "/portfolio/events/orders", body=build_order(ticker, action, count, price, tif))
+def place_order(ticker: str, action: str, count: float, price: float, tif: str, side: str = "yes") -> dict:
+    res = _call("POST", "/portfolio/events/orders", body=build_order(ticker, action, count, price, tif, side))
     forget_account()
     return res
 
@@ -535,11 +549,14 @@ def combo(date_et: str, legs: list[dict]) -> dict:
     for l in legs:
         m = find_market(l.get("date") or date_et, l["market"], float(l["line"]), l["player_name"], l.get("team"), l.get("opp"))
         if m is None:
-            missing.append(f"{l['player_name']} over {l['line']} {l['market']}")
+            missing.append(f"{l['player_name']} {'under' if l.get('side') == 'no' else 'over'} {l['line']} {l['market']}")
         else:
+            no = l.get("side") == "no"
+            yb, ya = _fnum(m.get("yes_bid_dollars")), _fnum(m.get("yes_ask_dollars"))
             found.append({"player_name": l["player_name"], "market": l["market"], "line": l["line"],
-                          "ticker": m["ticker"], "event_ticker": m["event_ticker"],
-                          "yes_bid": _fnum(m.get("yes_bid_dollars")), "yes_ask": _fnum(m.get("yes_ask_dollars"))})
+                          "ticker": m["ticker"], "event_ticker": m["event_ticker"], "side": "no" if no else "yes",
+                          # yes_bid / yes_ask = the price of the side this leg takes
+                          "yes_bid": (1 - ya if ya else None) if no else yb, "yes_ask": (1 - yb if yb else None) if no else ya})
     if missing:
         return {"ok": False, "legs": found, "missing": missing,
                 "problem": "Kalshi has no open market for: " + "; ".join(missing) + "."}
@@ -549,10 +566,10 @@ def combo(date_et: str, legs: list[dict]) -> dict:
     if coll is None:
         return {"ok": False, "legs": found, "problem": "Kalshi doesn't offer a parlay with these legs right now "
                 "(its parlay collection doesn't include one of these games, or the leg count is out of range)."}
-    key = tuple(sorted(f["ticker"] for f in found))
+    key = tuple(sorted(f["ticker"] + ":" + f["side"] for f in found))
     if key not in _combo_cache:
         j = _call("POST", f"/multivariate_event_collections/{coll['collection_ticker']}",
-                  body={"selected_markets": [{"market_ticker": f["ticker"], "event_ticker": f["event_ticker"], "side": "yes"}
+                  body={"selected_markets": [{"market_ticker": f["ticker"], "event_ticker": f["event_ticker"], "side": f["side"]}
                                              for f in found]})
         _combo_cache[key] = {"ticker": j["market_ticker"], "event_ticker": j["event_ticker"]}
     c = _combo_cache[key]

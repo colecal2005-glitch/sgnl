@@ -35,9 +35,10 @@ import pandas as pd
 
 from app.config import (BASELINE_GAMES, EDGE_L20_WEIGHT, EDGE_MARKET_GAMES, EDGE_MIN_SAMPLE, EDGE_SHRINK_GAMES,
                         EDGE_SOLID_PTS, EDGE_STRONG_DIFF, EDGE_STRONG_PTS)
-from app.hitrates import STAT_COL
+from app.hitrates import STAT_COL, YES_NO, add_derived
 
 STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast",
+             "stl": "steals", "blk": "blocks", "dd2": "double-doubles", "td3": "triple-doubles",
              "pass_yds": "passing yards", "pass_td": "passing TDs", "rush_yds": "rushing yards",
              "rec_yds": "receiving yards", "rec": "catches", "rr_yds": "rush+rec yards", "td": "touchdowns"}
 TIERS = ("None", "Lean", "Solid", "Strong")
@@ -54,6 +55,9 @@ SIMILAR_LABEL = {
     "iso": "games against the 10 teams that face the most one-on-one plays",
     "transition": "games against the 10 teams that allow the most fast breaks",
     "post": "games against the 10 teams that face the most post-ups",
+    "steal": "games against the 10 teams that give up the most steals",
+    "block": "games against the 10 teams that get the most shots blocked",
+    "stuff": "games against the 10 teams that give up the most rebounds and assists in fast games",
 }
 TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 FRIENDLY_THIRD = 2 / 3
@@ -66,9 +70,7 @@ def with_usual(logs: pd.DataFrame, market: str, n: int | None = None) -> pd.Data
         from app import sport
         n = sport.tuning().baseline_games if sport.is_nfl() else BASELINE_GAMES
     col = STAT_COL[market]
-    df = logs.sort_values("game_date").copy()
-    if col not in df.columns:  # pra
-        df["pra"] = df["pts"] + df["reb"] + df["ast"]
+    df = add_derived(logs.sort_values("game_date"))
     df["stat"] = df[col].astype(float)
     df["usual"] = df["stat"].shift(1).rolling(n, min_periods=3).mean()
     df["beat"] = df["stat"] - df["usual"]
@@ -182,7 +184,16 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     fair = fair_american(our)
     s = [f"The line ({line:g} {stat}) is {abs(gap):.1f} {above} his {n_base}-game average ({usual_now:.1f}). "
          f"He's gone over it in {hits20} of his last {n20}."]
-    if diff is not None and len(sim_all):
+    if market in YES_NO:        # double-/triple-double: talk in "how often", not averages
+        what = STAT_NAME[market][:-1]
+        s = [f"He's had a {what} in {usual_now:.0%} of his last {n_base} games and {hits20} of his last {n20}."]
+        if diff is not None and len(sim_all):
+            s.append(f"In {similar_label} he got one {avg_sim:.0%} of the time ({beats} of {n}), vs {avg_oth:.0%} "
+                     f"in his other games" + (" (small sample)." if len(sim_all) < EDGE_MIN_SAMPLE else "."))
+        else:
+            s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
+                     f"{beats_all} of {len(allg)}.")
+    elif diff is not None and len(sim_all):
         s.append(f"In {similar_label} he averages {avg_sim:.1f}, vs {avg_oth:.1f} in his other games "
                  f"({diff:+.1f}), and cleared a line that far {above} his average {beats} of {n} times"
                  + (" (small sample)." if len(sim_all) < EDGE_MIN_SAMPLE else "."))

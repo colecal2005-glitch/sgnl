@@ -81,6 +81,10 @@ html[data-skin="ticket"]:not(#_) {
   [data-mk="pra"], [data-mk="rr_yds"] { --mk: #00DD94; }
   [data-mk="rec"] { --mk: #2EE6D6; }
   [data-mk="td"] { --mk: #FF7A59; }
+  [data-mk="stl"] { --mk: #2EE6D6; }
+  [data-mk="blk"] { --mk: #FF7A59; }
+  [data-mk="dd2"] { --mk: #E8D44D; }
+  [data-mk="td3"] { --mk: #FF4D6D; }
   .legs.cards .leg[data-mk] {
     background:
       radial-gradient(420px 170px at 100% 0%, color-mix(in srgb, var(--mk) 16%, transparent), transparent 70%),

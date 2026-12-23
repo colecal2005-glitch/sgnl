@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS board_leg (
     entry_id INTEGER, idx INTEGER, player_id INTEGER, player_name TEXT, game_id TEXT,
     team_abbr TEXT, opp_abbr TEXT, market TEXT, line REAL, over_odds INTEGER, estimated INTEGER,
     is_alt INTEGER, our_chance REAL, book_fair REAL, edge_tier TEXT, mismatch TEXT,
-    actual REAL, hit INTEGER, result TEXT,
+    actual REAL, hit INTEGER, result TEXT, side TEXT DEFAULT 'over',   -- over | under (Kalshi NO)
     PRIMARY KEY (entry_id, idx)
 );
 """
@@ -35,6 +35,7 @@ def init() -> None:
     store.init_db()
     with store.db() as con:
         con.executescript(SCHEMA)
+    store.init_db()                                 # adds `side` to a board made before Unders existed
 
 
 def to_dec(american: float) -> float:
@@ -100,20 +101,21 @@ def add(entry: dict) -> dict:
             "our_chance": round(float(l["our_chance"]), 4),
             "book_fair": round(book_fair(odds, vig.get((pid, mkt)) if not est else TYPICAL_VIG), 4),
             "edge_tier": l.get("edge_tier"), "mismatch": l.get("mismatch"),
-            "actual": None, "hit": None, "result": None,
+            "actual": None, "hit": None, "result": None, "side": "under" if l.get("side") == "under" else "over",
         })
-    if len({(l["player_id"], l["market"]) for l in legs}) < len(legs):
+    if len({(l["player_id"], l["market"]) for l in legs}) < len(legs):    # (over AND under of one prop = no bet)
         return {"ok": False, "message": "Same player and bet type twice in one parlay."}
     if kind == "single":
         l = legs[0]
         dupe = store.query(
             "SELECT e.id FROM board_entry e JOIN board_leg g ON g.entry_id=e.id WHERE e.kind='single' AND "
-            "e.slate_date=? AND g.player_id=? AND g.market=? AND g.line=?", (date, l["player_id"], l["market"], l["line"]))
+            "e.slate_date=? AND g.player_id=? AND g.market=? AND g.line=? AND COALESCE(g.side,'over')=?",
+            (date, l["player_id"], l["market"], l["line"], l["side"]))
         if dupe:
-            return {"ok": False, "message": f"{l['player_name']} O {l['line']} is already on your board.", "id": dupe[0]["id"]}
+            return {"ok": False, "message": f"{l['player_name']} {_ou(l)} {l['line']} is already on your board.", "id": dupe[0]["id"]}
     c = _combine(legs)
     name = (entry.get("name") or "").strip()[:60] or (
-        f"{legs[0]['player_name']} O {legs[0]['line']}" if kind == "single" else f"{len(legs)}-leg parlay")
+        f"{legs[0]['player_name']} {_ou(legs[0])} {legs[0]['line']}" if kind == "single" else f"{len(legs)}-leg parlay")
     with store.db() as con:
         cur = con.execute(
             "INSERT INTO board_entry (slate_date, kind, name, created_at, n_legs, american_odds, our_chance, book_fair, "
@@ -125,6 +127,15 @@ def add(entry: dict) -> dict:
         con.executemany(f"INSERT INTO board_leg ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                         [(eid, *l.values()) for l in legs])
     return {"ok": True, "id": eid, "message": f"Added {name} to your board."}
+
+
+def _ou(l: dict) -> str:
+    return "U" if l.get("side") == "under" else "O"
+
+
+def hit_of(actual: float, line: float, side: str | None) -> int:
+    """Over: beat the line. Under (Kalshi NO): stayed below it. Lines end in .5, so no pushes."""
+    return int(actual < line) if side == "under" else int(actual > line)
 
 
 def remove(entry_id: int) -> dict:
@@ -165,7 +176,7 @@ def _settle(con, entry_id: int) -> None:
 def grade(today: str) -> dict:
     """Mark every waiting leg from finished games, then settle the entries. Box scores must already be pulled."""
     init()
-    legs = store.query("SELECT entry_id, idx, player_id, game_id, market, line FROM board_leg l JOIN board_entry e "
+    legs = store.query("SELECT entry_id, idx, player_id, game_id, market, line, side FROM board_leg l JOIN board_entry e "
                        "ON e.id=l.entry_id WHERE l.result IS NULL AND e.slate_date<=?", (today,))
     if not legs:
         return {"ok": True, "message": "Board: nothing waiting.", "graded": 0}
@@ -183,7 +194,7 @@ def grade(today: str) -> dict:
                 actual, hit, res = None, None, "void"
             else:
                 actual = float(r["v"])
-                hit = int(actual > l["line"])
+                hit = hit_of(actual, l["line"], l.get("side"))
                 res = "hit" if hit else "miss"
             con.execute("UPDATE board_leg SET actual=?, hit=?, result=? WHERE entry_id=? AND idx=?",
                         (actual, hit, res, l["entry_id"], l["idx"]))

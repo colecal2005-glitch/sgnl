@@ -29,9 +29,13 @@ MARKETS = {
     "player_assists": "ast",
     "player_threes": "3pm",
     "player_points_rebounds_assists": "pra",
+    "player_steals": "stl",
+    "player_blocks": "blk",
+    "player_double_double": "dd2",
+    "player_triple_double": "td3",
 }
 # Alternate-line ladders: Over-only, many lines per player. Same normalized market, is_alt=1.
-ALT_MARKETS = {f"{k}_alternate": v for k, v in MARKETS.items()}
+ALT_MARKETS = {f"{k}_alternate": v for k, v in MARKETS.items() if v not in ("dd2", "td3")}  # Yes/No: no ladder
 ET = ZoneInfo("America/New_York")
 
 # Odds API team names that differ from nba_api's full_name.
@@ -119,8 +123,8 @@ def normalize_event(ev: dict, fetched_at: str) -> list[dict]:
             for o in m.get("outcomes", []):
                 name, point = o.get("description"), o.get("point")
                 side = {"Yes": "Over", "No": "Under"}.get(o.get("name"), o.get("name"))
-                if mk == "td" and point is None:
-                    point = 0.5                      # anytime TD: Yes = Over 0.5
+                if mk in ("td", "dd2", "td3") and point is None:
+                    point = 0.5                      # Yes/No (anytime TD, double/triple-double): Yes = Over 0.5
                 if not name or point is None or side not in ("Over", "Under"):
                     continue
                 row = out.setdefault((name, mk, float(point), is_alt), {

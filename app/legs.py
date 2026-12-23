@@ -13,9 +13,11 @@ from app.config import MIN_AVG_MINUTES_L10, TOP_K
 from app.edge import TIER_RANK, edge_for, meets
 from app.hitrates import hit_rates, use_last_played
 from app.mismatches import ORDER, Context, get, markets as sport_markets
+from app.unders import flip_rates, has_mirror, price_ok, tough_ok, under_edge
 
-ALL_MARKETS = ["pts", "reb", "ast", "3pm", "pra"]
+ALL_MARKETS = ["pts", "reb", "ast", "3pm", "pra", "stl", "blk", "dd2", "td3"]
 MARKET_LABEL = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "3pm": "3PT made", "pra": "Pts+Reb+Ast",
+                "stl": "Steals", "blk": "Blocks", "dd2": "Double-double", "td3": "Triple-double",
                 "pass_yds": "Passing yards", "pass_td": "Passing TDs", "rush_yds": "Rushing yards",
                 "rec_yds": "Receiving yards", "rec": "Receptions", "rr_yds": "Rush+Rec yards", "td": "Anytime TD"}
 
@@ -61,7 +63,7 @@ def top_groups(legs: list[dict], k: int) -> list[dict]:
 
 def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
                markets: list[str] | None = None, k: int = TOP_K,
-               include_alt: bool = True, min_edge: str = "any") -> tuple[list[dict], dict]:
+               include_alt: bool = True, min_edge: str = "any", include_under: bool = True) -> tuple[list[dict], dict]:
     """Return (legs sorted by edge, then mismatch score; diagnostics).
 
     min_edge filters on the line-relative edge tier (app/edge.py): any | lean | solid | strong.
@@ -103,6 +105,7 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             continue
         legs.append({
             **p,
+            "side": "over",
             "player_name": p["player_name_raw"],
             "mismatch": mismatch,
             "mismatch_score": round(res.score, 4),
@@ -118,15 +121,51 @@ def build_legs(ctx: Context, mismatch: str, game_ids: list[str] | None = None,
             "edge_pct": edge["edge_pct"] if edge["edge_pct"] is not None else -1.0,
             **hr,
         })
+    if include_under and not sport.is_nfl() and has_mirror(scorer):
+        legs += _under_legs(ctx, scorer, props, allowed, scores, min_edge, diag)
     legs.sort(key=leg_rank)
     diag["qualifying_legs"] = len(legs)
     diag["qualifying_alt_legs"] = sum(1 for l in legs if l.get("is_alt"))
     return top_groups(legs, k), diag
 
 
+def _under_legs(ctx: Context, scorer, props: list[dict], allowed: set, scores: dict, min_edge: str,
+                diag: dict) -> list[dict]:
+    """The No side (app/unders.py): strong player, one of tonight's toughest matchups for the signal."""
+    out = []
+    for p in props:
+        if p["market"] not in allowed or not price_ok(p):
+            continue
+        res = scores.get(int(p["player_id"]))
+        if not tough_ok(res) or ctx.is_out(p["player_id"]):
+            continue
+        logs = ctx.player_logs(p["player_id"])
+        hr = hit_rates(logs, p["market"], p["line"], today=ctx.date_et)
+        use_last_played(hr, ctx, p["player_id"], ctx.date_et)
+        if hr["avg_min_l10"] < MIN_AVG_MINUTES_L10:
+            continue
+        edge = under_edge(ctx, scorer, p["player_id"], p["market"], p["line"], p["under_odds"])
+        if not meets(edge["tier"], min_edge):
+            diag["dropped_edge"] += 1
+            continue
+        out.append({
+            **p, "prop_id": f"{p['prop_id']}:u", "side": "under",
+            "over_odds": p["under_odds"], "under_odds": p["over_odds"],   # over_odds = the price of THIS bet
+            "player_name": p["player_name_raw"], "mismatch": scorer.key,
+            "mismatch_score": round(res.score, 4), "player_pct": res.player_pct, "defense_pct": res.defense_pct,
+            "reason": res.reason, "player_metrics": res.player_metrics, "defense_metrics": res.defense_metrics,
+            "notes": res.notes, "injury_status": ctx.status.get(int(p["player_id"])),
+            "edge": edge, "edge_tier": edge["tier"],
+            "edge_pct": edge["edge_pct"] if edge.get("edge_pct") is not None else -1.0,
+            **flip_rates(hr),
+        })
+    diag["qualifying_under_legs"] = len(out)
+    return out
+
+
 def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | None = None,
                      markets: list[str] | None = None, k: int = TOP_K,
-                     include_alt: bool = True, min_edge: str = "any") -> tuple[list[dict], dict]:
+                     include_alt: bool = True, min_edge: str = "any", include_under: bool = True) -> tuple[list[dict], dict]:
     """Union of legs across several mismatches. A prop qualifies if ANY selected mismatch justifies it.
 
     A prop justified by more than one keeps the mismatch with the best edge as the primary
@@ -136,7 +175,8 @@ def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | 
     merged: dict[str, dict] = {}
     per: dict[str, dict] = {}
     for key in mismatches:
-        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt, min_edge=min_edge)
+        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt, min_edge=min_edge,
+                                include_under=include_under)
         per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"],
                     "dropped_edge": diag["dropped_edge"]}
         s = get(key)

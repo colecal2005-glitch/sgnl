@@ -7,10 +7,28 @@ import pandas as pd
 
 
 STAT_COL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pra",
+            "stl": "stl", "blk": "blk", "dd2": "dd2", "td3": "td3",   # dd2/td3: 1 if he got one, else 0
             # NFL (app/nfl): its game_logs carry one column per bet type
             "pass_yds": "pass_yds", "pass_td": "pass_td", "rush_yds": "rush_yds", "rec_yds": "rec_yds",
             "rec": "rec", "rr_yds": "rr_yds", "td": "td"}
 WINDOWS = (5, 10, 20)
+# Yes/No bets stored as Over 0.5 (the stat is 1 when it happened).
+YES_NO = {"dd2", "td3"}
+
+
+def add_derived(df: pd.DataFrame) -> pd.DataFrame:
+    """NBA box-score logs + pra, dd2 (double-double: 10+ in two of pts/reb/ast/stl/blk) and td3 (three)."""
+    if "pts" not in df.columns or "reb" not in df.columns:
+        return df
+    df = df.copy()
+    if "pra" not in df.columns:
+        df["pra"] = df["pts"] + df["reb"] + df["ast"]
+    if "dd2" not in df.columns:
+        cats = [c for c in ("pts", "reb", "ast", "stl", "blk") if c in df.columns]
+        tens = sum((df[c].fillna(0) >= 10).astype(int) for c in cats)
+        df["dd2"] = (tens >= 2).astype(int)
+        df["td3"] = (tens >= 3).astype(int)
+    return df
 
 
 def hit_rates(logs: pd.DataFrame, market: str, line: float, today: str | None = None) -> dict:
@@ -19,8 +37,7 @@ def hit_rates(logs: pd.DataFrame, market: str, line: float, today: str | None = 
     Returns {"l5": .8, "l5_n": 5, "l10": ..., "l20": ..., "last20": [newest..oldest values], "small_sample": bool, "avg_min_l10": float}.
     Rate is computed on what's available if fewer than N games.
     """
-    if "pra" not in logs.columns and "pts" in logs.columns:
-        logs = logs.assign(pra=logs["pts"] + logs["reb"] + logs["ast"])
+    logs = add_derived(logs)
     from app import sport
     stale_days = sport.tuning().stale_days
     vals = logs[STAT_COL[market]].tolist()

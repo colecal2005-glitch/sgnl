@@ -40,7 +40,11 @@
     { key: "reb", name: "Rebounds", short: "Reb" },
     { key: "ast", name: "Assists", short: "Ast" },
     { key: "3pm", name: "3PT made", short: "3PM" },
-    { key: "pra", name: "Pts+Reb+Ast", short: "PRA" }
+    { key: "pra", name: "Pts+Reb+Ast", short: "PRA" },
+    { key: "stl", name: "Steals", short: "Stl" },
+    { key: "blk", name: "Blocks", short: "Blk" },
+    { key: "dd2", name: "Double-double", short: "DD" },
+    { key: "td3", name: "Triple-double", short: "TD" }
   ];
   var MARKET_BY_KEY = {};
   MARKETS.forEach(function (m) { MARKET_BY_KEY[m.key] = m; });
@@ -129,6 +133,7 @@
     l20Only: false,           // singles: only picks over tonight's line in 65%+ of his last 20
     filtersOpen: false,
     browseMarket: "all",      // bet-type filter on the singles lists
+    browseSide: "all",        // all | over | under (Kalshi NO)
     singlesSort: "edge",
     singlesView: "cards",     // cards (big, phone-friendly) | table (dense)
     lineOverrides: {},        // "player|market" -> leg repriced at a line the user picked
@@ -295,6 +300,16 @@
   }
   function marketShort(k) { return (MARKET_BY_KEY[k] && MARKET_BY_KEY[k].short) || k; }
   function marketName(k) { return (MARKET_BY_KEY[k] && MARKET_BY_KEY[k].name) || k; }
+  // Double-/triple-doubles are Yes/No bets stored as Over 0.5: say "Double-double · Yes", not "Over 0.5".
+  var YES_NO = { dd2: 1, td3: 1 };
+  // Under picks (Kalshi NO contracts) carry side "under"; their over_odds is the price of the Under.
+  function isUnder(l) { return !!l && l.side === "under"; }
+  var UNDER_PRE = { "Over ": "Under ", "over ": "under ", "O ": "U ", "o": "u" };
+  function bet(l, pre, nameFn) {
+    if (YES_NO[l.market]) return nameFn(l.market) + (isUnder(l) ? " · No" : " · Yes");
+    return (isUnder(l) ? UNDER_PRE[pre] || pre : pre) + l.line + " " + nameFn(l.market);
+  }
+  function won(l, v, line) { return isUnder(l) ? v < line : v > line; }   // did this game cash the pick
   function fmtMetricValue(m) {
     var v = m.value, u = m.unit || "";
     if (v == null) return "—";
@@ -565,6 +580,8 @@
     var e = leg.edge || {};
     var js = leg.mismatches && leg.mismatches.length ? leg.mismatches : (leg.mismatch ? [{ key: leg.mismatch, reason: leg.reason }] : []);
     var primary = js.filter(function (j) { return j.key === leg.mismatch; })[0] || js[0];
+    if (e.matchup_diff != null && e.avg_other > 0 && YES_NO[leg.market])
+      return "Got one " + Math.round(e.avg_similar * 100) + "% of the time " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") + " vs " + Math.round(e.avg_other * 100) + "% otherwise";
     if (e.matchup_diff != null && e.avg_other > 0)
       return "Averages " + fmtNum(e.avg_similar, 1) + " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") + " vs " + fmtNum(e.avg_other, 1) + " otherwise";
     return primary && primary.reason ? String(primary.reason) : "";
@@ -574,7 +591,7 @@
     if (vals.length < 3) return null;
     var hi = Math.max.apply(null, vals.concat([line])) || 1, w = 46, hgt = 16, n = vals.length;
     var pts = vals.map(function (v, i) { return (i * w / (n - 1)).toFixed(1) + "," + (hgt - (v / hi) * hgt).toFixed(1); }).join(" ");
-    var ly = (hgt - (line / hi) * hgt).toFixed(1), over = vals.filter(function (v) { return v > line; }).length;
+    var ly = (hgt - (line / hi) * hgt).toFixed(1), over = vals.filter(function (v) { return won(leg, v, line); }).length;
     return s("svg", { class: "tape-spark " + (over / n >= .5 ? "up" : "dn"), width: w, height: hgt, viewBox: "0 0 " + w + " " + hgt, "aria-hidden": "true" },
       s("line", { x1: 0, x2: w, y1: ly, y2: ly, class: "ts-line" }), s("polyline", { points: pts, class: "ts-path" }));
   }
@@ -586,7 +603,7 @@
     clear(pop);
     pop.setAttribute("data-mk", leg.market);
     pop.appendChild(h("div", { class: "tp-top" },
-      h("div", null, h("div", { class: "tp-name" }, name), h("div", { class: "tp-sub" }, leg.team_abbr + " v " + leg.opp_abbr + " · Over " + leg.line + " " + marketShort(leg.market) +
+      h("div", null, h("div", { class: "tp-name" }, name), h("div", { class: "tp-sub" }, leg.team_abbr + " v " + leg.opp_abbr + " · " + bet(leg, "Over ", marketShort) +
         (leg.over_odds != null ? " · " + fmtOdds(leg.over_odds) : ""))),
       e.edge_pts != null ? h("div", { class: "tp-edge " + (e.edge_pts > 0 ? "up" : "dn") }, signedPts(e.edge_pts), h("small", null, "edge")) : null));
     if (e.our_chance != null) pop.appendChild(h("div", { class: "tp-bars" },
@@ -633,7 +650,7 @@
         onmouseenter: function (ev) { tapePop(l, ev.currentTarget); },
         onclick: function () { hideTapePop(); openDrawer(l); } },
         h("b", { class: "tape-sym" }, lastName(l.player_name || l.player_name_raw || "").toUpperCase()),
-        h("span", { class: "tape-mk" }, marketShort(l.market).toUpperCase() + " o" + l.line),
+        h("span", { class: "tape-mk" }, (YES_NO[l.market] ? marketShort(l.market) + (isUnder(l) ? " NO" : " YES") : marketShort(l.market).toUpperCase() + (isUnder(l) ? " u" : " o") + l.line)),
         spark(l),
         h("span", { class: "tape-px" }, fmtPct(l.edge.our_chance)),
         h("span", { class: "tape-ch " + (up ? "up" : "dn") }, (up ? "▲ " : "▼ ") + signedPts(l.edge.edge_pts)),
@@ -818,7 +835,7 @@
         onclick: function () {
           plan.pick = on ? plan.pick.filter(function (x) { return x !== e.id; }) : plan.pick.concat([e.id]);
           plan.open = null; renderStep();
-        } }, h("b", null, lastName(l.player_name)), " o" + l.line + " " + marketShort(l.market), h("span", { class: "muted" }, " " + fmtOdds(e.american_odds)));
+        } }, h("b", null, lastName(l.player_name)), " " + bet(l, "o", marketShort), h("span", { class: "muted" }, " " + fmtOdds(e.american_odds)));
     })));
     if (chosen.length < 2) { box.appendChild(h("p", { class: "muted small" }, "Pick at least 2 positions.")); return box; }
     if (pool.filter(function (e) { return plan.pick.indexOf(e.id) >= 0; }).length > 12) box.appendChild(h("p", { class: "muted small" }, "Using the first 12 picked."));
@@ -861,7 +878,7 @@
       h("div", { class: "pl-tix-list" }, st.tickets.map(function (t) {
         var m = 1; t.legs.forEach(function (i) { m *= odds[i]; });
         return h("div", { class: "pl-tix-row" },
-          h("span", { class: "pl-tix-legs" }, t.legs.map(function (i) { var l = chosen[i].legs[0]; return lastName(l.player_name) + " o" + l.line + " " + marketShort(l.market); }).join("  +  ")),
+          h("span", { class: "pl-tix-legs" }, t.legs.map(function (i) { var l = chosen[i].legs[0]; return lastName(l.player_name) + " " + bet(l, "o", marketShort); }).join("  +  ")),
           h("span", { class: "muted" }, "$" + t.stake.toFixed(2) + " to win $" + (t.stake * m).toFixed(2)));
       })),
       parlays.length ? h("div", { class: "pl-actions" },
@@ -884,7 +901,7 @@
       var legs = tickets[i++].legs.map(function (k) { var l = chosen[k].legs[0];
         return { player_id: l.player_id, player_name: l.player_name, game_id: l.game_id, team_abbr: l.team_abbr, opp_abbr: l.opp_abbr,
           market: l.market, line: l.line, over_odds: l.estimated ? null : l.over_odds, est_odds: l.estimated ? l.over_odds : null,
-          is_alt: !!l.is_alt, our_chance: l.our_chance, edge_tier: l.edge_tier, mismatch: l.mismatch }; });
+          is_alt: !!l.is_alt, our_chance: l.our_chance, edge_tier: l.edge_tier, mismatch: l.mismatch, side: l.side || "over" }; });
       api("/api/board", { method: "POST", body: { kind: "parlay", date: chosen[0].slate_date || slateParam() || null, legs: legs } })
         .then(function (r) { if (r.ok) ok++; else fail = r.message; }, function (e) { fail = e.message; }).then(next);
     })();
@@ -1148,7 +1165,7 @@
           var pen = p.our_pen == null ? "—" : null;
           return h("tr", null,
             h("td", null, p.player_name, h("div", { class: "muted small" }, p.team_abbr + " v " + p.opp_abbr)),
-            h("td", null, "O " + p.line + " " + marketShort(p.market), h("div", { class: "muted small" }, fmtOdds(p.over_odds))),
+            h("td", null, bet(p, "O ", marketShort), h("div", { class: "muted small" }, fmtOdds(p.over_odds))),
             h("td", null, fmtPct(p.our_chance)), h("td", null, fmtPct(p.book_fair)), h("td", null, res),
             h("td", null, pen || h("span", null,
               h("span", { class: p.our_pen <= p.book_pen ? "best" : "" }, p.our_pen.toFixed(2)), " / ",
@@ -1227,7 +1244,7 @@
     feedItems().unshift({ id: Date.now() + "-" + Math.random().toString(36).slice(2, 6), t: Date.now(), eid: f.eid,
       pid: l.player_id, gid: l.game_id, name: l.player_name, team: l.team_abbr, opp: l.opp_abbr, market: l.market,
       line: l.line, lines: (f.lines || [l.line]).slice().sort(function (a, b) { return a - b; }), delta: f.delta, cleared: !!f.cleared, value: x.value || 0, proj: x.proj, state: x.state,
-      clock: g ? g.text : null });
+      clock: g ? g.text : null, side: l.side || "over" });
     feed.items = feed.items.slice(0, 60);
     try { localStorage.setItem(feedKey(), JSON.stringify(feed.items)); } catch (e) { /* private mode: keep it in memory */ }
     renderTicker(true);
@@ -1258,15 +1275,16 @@
     var v = r && r.value != null ? r.value : it.value, proj = r ? r.proj : it.proj;
     var line = feedLine(it, v), st = r && r.state === "dead" ? "dead" : v > line ? "cleared" : (r ? r.state : it.state);
     if (st === "cleared" && v <= line) st = "alive";
+    if (isUnder(it)) { line = it.line; st = v > line ? "dead" : (r ? r.state : it.state); }
     var pct = Math.min(100, (v / Math.max(line, 0.5)) * 100), cls = paceCls(st, proj, line);
     var need = Math.max(0, Math.ceil(line - v + 1e-9));
     var lines = it.lines || [it.line];
     return h("div", { class: "fd-detail " + cls },
       h("div", { class: "fdd-row" }, h("b", { class: "fdd-num" }, fmtNum(v) + " / " + line + " " + marketShort(it.market)),
-        h("span", { class: "fdd-need" }, st === "cleared" ? "✓ cleared" : st === "dead" ? "✗ dead" : need + " to go")),
+        h("span", { class: "fdd-need" }, st === "cleared" ? "✓ cleared" : st === "dead" ? "✗ dead" : isUnder(it) ? "under by " + fmtNum(line - v) : need + " to go")),
       h("div", { class: "fdd-bar" }, h("span", { style: { width: pct + "%" } })),
       h("div", { class: "fdd-meta" }, [
-        st === "cleared" ? "Over the line" : proj != null ? "Pace " + fmtNum(proj) + (proj > line ? ", on track" : ", behind") : (NFL ? "Pace shows after 8 min of game time" : "Pace shows after 6 min"),
+        st === "cleared" ? (isUnder(it) ? "Stayed under" : "Over the line") : isUnder(it) ? "Under pick: needs to stay below " + line : proj != null ? "Pace " + fmtNum(proj) + (proj > line ? ", on track" : ", behind") : (NFL ? "Pace shows after 8 min of game time" : "Pace shows after 6 min"),
         lines.length > 1 ? "lines " + lines.join(", ") : null,
         g ? g.text : it.clock, r && r.minutes != null ? Math.round(r.minutes) + " min" : null,
         r && r.status === "live" ? (r.on_court ? "on the floor" : "on the bench") : null, g && g.score ? g.score : null
@@ -1408,12 +1426,13 @@
     var e = l.edge || {};
     return { player_id: l.player_id, player_name: l.player_name || l.player_name_raw, game_id: l.game_id,
       team_abbr: l.team_abbr, opp_abbr: l.opp_abbr, market: l.market, line: l.line, over_odds: l.over_odds,
-      est_odds: e.est_odds, is_alt: !!l.is_alt, our_chance: e.our_chance, edge_tier: l.edge_tier, mismatch: l.mismatch };
+      est_odds: e.est_odds, is_alt: !!l.is_alt, our_chance: e.our_chance, edge_tier: l.edge_tier, mismatch: l.mismatch,
+      side: isUnder(l) ? "under" : "over" };
   }
   function boardSingle(l) {
     return (board.today || []).filter(function (x) {
       var g = x.legs[0];
-      return x.kind === "single" && g && g.player_id === l.player_id && g.market === l.market && g.line === l.line;
+      return x.kind === "single" && g && g.player_id === l.player_id && g.market === l.market && g.line === l.line && isUnder(g) === isUnder(l);
     })[0] || null;
   }
   function addToBoard(kind, legs, name, busyKey) {
@@ -1524,8 +1543,8 @@
     var wrap = clear($("drawer-title-wrap"));
     wrap.appendChild(h("h2", { id: "drawer-title" }, l.player_name));
     wrap.appendChild(h("div", { class: "drawer-sub" }, l.team_abbr + " v " + l.opp_abbr + " · Kalshi"));
-    wrap.appendChild(h("div", { class: "drawer-line" }, h("span", { class: "big" }, "Over " + l.line + " " + marketName(l.market)),
-      h("span", { class: "muted small" }, "= YES on “" + (Math.round(l.line + .5)) + "+”")));
+    wrap.appendChild(h("div", { class: "drawer-line" }, h("span", { class: "big" }, bet(l, "Over ", marketName)),
+      h("span", { class: "muted small" }, (isUnder(l) ? "= NO on “" : "= YES on “") + (YES_NO[l.market] ? marketName(l.market) : Math.round(l.line + .5) + "+") + "”")));
     renderKalshi();
     loadKalshi();
     kx.timer = setInterval(function () { if (!document.hidden && !kx.busy && !kx.confirm && !(kx.move && kx.move.confirm)) loadKalshi(); }, 5000);
@@ -1553,7 +1572,8 @@
   function refreshParlay() {
     var e = kx.entry, token = drawerToken;
     api("/api/kalshi/parlay", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { date: e.slate_date,
-      legs: e.legs.map(function (l) { return { market: l.market, line: l.line, player_name: l.player_name, team: l.team_abbr, opp: l.opp_abbr, date: e.slate_date }; }) } })
+      legs: e.legs.map(function (l) { return { market: l.market, line: l.line, player_name: l.player_name, team: l.team_abbr, opp: l.opp_abbr, date: e.slate_date,
+        side: isUnder(l) ? "no" : "yes" }; }) } })
       .then(function (d) { if (token === drawerToken) { kx.data = d; kx.err = null; renderKalshi(); } })
       .catch(function (err) { if (token === drawerToken) { kx.err = err.message; renderKalshi(); } });
   }
@@ -1659,7 +1679,7 @@
     var avail = d.account ? Number(d.account.available) : null;
 
     body.appendChild(h("ul", { class: "kp-legs" }, (d.legs || []).map(function (l) {
-      return h("li", null, h("span", { class: "kp-ok" }, "✓"), h("strong", null, l.player_name), " over " + l.line + " " + marketShort(l.market),
+      return h("li", null, h("span", { class: "kp-ok" }, "✓"), h("strong", null, l.player_name), " " + bet(l, "over ", marketShort),
         h("span", { class: "muted small" }, " · Kalshi " + Math.round(l.line + .5) + "+ · " + cents(l.yes_ask)));
     })));
     if (!d.ok) { body.appendChild(h("div", { class: "kx-msg bad" }, d.problem || "Kalshi can't price this parlay.")); return; }
@@ -1769,6 +1789,7 @@
     if (kx.mode === "parlay") return kx.rfq ? pollParlay() : refreshParlay();
     var l = kx.leg, token = drawerToken;
     var q = { date: l.slate_date, market: l.market, line: l.line, player_name: l.player_name, team: l.team_abbr || "", opp: l.opp_abbr || "" };
+    if (isUnder(l)) q.side = "no";
     api("/api/kalshi/market?" + new URLSearchParams(q).toString()).then(function (d) {
       if (token !== drawerToken) return;
       kx.data = d; kx.err = null;
@@ -1809,7 +1830,8 @@
       orders.length ? h("div", { class: "kx-orders" }, h("div", { class: "kx-side-h" }, "Your resting orders"), orders.map(function (o) {
         var buy = (o.book_side || o.action || "").indexOf("bid") >= 0 || o.action === "buy";
         return h("div", { class: "kx-row" },
-          h("span", null, (buy ? "Buy " : "Sell ") + fmtNum(Number(o.remaining_count_fp || 0), 0) + " @ " + cents(o.yes_price_dollars)),
+          h("span", null, (buy ? "Buy YES " : "Sell YES ") + fmtNum(Number(o.remaining_count_fp || 0), 0) + " @ " + cents(o.yes_price_dollars) +
+          (buy ? "" : " (= NO @ " + cents(1 - Number(o.yes_price_dollars)) + ")")),
           h("button", { type: "button", class: "link-btn danger", disabled: kx.busy, onclick: function () { cancelKalshi(o); } }, "Cancel"));
       })) : null);
   }
@@ -1866,7 +1888,7 @@
     var avail = d.account ? Number(d.account.available) : null, short = f.action === "buy" && avail != null && cost > avail + 1e-9;
     function set(k, v) { f[k] = v; kx.confirm = false; renderKalshi(); }
     var form = h("section", { class: "kx-ticket" },
-      h("div", { class: "seg kx-seg" }, [["buy", "Buy YES (over)"], ["sell", "Sell YES"]].map(function (o) {
+      h("div", { class: "seg kx-seg" }, (isUnder(kx.leg) ? [["buy", "Buy NO (under)"], ["sell", "Sell NO"]] : [["buy", "Buy YES (over)"], ["sell", "Sell YES"]]).map(function (o) {
         return h("button", { type: "button", class: "seg-btn", "aria-selected": String(f.action === o[0]), onclick: function () { set("action", o[0]); } }, o[1]);
       })),
       h("div", { class: "kx-fields" },
@@ -1878,8 +1900,8 @@
           h("option", { value: "good_till_canceled", selected: f.tif === "good_till_canceled" ? "" : null }, "Rest on the book"),
           h("option", { value: "immediate_or_cancel", selected: f.tif === "immediate_or_cancel" ? "" : null }, "Cancel the rest")))),
       h("p", { class: "small muted" }, f.action === "buy"
-        ? "Costs up to $" + cost.toFixed(2) + " · pays $" + count.toFixed(0) + " if he goes over (profit $" + win.toFixed(2) + ", before fees) · " + centsOdds(price / 100)
-        : "Sells up to " + count + " YES you hold at " + price + "¢ or better · brings in up to $" + cost.toFixed(2)));
+        ? "Costs up to $" + cost.toFixed(2) + " · pays $" + count.toFixed(0) + " if he " + (isUnder(kx.leg) ? "stays under" : "goes over") + " (profit $" + win.toFixed(2) + ", before fees) · " + centsOdds(price / 100)
+        : "Sells up to " + count + (isUnder(kx.leg) ? " NO" : " YES") + " you hold at " + price + "¢ or better · brings in up to $" + cost.toFixed(2)));
     if (!kx.confirm) {
       if (short) form.appendChild(h("p", { class: "small neg" }, "This costs $" + cost.toFixed(2) + " but only $" + avail.toFixed(2) +
         " is in the pot this market uses. Move cash above first, or lower the size."));
@@ -1887,7 +1909,7 @@
         onclick: function () { f.count = count; f.price = price; kx.confirm = true; renderKalshi(); } }, "Review order"));
     } else {
       form.appendChild(h("div", { class: "kx-confirm" + (live ? " live" : "") },
-        h("b", null, (f.action === "buy" ? "Buy " : "Sell ") + count + " YES at " + price + "¢"),
+        h("b", null, (f.action === "buy" ? "Buy " : "Sell ") + count + (isUnder(kx.leg) ? " NO" : " YES") + " at " + price + "¢"),
         h("div", null, (f.action === "buy" ? "Max cost $" + cost.toFixed(2) : "Up to $" + cost.toFixed(2) + " back") + " · " +
           (f.tif === "good_till_canceled" ? "rests until filled or canceled" : "anything not filled now is canceled")),
         h("div", { class: "kx-env" }, live ? "Real money: your live Kalshi account" : "Demo account (play money)"),
@@ -1929,7 +1951,8 @@
     var f = kx.form, m = kx.data.market;
     kx.busy = true; renderKalshi();
     api("/api/kalshi/order", { method: "POST", headers: { "X-Signals-Trade": "1" },
-      body: { ticker: m.ticker, action: f.action, count: Number(f.count), price: Number(f.price) / 100, tif: f.tif } }).then(function (r) {
+      body: { ticker: m.ticker, action: f.action, count: Number(f.count), price: Number(f.price) / 100, tif: f.tif,
+        side: isUnder(kx.leg) ? "no" : "yes" } }).then(function (r) {
       var filled = Number(r.fill_count || 0), rest = Number(r.remaining_count || 0);
       kx.msg = { kind: "good", text: "Order sent. Filled " + fmtNum(filled, 0) + (rest ? ", " + fmtNum(rest, 0) + " resting" : "") +
         (r.average_fill_price ? " at avg " + cents(r.average_fill_price) : "") + "." };
@@ -2076,7 +2099,7 @@
               onclick: function (ev) { if (!ev.target.closest("button, a")) { ev.stopPropagation(); openPosition(e, l); } } },
             h("button", { type: "button", class: "bd-leg-name bd-open", title: "Open the analysis", onclick: function () { openPosition(e, l); } },
               e.kind === "parlay" ? h("strong", null, l.player_name + " ") : null,
-              "O " + l.line + " " + marketShort(l.market), h("span", { class: "muted small" }, " " + l.team_abbr + " v " + l.opp_abbr +
+              bet(l, "O ", marketShort), h("span", { class: "muted small" }, " " + l.team_abbr + " v " + l.opp_abbr +
                 " · " + (l.estimated ? "est. " : "") + fmtOdds(l.over_odds) + " · model " + fmtPct(l.our_chance)),
               h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " See analysis ›")),
             l.market && l.result == null ? h("button", { type: "button", class: "kx-btn", title: "Kalshi order book and order ticket",
@@ -2361,8 +2384,10 @@
     var why = null, worse = false;
     if (e && e.matchup_diff != null) {
       var pct = e.avg_other > 0 ? Math.round((e.avg_similar / e.avg_other - 1) * 100) : null;
-      worse = e.matchup_diff <= 0;
-      why = ["Averages ", h("b", null, fmtNum(e.avg_similar, 1)), " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") +
+      worse = isUnder(leg) ? e.matchup_diff >= 0 : e.matchup_diff <= 0;
+      why = YES_NO[leg.market] ? ["Got one ", h("b", null, Math.round(e.avg_similar * 100) + "%"), " of the time " +
+        String(e.similar_label || "in similar games").replace(/^games\s+/, "") + " vs ", h("b", null, Math.round(e.avg_other * 100) + "%"), " otherwise"]
+        : ["Averages ", h("b", null, fmtNum(e.avg_similar, 1)), " " + String(e.similar_label || "in similar games").replace(/^games\s+/, "") +
         " vs ", h("b", null, fmtNum(e.avg_other, 1)), " otherwise" + (pct != null ? " (" + (pct > 0 ? "+" : "") + pct + "%)" : "")];
     } else if (primary && primary.reason) {
       why = primary.reason;
@@ -2377,7 +2402,7 @@
     var others = js.filter(function (j) { return j !== primary; });
     return h("div", {
       class: "leg", role: "button", tabindex: "0", "data-mk": leg.market, "data-tier": t,
-      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") +
+      "aria-label": name + ", " + bet(leg, "over ", marketName) + ", " + fmtOdds(leg.over_odds) + (leg.is_alt ? ", alt line" : "") +
         ". " + tierName(t) + ". " + edgeWords(e) + ". Open details",
       onclick: open,
       onkeydown: function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } }
@@ -2388,7 +2413,7 @@
             h("span", { class: "leg-team" }, leg.team_abbr + " v " + leg.opp_abbr),
             injuryBadge(leg.injury_status),
             leg.stale ? h("span", { class: "badge warn", title: "Hit rates come from before this absence" }, "out " + leg.days_since_last + "d") : null, roleBadge(leg)),
-          h("div", { class: "leg-line" }, h("strong", null, "Over " + leg.line + " " + marketShort(leg.market)),
+          h("div", { class: "leg-line" }, h("strong", null, bet(leg, "Over ", marketShort)),
             h("span", { class: "leg-odds" + (leg.over_odds == null ? " none" : "") }, leg.over_odds != null ? fmtOdds(leg.over_odds) : "no " + BK() + " line"),
             leg.is_alt ? h("span", { class: "badge alt", title: "DraftKings alternate line" }, "Alt") : null)),
         h("div", { class: "leg-side" },
@@ -2469,7 +2494,7 @@
     ((leg.edge || {}).similar_game_ids || []).forEach(function (g) { sim[String(g)] = true; });
     var out = { n: vals.length, o: 0, n5: Math.min(5, vals.length), o5: 0, ns: 0, os: 0 };
     vals.forEach(function (v, i) {
-      var over = v > line;
+      var over = won(leg, v, line);
       if (over) out.o++;
       if (i < 5 && over) out.o5++;
       if (sim[String(ids[i])]) { out.ns++; if (over) out.os++; }
@@ -2514,7 +2539,7 @@
     var svg = s("svg", { class: "form-svg", width: W, height: H, viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" });
     var overs = 0, overs5 = 0, nSim = 0, simOver = 0, nRoom = 0, roomOver = 0;
     vals.forEach(function (v, i) {
-      var over = v > line, inL5 = i >= n - n5;
+      var over = won(leg, v, line), inL5 = i >= n - n5;
       if (over) { overs++; if (inL5) overs5++; }
       var x = i * (bw + gap) + (inL5 ? split : 0);
       var sim = !!simSet[ids[i]], away = !!outSet[String(ids[i])];
@@ -2632,6 +2657,15 @@
     return wrap;
   }
 
+  function sideFilter(list) {
+    var nu = list.filter(isUnder).length, no = list.length - nu;
+    if (!nu) { state.browseSide = "all"; return null; }
+    return h("div", { class: "chips chips-sm", role: "group", "aria-label": "Over or under" },
+      chip("Overs · YES (" + no + ")", state.browseSide === "over", function () { state.browseSide = state.browseSide === "over" ? "all" : "over"; render(); },
+        { title: "Only Over picks (Kalshi YES)" }),
+      chip("Unders · NO (" + nu + ")", state.browseSide === "under", function () { state.browseSide = state.browseSide === "under" ? "all" : "under"; render(); },
+        { title: "Only Under picks (Kalshi NO): a strong player in one of tonight's toughest matchups for his game" }));
+  }
   function marketFilter(list) {
     var present = {};
     list.forEach(function (l) { present[l.market] = (present[l.market] || 0) + 1; });
@@ -2700,7 +2734,7 @@
           market: p.market, line: p.line, over_odds: p.over_odds, mismatch: state.mismatch };
         return h("button", { type: "button", class: "op-row", "data-mk": p.market, onclick: function () { openDrawer(leg); } },
           h("span", { class: "op-name" }, p.player_name_raw), h("span", { class: "op-team muted" }, p.team_abbr + " v " + p.opp_abbr),
-          h("span", { class: "op-line" }, "Over " + p.line + " " + marketShort(p.market)),
+          h("span", { class: "op-line" }, bet(p, "Over ", marketShort)),
           h("span", { class: "op-odds" }, p.over_odds != null ? fmtOdds(p.over_odds) : "—"));
       })));
   }
@@ -2716,6 +2750,7 @@
     }
     var sort = SINGLES_SORTS.filter(function (o) { return o.key === state.singlesSort; })[0] || SINGLES_SORTS[0];
     box.appendChild(h("div", { class: "list-tools" },
+      sideFilter(base),
       marketFilter(base),
       h("div", { class: "list-tools-right" },
         chip("Validated only", state.provenOnly, function () { state.provenOnly = !state.provenOnly; render(); }, { title: PROVEN_HELP }),
@@ -2736,7 +2771,7 @@
       box.appendChild(h("div", { class: "empty" }, h("strong", null, "No validated signals tonight"), "Turn off Validated only to see the full sheet."));
       return box;
     }
-    var list = base.filter(function (l) { return (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)) && (!state.fitOnly || fitOk(l)) && propMatch(l); });
+    var list = base.filter(function (l) { return (state.browseSide === "all" || (state.browseSide === "under") === isUnder(l)) && (state.browseMarket === "all" || l.market === state.browseMarket) && (!state.simLineOnly || simLineOk(l)) && (!state.l20Only || l20Ok(l)) && (!state.fitOnly || fitOk(l)) && propMatch(l); });
     if (state.propQuery.trim().length >= 2) {
       var more = otherProps(d.all);
       box.appendChild(h("div", { class: "search-sum muted small" }, list.length + " signal" + (list.length === 1 ? "" : "s") + " match “" + state.propQuery.trim() + "”" +
@@ -2752,7 +2787,7 @@
     } else {
       box.appendChild(h("div", { class: "legs cards" }, list.map(function (l, i) { return browseRow(l, i, !!d.proven[legKey(l)]); })));
     }
-    box.appendChild(h("p", { class: "muted small list-foot" }, "Tap a signal for the full report. Model = our chance he goes over; market = DraftKings' chance with its margin removed. " +
+    box.appendChild(h("p", { class: "muted small list-foot" }, "Tap a signal for the full report. Model = our chance the pick cashes (he goes over, or stays under on a NO pick); market = DraftKings' chance with its margin removed. " +
       "Edge is the gap in points. Validated = the signal held up in his past games like tonight."));
     box.appendChild(aboutSignals());
     return box;
@@ -2833,7 +2868,7 @@
     var ev = null, worse = false;
     if (e.matchup_diff != null) {
       var pct = e.avg_other > 0 ? Math.round((e.avg_similar / e.avg_other - 1) * 100) : null;
-      worse = e.matchup_diff <= 0;
+      worse = isUnder(leg) ? e.matchup_diff >= 0 : e.matchup_diff <= 0;
       ev = fmtNum(e.avg_similar, 1) + " vs " + fmtNum(e.avg_other, 1) + (pct != null ? " (" + (pct > 0 ? "+" : "") + pct + "%)" : "");
     }
     var fc = formCounts(leg);
@@ -2841,7 +2876,7 @@
     var open = function () { openDrawer(leg); };
     var row = h("div", {
       class: "sr" + (state.lineLoading[k] ? " loading" : ""), role: "row", tabindex: "0",
-      "aria-label": name + ", over " + leg.line + " " + marketName(leg.market) + ". " + edgeWords(e) + ". Open report",
+      "aria-label": name + ", " + bet(leg, "over ", marketName) + ". " + edgeWords(e) + ". Open report",
       onclick: open, onkeydown: function (ev2) { if (ev2.target === row && (ev2.key === "Enter" || ev2.key === " ")) { ev2.preventDefault(); open(); } }
     },
       h("div", { class: "c c-rank" }, String(i + 1)),
@@ -2937,7 +2972,7 @@
   }
 
   // ------------------------------------------------------------------ singles rows with a line stepper
-  function legKey(l) { return l.player_id + "|" + l.market; }
+  function legKey(l) { return l.player_id + "|" + l.market + (isUnder(l) ? "|u" : ""); }
   function effLeg(base) { return state.lineOverrides[legKey(base)] || base; }
 
   function browseRow(base, i, proven) {
@@ -2958,6 +2993,7 @@
   }
 
   function lineStepper(leg, onStep, loading) {
+    if (YES_NO[leg.market] || isUnder(leg)) return h("span", { class: "spacer" });   // Yes/No bet or an Under: no line to move
     return h("div", { class: "line-step", role: "group", "aria-label": "Line for " + (leg.player_name || "this pick") },
       h("button", { type: "button", class: "ls-btn", "aria-label": "Lower the line", disabled: !!loading || leg.line <= 0.5,
         onclick: function (e) { e.stopPropagation(); onStep(-1); } }, "−"),
@@ -3249,9 +3285,10 @@
     body.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Pulling the evidence, the record and the price…"));
     $("drawer-close").focus();
 
-    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch, leg.slate_date || state.date || state.slateDate || ""].join("|");
+    var key = [leg.player_id, leg.market, leg.line, leg.over_odds, mismatch, leg.slate_date || state.date || state.slateDate || "", leg.side || ""].join("|");
     var token = ++drawerToken;
     var q = { player_id: leg.player_id, market: leg.market, line: leg.line, mismatch: mismatch };
+    if (isUnder(leg)) q.side = "under";
     if (leg.over_odds != null) q.odds = leg.over_odds;
     else if (leg.edge && leg.edge.est_odds != null) q.odds = leg.edge.est_odds;
     if (leg.slate_date || state.date || state.slateDate) q.date = leg.slate_date || state.date || state.slateDate;
@@ -3288,7 +3325,7 @@
     wrap.appendChild(h("h2", { id: "drawer-title" }, name));
     wrap.appendChild(h("div", { class: "drawer-sub" }, ((data && data.team) || leg.team_abbr) + " v " + ((data && data.opp) || leg.opp_abbr)));
     wrap.appendChild(h("div", { class: "drawer-line" },
-      h("span", { class: "big" }, "Over " + leg.line + " " + marketName(leg.market)),
+      h("span", { class: "big" }, bet(leg, "Over ", marketName)),
       h("span", { class: "badge" }, fmtOdds(leg.over_odds)),
       leg.is_alt ? h("span", { class: "badge alt" }, "Alt line") : null,
       injuryBadge(leg.injury_status),
@@ -3467,16 +3504,16 @@
     var line = Number(d.line != null ? d.line : leg.line);
     var stat = d.stat_name || marketName(d.market || leg.market).toLowerCase();
     var sec = h("section", { class: "d-section" });
-    var overs = games.filter(function (g) { return g.value != null && g.value > line; }).length;
+    var overs = games.filter(function (g) { return g.value != null && won(leg, g.value, line); }).length;
     var sims = games.filter(function (g) { return g.similar; });
-    var simOver = sims.filter(function (g) { return g.value != null && g.value > line; }).length;
+    var simOver = sims.filter(function (g) { return g.value != null && won(leg, g.value, line); }).length;
     sec.appendChild(secHead("", "Last " + (games.length || 20) + " games",
-      games.length ? "Cleared " + line + " in " + overs + " of " + games.length : null));
+      games.length ? (isUnder(leg) ? "Stayed under " : "Cleared ") + line + " in " + overs + " of " + games.length : null));
     if (!games.length) {
       sec.appendChild(h("div", { class: "empty" }, "No games yet this season."));
       return sec;
     }
-    sec.appendChild(h("div", { class: "chart-box" }, barChart(games, line, d.market || leg.market),
+    sec.appendChild(h("div", { class: "chart-box" }, barChart(games, line, d.market || leg.market, isUnder(leg)),
       h("div", { class: "chart-legend" },
         h("span", null, h("i", { class: "swatch", style: { background: "var(--up)" } }), "Cleared"),
         h("span", null, h("i", { class: "swatch", style: { background: "var(--dn)" } }), "Fell short"),
@@ -3486,10 +3523,10 @@
       markLegend(games.map(function (g) { return g.flags; }), "mk-legend chart-legend")));
     sec.appendChild(h("p", { class: "caption" },
       "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are " + String((d.edge && d.edge.similar_label) || "similar games").replace(/^games/, "games") +
-      (sims.length ? ": he went over " + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
+      (sims.length ? ": he " + (isUnder(leg) ? "stayed under " : "went over ") + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
       " The small bronze tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
-      var over = g.value != null && g.value > line;
+      var over = g.value != null && won(leg, g.value, line);
       return h("tr", { class: g.similar ? "sim-row" : g.left_out ? "muted" : null, title: g.left_out ? "Left out of the model: the lineup was different from this week's" : null },
         h("td", null, fmtGameDate(g.game_date), g.left_out ? h("small", null, " (left out)") : null),
         h("td", null, (g.home ? "v " : "@ ") + g.opp, g.similar ? h("span", { class: "sim-dot", title: "Similar game", "aria-label": "similar game" }, "●") : null),
@@ -3511,7 +3548,7 @@
     return sec;
   }
 
-  function barChart(games, line, market) {
+  function barChart(games, line, market, under) {
     var anyMark = games.some(function (g) { return g.flags && g.flags.length; });
     var W = 600, H = 240 + (anyMark ? 16 : 0), padL = 30, padR = 8, padT = anyMark ? 34 : 18, padB = 44;
     var iw = W - padL - padR, ih = H - padT - padB;
@@ -3532,7 +3569,7 @@
     }
     games.forEach(function (g, i) {
       var val = Number(g.value) || 0;
-      var over = g.value != null && val > line;
+      var over = g.value != null && (under ? val < line : val > line);
       var cx = padL + slot * i + slot / 2;
       var y0 = y(val), hgt = Math.max(1.5, padT + ih - y0);
       var opp = (g.home ? "" : "@") + g.opp;

@@ -11,7 +11,7 @@ import httpx
 from app import store
 from app.data import draftkings, kalshi
 
-CREDITS_PER_GAME = 10          # NBA: 5 markets + 5 alt ladders, one bookmaker (NFL: draftkings.credits_per_game())
+CREDITS_PER_GAME = 16          # NBA: 9 markets + 7 alt ladders, one bookmaker (NFL: draftkings.credits_per_game())
 
 
 def source_setting() -> str:

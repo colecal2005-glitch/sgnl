@@ -10,7 +10,7 @@ from app.mismatches.size_personnel import (
 
 
 def test_scorer_objects():
-    assert (REB.key, REB.group, REB.markets) == ("reb", "Size", {"reb", "pra"})
+    assert (REB.key, REB.group, REB.markets) == ("reb", "Size", {"reb", "pra", "dd2"})
     assert (DEFOUT.key, DEFOUT.group, DEFOUT.markets) == ("defout", "Personnel", {"pts", "reb"})
     assert (USAGE.key, USAGE.group, USAGE.markets) == ("usage", "Personnel", {"pts", "pra", "ast"})
 

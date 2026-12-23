@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS pick_log (
     edge_tier TEXT, mismatch TEXT, matchup_diff_pct REAL, last_season_diff REAL,
     snapshot_at TEXT,
     actual REAL, hit INTEGER, result TEXT,          -- result: hit | miss | void (DNP) | NULL (ungraded)
+    side TEXT DEFAULT 'over',                       -- over | under (over_odds = the price of this side)
     PRIMARY KEY (slate_date, player_id, market)
 );
 """
@@ -39,6 +40,7 @@ def init() -> None:
     store.init_db()
     with store.db() as con:
         con.executescript(SCHEMA)
+    store.init_db()
 
 
 def implied(american: float) -> float:
@@ -102,6 +104,7 @@ def snapshot(date: str | None = None, n: int = 80, only_games: set[str] | None =
             "edge_tier": l.get("edge_tier"), "mismatch": l.get("mismatch") or ",".join(l.get("mismatches") or []),
             "matchup_diff_pct": e.get("matchup_diff_pct"), "last_season_diff": ls.get("matchup_diff"),
             "snapshot_at": store.now_iso(), "actual": None, "hit": None, "result": None,
+            "side": l.get("side") or "over",
         })
         if len(rows) == n:
             break
@@ -118,6 +121,9 @@ def snapshot(date: str | None = None, n: int = 80, only_games: set[str] | None =
 
 # ------------------------------------------------------------------ grade
 STAT_SQL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pts+reb+ast",
+            "stl": "stl", "blk": "blk",
+            "dd2": "(((pts>=10)+(reb>=10)+(ast>=10)+(stl>=10)+(blk>=10))>=2)",
+            "td3": "(((pts>=10)+(reb>=10)+(ast>=10)+(stl>=10)+(blk>=10))>=3)",
             **{m: m for m in ("pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td")}}
 
 
@@ -161,7 +167,8 @@ def grade(date: str | None = None, refresh: bool = True) -> dict:
                 actual, hit, result = None, None, "void"
             else:
                 actual = float(r["v"])
-                hit = int(actual > p["line"])
+                from app.board import hit_of
+                hit = hit_of(actual, p["line"], p.get("side"))
                 result = "hit" if hit else "miss"
             counts[result] += 1
             con.execute("UPDATE pick_log SET actual=?, hit=?, result=? WHERE slate_date=? AND player_id=? AND market=?",

@@ -117,3 +117,16 @@ def test_nfl_find_market_matches_any_kickoff_date_of_the_week(monkeypatch):
         assert kt.find_market("2026-12-18", "rush_yds", 49.5, "Zach Charbonnet", "SEA", "LA") is None       # no 50+ rung
     assert seen["codes"] == {"26DEC20", "26DEC21"}
     kt._markets_cache.clear()
+
+
+def test_no_side_orders_are_the_opposite_yes_order():
+    b = kt.build_order("KXNBAPTS-X", "buy", 5, 0.30, "good_till_canceled", side="no")
+    assert b["side"] == "ask" and b["price"] == "0.7000" and "reduce_only" not in b      # buy NO 30c = sell YES 70c
+    s = kt.build_order("KXNBAPTS-X", "sell", 5, 0.45, "immediate_or_cancel", side="no")
+    assert s["side"] == "bid" and s["price"] == "0.5500"                                    # sell NO 45c = buy YES 55c
+
+
+def test_flip_book_shows_no_prices():
+    yes = {"bids": [{"price": 0.40, "size": 3}], "asks": [{"price": 0.44, "size": 7}]}
+    no = kt.flip_book(yes)
+    assert no["asks"] == [{"price": 0.6, "size": 3}] and no["bids"] == [{"price": 0.56, "size": 7}]

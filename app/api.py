@@ -265,12 +265,13 @@ def build(req: BuildReq) -> dict:
 
 @app.get("/api/leg")
 def leg(player_id: int, market: str, line: float,
-        mismatch: MismatchKey, odds: float | None = None, date: str | None = None) -> dict:
+        mismatch: MismatchKey, odds: float | None = None, date: str | None = None,
+        side: Literal["over", "under"] = "over") -> dict:
     from app.evidence import leg_evidence
 
     _check_market(market)
     _check_keys([mismatch])
-    return leg_evidence(context(_check_date(date)), player_id, market, line, mismatch, odds)
+    return leg_evidence(context(_check_date(date)), player_id, market, line, mismatch, odds, side)
 
 
 _CTX: dict = {}
@@ -521,7 +522,7 @@ def _kalshi_call(fn, *a):
 
 @app.get("/api/kalshi/market")
 def kalshi_market(request: Request, date: str, market: str, line: float, player_name: str,
-                  team: str | None = None, opp: str | None = None) -> dict:
+                  team: str | None = None, opp: str | None = None, side: Literal["yes", "no"] = "yes") -> dict:
     """The Kalshi market for a position, its order book, and (on this computer, if connected) your position there."""
     from app.data import kalshi_trade as kt
     st = kt.status()
@@ -542,7 +543,13 @@ def kalshi_market(request: Request, date: str, market: str, line: float, player_
                      "close_time": m.get("close_time"), "yes_bid": m.get("yes_bid_dollars"), "yes_ask": m.get("yes_ask_dollars"),
                      "last_price": m.get("last_price_dollars"), "volume": m.get("volume_fp") or m.get("volume"),
                      "exchange_index": m.get("exchange_index")}
-    out["book"] = kt.orderbook(m["ticker"])
+    out["side"] = side
+    if side == "no":            # the panel trades NO: show its prices (1 - the YES side's)
+        yb, ya = m.get("yes_bid_dollars"), m.get("yes_ask_dollars")
+        out["market"]["yes_bid"] = None if not ya else f"{1 - float(ya):.4f}"
+        out["market"]["yes_ask"] = None if not yb else f"{1 - float(yb):.4f}"
+    book = kt.orderbook(m["ticker"])
+    out["book"] = kt.flip_book(book) if side == "no" else book
     if out["connected"]:
         try:
             out["account"] = _kalshi_call(kt.account, m["ticker"], m.get("exchange_index"))
@@ -557,14 +564,16 @@ class KalshiOrderIn(BaseModel):
     count: float = Field(gt=0)
     price: float = Field(gt=0, lt=1)
     tif: Literal["good_till_canceled", "immediate_or_cancel"] = "good_till_canceled"
+    side: Literal["yes", "no"] = "yes"          # no = the Under; price is the NO price
 
 
 @app.post("/api/kalshi/order")
 def kalshi_order(request: Request, body: KalshiOrderIn) -> dict:
     from app.data import kalshi_trade as kt
     _local_only(request, write=True)
-    res = _kalshi_call(kt.place_order, body.ticker, body.action, body.count, body.price, body.tif)
-    log.info("Kalshi %s order %s %s x%s @ %s -> %s", kt.env(), body.action, body.ticker, body.count, body.price, res.get("order_id"))
+    res = _kalshi_call(kt.place_order, body.ticker, body.action, body.count, body.price, body.tif, body.side)
+    log.info("Kalshi %s order %s %s %s x%s @ %s -> %s", kt.env(), body.action, body.side, body.ticker, body.count, body.price,
+             res.get("order_id"))
     return {"env": kt.env(), **res}
 
 
@@ -628,8 +637,9 @@ def kalshi_cancel(request: Request, order_id: str, ticker: str) -> dict:
 
 # ------------------------------------------------------------------ Kalshi parlays (combos, priced by request-for-quote)
 class ParlayLegIn(BaseModel):
-    market: Literal["pts", "reb", "ast", "3pm", "pra"]
+    market: Literal["pts", "reb", "ast", "3pm", "pra", "stl", "blk", "dd2", "td3"]
     line: float
+    side: Literal["yes", "no"] = "yes"
     player_name: str
     team: str | None = None
     opp: str | None = None

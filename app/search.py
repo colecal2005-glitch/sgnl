@@ -226,7 +226,7 @@ def rec_score(l: dict) -> float:
     e = l.get("edge") or {}
     n20, h20 = e.get("n20") or 0, e.get("hits20") or 0
     hit = (h20 + 1) / (n20 + 2)                                  # smoothed last-20 hit rate
-    diff = max(0.0, min(0.5, e.get("matchup_diff_pct") or 0.0))  # matchup gap as share of the line
+    diff = max(0.0, min(0.5, _diff_pct(l)))  # matchup gap as share of the line
     return hit + 0.5 * diff + leg_edge(l)
 
 
@@ -240,7 +240,7 @@ def recommended_pool(legs: list[dict]) -> list[dict]:
     return [l for l in legs
             if REC_MIN_ODDS <= l["over_odds"] <= REC_MAX_ODDS
             and hit20(l) >= REC_MIN_HIT20
-            and ((l.get("edge") or {}).get("matchup_diff_pct") or 0) > REC_MIN_DIFF_PCT
+            and _diff_pct(l) > REC_MIN_DIFF_PCT
             and ((l.get("edge") or {}).get("our_chance") or 0) >= REC_MIN_CHANCE
             and meets(l.get("edge_tier", "None"), REC_MIN_TIER)
             and expected_roi(l) > 0
@@ -280,12 +280,18 @@ def singles(legs: list[dict], n: int = SINGLES_MAX) -> list[dict]:
     return out
 
 
+def _diff_pct(l: dict) -> float:
+    """His matchup gap as a share of the line, pointed the way his pick needs it (an Under wants it negative)."""
+    d = (l.get("edge") or {}).get("matchup_diff_pct") or 0.0
+    return -d if l.get("side") == "under" else d
+
+
 def mismatch_proof(l: dict) -> float:
     """How strongly the backtest shows a real matchup difference: the gap between his average vs these
     teams and in other games (as a share of the line), discounted for small samples."""
     e = l.get("edge") or {}
     n = e.get("n_similar") or 0
-    return (e.get("matchup_diff_pct") or 0.0) * n / (n + EDGE_SHRINK_GAMES)
+    return _diff_pct(l) * n / (n + EDGE_SHRINK_GAMES)
 
 
 def is_true_mismatch(l: dict) -> bool:
@@ -298,7 +304,7 @@ def is_true_mismatch(l: dict) -> bool:
     return (leg_edge(l) > 0 and meets(l.get("edge_tier", "None"), "solid")
             and not l.get("stale") and l.get("injury_status") not in ("Questionable", "Doubtful")
             and n >= BM_MIN_GAMES
-            and (e.get("matchup_diff_pct") or 0) >= BM_MIN_DIFF_PCT
+            and _diff_pct(l) >= BM_MIN_DIFF_PCT
             and (e.get("beats") or 0) / max(n, 1) >= BM_MIN_BEAT_RATE)
 
 

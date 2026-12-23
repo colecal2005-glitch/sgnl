@@ -614,7 +614,7 @@ def defout_similar_games(ctx: Context, player_id: int, logs: pd.DataFrame) -> tu
 
 # ---------------------------------------------------------------- scorers
 REB = Scorer(
-    key="reb", label="Big rebounder vs small / weak-boarding team", group="Size", markets={"reb", "pra"},
+    key="reb", label="Big rebounder vs small / weak-boarding team", group="Size", markets={"reb", "pra", "dd2"},
     score=score_reb, defense_pcts=reb_defense_pcts,
     player_side="Rebound chances per game and rebound % (avg of percentiles, players >= 15 mpg). Starter, "
                 ">= 24 min over the last 10.",

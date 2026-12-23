@@ -20,7 +20,8 @@ from app import store
 from app.config import ALT_ODDS_MAX, ALT_ODDS_MIN
 
 BASE = "https://api.elections.kalshi.com/trade-api/v2"
-SERIES = {"KXNBAPTS": "pts", "KXNBAREB": "reb", "KXNBAAST": "ast", "KXNBA3PT": "3pm", "KXNBAPRA": "pra"}
+SERIES = {"KXNBAPTS": "pts", "KXNBAREB": "reb", "KXNBAAST": "ast", "KXNBA3PT": "3pm", "KXNBAPRA": "pra",
+          "KXNBASTL": "stl", "KXNBABLK": "blk", "KXNBA2D": "dd2", "KXNBA3D": "td3"}
 NFL_SERIES = {"KXNFLPASSYDS": "pass_yds", "KXNFLPASSTDS": "pass_td", "KXNFLRSHYDS": "rush_yds",
               "KXNFLRECYDS": "rec_yds", "KXNFLREC": "rec", "KXNFLRRYDS": "rr_yds",
               "KXNFLTD": "td"}          # "1+ touchdowns" = anytime TD (Over 0.5)
@@ -107,6 +108,8 @@ def normalize(markets: list[tuple[str, dict]], date_et: str, games: list[dict], 
     for mk, m in markets:
         name, _, rest = (m.get("title") or "").partition(":")
         n = re.search(r"(\d+)\+", m.get("yes_sub_title") or rest)
+        if not n and mk in ("dd2", "td3"):        # "Nikola Jokic: Double Double" = Yes/No, stored as Over 0.5
+            n = re.match(r"(1)", "1")
         ev = EVENT_RE.search(m.get("event_ticker") or "")
         teams = _teams(ev[2], abbrs) if ev and ev[1] in codes else None
         if not name.strip() or not n or not teams:
@@ -128,7 +131,6 @@ def normalize(markets: list[tuple[str, dict]], date_et: str, games: list[dict], 
         for r in rs:
             r["is_alt"] = int(r is not main)
             if r["is_alt"]:
-                r["under_odds"] = None    # like DK's alt ladders: Over only
                 if not ALT_ODDS_MIN <= r["over_odds"] <= ALT_ODDS_MAX:
                     continue
             r.pop("mid")

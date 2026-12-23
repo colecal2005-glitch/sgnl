@@ -206,7 +206,8 @@ def score_playmaker(ctx: Context) -> dict[int, ScoreResult]:
 
 # ---------------------------------------------------------------- scorers
 PACE = Scorer(
-    key="pace", label="Pace-up spot", group="Game script", markets={"pts", "reb", "ast", "pra"},
+    key="pace", label="Pace-up spot", group="Game script",
+    markets={"pts", "reb", "ast", "pra", "stl", "blk", "dd2", "td3"},
     score=score_pace, defense_pcts=pace_defense_pcts,
     player_side=f"Usage rate x share of minutes (L10 min / 48) vs rotation players; must average "
                 f">= {PACE_MIN_MPG_L10} min over the last 10.",
@@ -218,7 +219,7 @@ PACE = Scorer(
 )
 
 PLAYMAKER = Scorer(
-    key="playmaker", label="Playmaker vs assist-friendly defense", group="Play type", markets={"ast", "pra"},
+    key="playmaker", label="Playmaker vs assist-friendly defense", group="Play type", markets={"ast", "pra", "dd2", "td3"},
     score=score_playmaker, defense_pcts=playmaker_defense_pcts,
     player_side="Average of percentiles of assist % and assists per game, vs rotation players.",
     defense_side="Opponent assists allowed per game (volume).",

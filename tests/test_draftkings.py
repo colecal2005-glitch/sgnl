@@ -17,7 +17,7 @@ EVENT = {
             {"key": "player_threes", "outcomes": [
                 {"name": "Over", "description": "Shaedon Sharpe", "price": 120, "point": 2.5},
             ]},
-            {"key": "player_blocks", "outcomes": [
+            {"key": "player_fouls", "outcomes": [
                 {"name": "Over", "description": "Pascal Siakam", "price": 150, "point": 0.5},
             ]},
         ]},

@@ -16,7 +16,7 @@ from app.mismatches.size_personnel import defender_absent_mask, games_without_ma
 def test_registry_has_all_twelve_with_plain_text():
     reg = registry()
     assert list(reg) == ORDER
-    assert ORDER[-5:] == ["pace", "playmaker", "iso", "transition", "post"]
+    assert ORDER[-8:] == ["pace", "playmaker", "iso", "transition", "post", "steal", "block", "stuff"]
     for k, s in reg.items():
         assert s.plain and len(s.plain.split()) >= 8, k
         assert s.plain.endswith("."), k
@@ -140,3 +140,29 @@ def test_defender_absent_mask():
     me = all_logs[all_logs["player_id"] == 1]
     m = defender_absent_mask(me, all_logs, {"AAA": [50], "BBB": [60]})
     assert list(me.loc[m, "game_id"]) == ["g2", "g5"]
+
+
+def test_double_triple_double_from_box_score():
+    import pandas as pd
+    from app.hitrates import add_derived
+    df = pd.DataFrame({"pts": [25, 12, 30, 8], "reb": [11, 10, 4, 10], "ast": [3, 10, 2, 9],
+                       "stl": [1, 0, 0, 1], "blk": [0, 1, 10, 0]})
+    out = add_derived(df)
+    assert out["dd2"].tolist() == [1, 1, 1, 0]
+    assert out["td3"].tolist() == [0, 1, 0, 0]
+
+
+def test_kalshi_yes_no_markets_become_over_half():
+    from app.data.kalshi import normalize
+    games = [{"game_id": "g1", "home_abbr": "LAL", "away_abbr": "DEN"}]
+    m = {"title": "Nikola Jokic: Double Double", "yes_sub_title": "Nikola Jokic", "event_ticker": "KXNBA2D-26DEC23DENLAL",
+         "yes_ask_dollars": "0.79", "yes_bid_dollars": "0.76", "no_ask_dollars": "0.24"}
+    rows = normalize([("dd2", m)], "2026-12-23", games, "t")
+    assert [(r["market"], r["line"], r["is_alt"]) for r in rows] == [("dd2", 0.5, 0)]
+
+
+def test_under_hit_and_flip():
+    from app.board import hit_of
+    from app.unders import flip_rates
+    assert hit_of(18, 19.5, "under") == 1 and hit_of(21, 19.5, "under") == 0 and hit_of(21, 19.5, None) == 1
+    assert flip_rates({"l5": 0.8, "l10": None, "l20": 0.25})["l5"] == 0.2

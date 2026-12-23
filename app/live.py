@@ -31,7 +31,15 @@ _mem: dict[str, dict] = {}
 _lock = threading.Lock()
 
 STAT = {"pts": ("points",), "reb": ("reboundsTotal",), "ast": ("assists",), "3pm": ("threePointersMade",),
-        "pra": ("points", "reboundsTotal", "assists")}
+        "pra": ("points", "reboundsTotal", "assists"), "stl": ("steals",), "blk": ("blocks",)}
+TENS = {"dd2": 2, "td3": 3}   # double-/triple-double: 10+ in that many of these
+TEN_KEYS = ("points", "reboundsTotal", "assists", "steals", "blocks")
+
+
+def stat_value(s: dict, market: str) -> float:
+    if market in TENS:
+        return float(sum((s.get(k) or 0) >= 10 for k in TEN_KEYS) >= TENS[market])
+    return float(sum(s.get(k) or 0 for k in _stat_keys(market)))
 
 
 class Blocked(Exception):
@@ -378,12 +386,15 @@ def board_live(today: str) -> dict:
                     to_grade.append((l, None))
             else:
                 s = p["statistics"]
-                v = float(sum(s.get(k) or 0 for k in _stat_keys(l["market"])))
+                v = stat_value(s, l["market"])
                 row.update(value=v, minutes=None if nfl else round(_minutes(s.get("minutes")), 1),
                            on_court=None if nfl else p.get("oncourt") == "1")
-                if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td"):
+                if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td", "dd2", "td3"):
                     row["proj"] = round(v * max(full, g["elapsed"]) / g["elapsed"], 1)
-                row["state"] = "cleared" if v > l["line"] else ("dead" if final else "alive")
+                if l.get("side") == "under":      # No: alive while he's under, dead the moment he passes it
+                    row["state"] = "dead" if v > l["line"] else ("cleared" if final else "alive")
+                else:
+                    row["state"] = "cleared" if v > l["line"] else ("dead" if final else "alive")
                 if final:
                     to_grade.append((l, v))
         out[f"{l['entry_id']}|{l['idx']}"] = row
@@ -428,8 +439,8 @@ def grade_picks(today: str) -> int:
             if pl is None or pl.get("status") == "INACTIVE" or pl.get("played") != "1":
                 actual, hit, result = None, None, "void"
             else:
-                actual = float(sum(pl["statistics"].get(k) or 0 for k in _stat_keys(p["market"])))
-                hit = int(actual > p["line"])
+                actual = stat_value(pl["statistics"], p["market"])
+                hit = int(actual < p["line"]) if p.get("side") == "under" else int(actual > p["line"])
                 result = "hit" if hit else "miss"
             con.execute("UPDATE pick_log SET actual=?, hit=?, result=? WHERE slate_date=? AND player_id=? AND market=? "
                         "AND result IS NULL", (actual, hit, result, p["slate_date"], p["player_id"], p["market"]))
@@ -449,7 +460,7 @@ def _grade_finals(rows: list[tuple[dict, float | None]]) -> int:
                 con.execute("UPDATE board_leg SET actual=NULL, hit=NULL, result='void' WHERE entry_id=? AND idx=?",
                             (l["entry_id"], l["idx"]))
             else:
-                hit = int(v > l["line"])
+                hit = board.hit_of(v, l["line"], l.get("side"))
                 con.execute("UPDATE board_leg SET actual=?, hit=?, result=? WHERE entry_id=? AND idx=?",
                             (v, hit, "hit" if hit else "miss", l["entry_id"], l["idx"]))
         for eid in {l["entry_id"] for l, _ in rows}:
