@@ -730,10 +730,164 @@
     wrap.appendChild(pageHead("Positions", "Frozen at the price when taken · live in-game · graded at the final"));
     var pl = pnlPanel();
     if (pl) wrap.appendChild(pl);
+    var bp = betPlanner();
+    if (bp) wrap.appendChild(bp);
     var sc = edgeScoreboard();
     if (sc) wrap.appendChild(sc);
     wrap.appendChild(boardResults());
     return wrap;
+  }
+
+  // ------------------------------------------------------------------ bet planner
+  // Take today's open single positions (your ranking first), a budget, and compare ways to bet them:
+  // singles, a singles/2-leg mix, round robins, one big parlay. Every outcome of every leg is enumerated
+  // (legs treated as independent), once with the model's chances and once with half the edge
+  // (halfway between the model and the market).
+  var plan = { budget: 60, pick: null, open: null, mixPct: 25, adding: false };
+  function planPool() {
+    var src = (board.today && board.today.length ? board.today : (board.data && board.data.entries) || []);
+    var rank = posRank(), rp = {};
+    rank.forEach(function (id, i) { rp[id] = i; });
+    return src.filter(function (e) {
+      var l = e.legs && e.legs[0];
+      return e.kind !== "parlay" && l && e.result == null && e.american_odds != null && e.our_chance != null && e.book_fair != null;
+    }).sort(function (a, b) {
+      var ra = rp[a.id], rb = rp[b.id];
+      if (ra != null || rb != null) return ra == null ? 1 : rb == null ? -1 : ra - rb;
+      return (b.our_chance - b.book_fair) - (a.our_chance - a.book_fair);
+    });
+  }
+  function combos(n, k) {
+    var out = [], cur = [];
+    (function go(start) {
+      if (cur.length === k) { out.push(cur.slice()); return; }
+      for (var i = start; i < n; i++) { cur.push(i); go(i + 1); cur.pop(); }
+    })(0);
+    return out;
+  }
+  function planStructures(n, budget, mixPct) {
+    var S = [], all = []; for (var i = 0; i < n; i++) all.push(i);
+    function tix(groups, stake) { return groups.map(function (g) { return { legs: g, stake: stake }; }); }
+    S.push({ key: "singles", name: n + " singles", sub: "$" + (budget / n).toFixed(2) + " each", tickets: tix(all.map(function (i) { return [i]; }), budget / n) });
+    if (n >= 2) {
+      var two = combos(n, 2), mixP = budget * mixPct / 100, mixS = budget - mixP;
+      S.push({ key: "mix", name: "Mix", sub: "$" + mixS.toFixed(0) + " singles + $" + mixP.toFixed(0) + " across all " + two.length + " 2-leg parlays",
+        tickets: tix(all.map(function (i) { return [i]; }), mixS / n).concat(tix(two, mixP / two.length)) });
+      S.push({ key: "rr2", name: "Round robin 2s", sub: two.length + " parlays, $" + (budget / two.length).toFixed(2) + " each", tickets: tix(two, budget / two.length) });
+    }
+    if (n >= 4) {
+      var three = combos(n, 3);
+      S.push({ key: "rr3", name: "Round robin 3s", sub: three.length + " parlays, $" + (budget / three.length).toFixed(2) + " each", tickets: tix(three, budget / three.length) });
+    }
+    if (n >= 2) S.push({ key: "all", name: "One " + n + "-leg parlay", sub: "$" + budget.toFixed(0) + " on everything", tickets: tix([all], budget) });
+    return S;
+  }
+  // Profit chance, chance of losing everything, average and max profit, over all 2^n outcomes.
+  function planStats(tickets, odds, probs, budget) {
+    var n = odds.length, win = 0, zero = 0, ev = 0, max = 0;
+    var tm = tickets.map(function (t) { var m = 0, pay = t.stake; t.legs.forEach(function (i) { m |= 1 << i; pay *= odds[i]; }); return { m: m, pay: pay }; });
+    for (var mask = 0; mask < (1 << n); mask++) {
+      var pr = 1;
+      for (var i = 0; i < n; i++) pr *= (mask >> i) & 1 ? probs[i] : 1 - probs[i];
+      var pay = 0;
+      for (var k = 0; k < tm.length; k++) if ((tm[k].m & mask) === tm[k].m) pay += tm[k].pay;
+      if (pay > budget + 1e-9) win += pr;
+      if (pay < 1e-9) zero += pr;
+      ev += pr * pay;
+      if (mask === (1 << n) - 1) max = pay;
+    }
+    return { win: win, zero: zero, avg: ev - budget, max: max - budget };
+  }
+  function betPlanner() {
+    var pool = planPool();
+    if (pool.length < 2) return null;
+    if (!plan.pick) plan.pick = pool.slice(0, Math.min(6, pool.length)).map(function (e) { return e.id; });
+    var chosen = pool.filter(function (e) { return plan.pick.indexOf(e.id) >= 0; }).slice(0, 12);
+    var budget = Math.max(1, Number(plan.budget) || 60);
+    var box = h("section", { class: "planner", "aria-label": "Bet planner" },
+      h("div", { class: "pl-head" },
+        h("div", null, h("h3", { class: "section-title" }, "Bet planner"),
+          h("p", { class: "muted small" }, "Pick today's positions and a budget; see how each way of betting them plays out. Your ranked positions come first.")),
+        h("label", { class: "pl-budget" }, h("span", null, "Budget $"),
+          h("input", { type: "number", min: "1", step: "1", value: String(budget), "aria-label": "Budget in dollars",
+            onchange: function (ev) { plan.budget = Math.max(1, Number(ev.target.value) || 60); renderStep(); } }))));
+    box.appendChild(h("div", { class: "pl-picks" }, pool.slice(0, 16).map(function (e) {
+      var on = plan.pick.indexOf(e.id) >= 0, l = e.legs[0];
+      return h("button", { type: "button", class: "pl-pick" + (on ? " on" : ""), "aria-pressed": String(on),
+        title: "Model " + fmtPct(e.our_chance) + ", market " + fmtPct(e.book_fair),
+        onclick: function () {
+          plan.pick = on ? plan.pick.filter(function (x) { return x !== e.id; }) : plan.pick.concat([e.id]);
+          plan.open = null; renderStep();
+        } }, h("b", null, lastName(l.player_name)), " o" + l.line + " " + marketShort(l.market), h("span", { class: "muted" }, " " + fmtOdds(e.american_odds)));
+    })));
+    if (chosen.length < 2) { box.appendChild(h("p", { class: "muted small" }, "Pick at least 2 positions.")); return box; }
+    if (pool.filter(function (e) { return plan.pick.indexOf(e.id) >= 0; }).length > 12) box.appendChild(h("p", { class: "muted small" }, "Using the first 12 picked."));
+    var odds = chosen.map(function (e) { return dec(e.american_odds); });
+    var pModel = chosen.map(function (e) { return e.our_chance; });
+    var pHalf = chosen.map(function (e) { return (e.our_chance + e.book_fair) / 2; });
+    var S = planStructures(chosen.length, budget, plan.mixPct);
+    function pc(x) { return x < .001 && x > 0 ? "<0.1%" : (x * 100 < 10 && x > 0 ? (x * 100).toFixed(1) : Math.round(x * 100)) + "%"; }
+    function usd(x) { return (x >= 0 ? "+$" : "−$") + Math.abs(x).toFixed(Math.abs(x) >= 100 ? 0 : 2); }
+    var rows = S.map(function (st) {
+      var a = planStats(st.tickets, odds, pModel, budget), b = planStats(st.tickets, odds, pHalf, budget), open = plan.open === st.key;
+      return [h("tr", { class: "pl-row" + (open ? " open" : ""), tabindex: "0", title: "Show the tickets",
+          onclick: function () { plan.open = open ? null : st.key; renderStep(); },
+          onkeydown: function (ev) { if (ev.key === "Enter") { plan.open = open ? null : st.key; renderStep(); } } },
+          h("td", null, h("b", null, st.name), h("div", { class: "muted small" }, st.sub)),
+          h("td", { class: "num" }, pc(a.win)), h("td", { class: "num" }, pc(b.win)),
+          h("td", { class: "num" + (b.zero > .5 ? " neg" : "") }, pc(b.zero)),
+          h("td", { class: "num " + (b.avg >= 0 ? "pos" : "neg") }, usd(b.avg)),
+          h("td", { class: "num" }, "$" + Math.round(a.max).toLocaleString())),
+        open ? h("tr", { class: "pl-detail" }, h("td", { colspan: "6" }, planTickets(st, chosen, odds))) : null];
+    });
+    box.appendChild(h("div", { class: "pl-table-wrap" }, h("table", { class: "data pl-table" },
+      h("thead", null, h("tr", null, ["Structure", "Profit chance: model right", "Profit chance: half the edge", "Lose all $" + budget.toFixed(0) + " (half edge)",
+        "Avg profit (half edge)", "Max profit"].map(function (t) { return h("th", null, t); }))),
+      h("tbody", null, rows))));
+    var mix = S.filter(function (x) { return x.key === "mix"; })[0];
+    box.appendChild(h("p", { class: "muted small pl-foot" },
+      "Half the edge = halfway between our chance and the market's, a safer guess at the real odds. Legs are treated as independent; ",
+      "two picks from the same game can move together. Click a row to see its tickets.",
+      mix ? h("span", null, " Mix parlay share: ", h("select", { class: "sort-select pl-mix", onchange: function (ev) { plan.mixPct = Number(ev.target.value); renderStep(); } },
+        [15, 25, 35, 50].map(function (v) { return h("option", { value: String(v), selected: v === plan.mixPct }, v + "%"); }))) : null));
+    return box;
+  }
+  function planTickets(st, chosen, odds) {
+    var parlays = st.tickets.filter(function (t) { return t.legs.length > 1; });
+    var have = {};
+    (board.today || []).forEach(function (e) { if (e.kind === "parlay") have[e.legs.map(function (l) { return l.player_id + l.market + l.line; }).sort().join("|")] = 1; });
+    var missing = parlays.filter(function (t) { return !have[t.legs.map(function (i) { var l = chosen[i].legs[0]; return l.player_id + l.market + l.line; }).sort().join("|")]; });
+    return h("div", { class: "pl-tix" },
+      h("div", { class: "pl-tix-list" }, st.tickets.map(function (t) {
+        var m = 1; t.legs.forEach(function (i) { m *= odds[i]; });
+        return h("div", { class: "pl-tix-row" },
+          h("span", { class: "pl-tix-legs" }, t.legs.map(function (i) { var l = chosen[i].legs[0]; return lastName(l.player_name) + " o" + l.line + " " + marketShort(l.market); }).join("  +  ")),
+          h("span", { class: "muted" }, "$" + t.stake.toFixed(2) + " to win $" + (t.stake * m).toFixed(2)));
+      })),
+      parlays.length ? h("div", { class: "pl-actions" },
+        missing.length ? h("button", { type: "button", class: "btn btn-primary btn-sm", disabled: plan.adding,
+          onclick: function () { addPlanParlays(missing, chosen); } },
+          plan.adding ? "Adding…" : "Add " + missing.length + " parlay" + (missing.length > 1 ? "s" : "") + " to Positions")
+          : h("span", { class: "muted small" }, "These parlays are already in your positions."),
+        h("span", { class: "muted small" }, " Positions track each pick at $1; your stakes stay yours to place.")) : null);
+  }
+  function addPlanParlays(tickets, chosen) {
+    plan.adding = true; renderStep();
+    var i = 0, ok = 0, fail = null;
+    (function next() {
+      if (i >= tickets.length) {
+        plan.adding = false;
+        showNotice(fail ? "Added " + ok + " of " + tickets.length + " parlays. " + fail : "Added " + ok + " parlay" + (ok > 1 ? "s" : "") + " to Positions.", !!fail);
+        boardChanged(); renderStep();
+        return;
+      }
+      var legs = tickets[i++].legs.map(function (k) { var l = chosen[k].legs[0];
+        return { player_id: l.player_id, player_name: l.player_name, game_id: l.game_id, team_abbr: l.team_abbr, opp_abbr: l.opp_abbr,
+          market: l.market, line: l.line, over_odds: l.estimated ? null : l.over_odds, est_odds: l.estimated ? l.over_odds : null,
+          is_alt: !!l.is_alt, our_chance: l.our_chance, edge_tier: l.edge_tier, mismatch: l.mismatch }; });
+      api("/api/board", { method: "POST", body: { kind: "parlay", date: chosen[0].slate_date || slateParam() || null, legs: legs } })
+        .then(function (r) { if (r.ok) ok++; else fail = r.message; }, function (e) { fail = e.message; }).then(next);
+    })();
   }
 
   // ------------------------------------------------------------------ Kalshi P&L (this computer only)
