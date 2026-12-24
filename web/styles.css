@@ -491,6 +491,7 @@ details.fold-inline > summary { font-size: 12px; color: var(--ink-2); display: f
 .lv-bar > span { display: block; height: 100%; background: var(--sig); transition: width .3s; }
 .lv.pace .lv-bar > span { background: var(--up); opacity: .6; }
 .lv.behind .lv-bar > span { background: var(--accent); }
+.lv.under.behind .lv-bar > span { background: var(--dn); opacity: .8; } .lv.under.behind .lv-num { color: var(--dn); }
 .lv.good .lv-num { color: var(--up); } .lv.good .lv-bar > span { background: var(--up); }
 .lv.bad .lv-num { color: var(--dn); } .lv.bad .lv-bar > span { background: var(--dn); }
 .lv-meta { grid-column: 1 / -1; white-space: nowrap; font-size: 11px; }
@@ -690,7 +691,7 @@ details.fold-inline > summary { font-size: 12px; color: var(--ink-2); display: f
 .slip { max-height: calc(100vh - 80px - var(--feed-h, 0px)); }
 .tk-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 14px; border: 0; background: none; font: inherit;
   color: var(--ink); cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 16px; text-align: left; }
-.ticker:not(.collapsed) .tk-head { border-bottom: 1px solid var(--rule-soft); }
+.ticker:not(.collapsed) .tk-hw { border-bottom: 1px solid var(--rule-soft); }
 .tk-count { margin-left: auto; font-family: var(--sans, inherit); font-size: 12px; font-weight: 600; color: var(--muted); }
 .tk-caret { color: var(--muted); font-size: 12px; }
 .tk-list { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; }
@@ -1248,3 +1249,38 @@ html:not(#_):not(#__) .pl-table td:first-child { min-width: 150px; }
 .uqh-day > .uq-list { padding: 0 4px 10px 18px; }
 .uqh .pos { color: var(--up); font-weight: 700; } .uqh .neg { color: var(--dn); font-weight: 700; }
 @media (max-width: 640px) { .uq-row { grid-template-columns: 18px 1fr 48px; } .uq-num { display: none; } }
+.tk-row.under.behind .tk-d { color: var(--dn); } .tk-row.under.behind .tk-bar > span, .fd-detail.under.behind .fdd-bar > span { background: var(--dn); }
+
+/* ---------- live alerts: the bell switch on the feed, and the pop-up cards ---------- */
+.tk-hw { display: flex; align-items: center; }
+.tk-hw .tk-head { flex: 1; min-width: 0; }
+.tk-bell { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px; padding: 4px 6px; border: 0; border-radius: 999px;
+  background: none; color: var(--muted); cursor: pointer; flex: none; }
+.tk-bell:hover { color: var(--ink); background: var(--hover); }
+.tk-bell.on { color: var(--accent); }
+.tk-bell.on svg { animation: nt-ring 2.6s ease-in-out infinite; transform-origin: 50% 15%; }
+.tk-bell.blocked { color: var(--warn); }
+.tk-sw { position: relative; width: 26px; height: 15px; border-radius: 999px; background: var(--rule); transition: background .2s; }
+.tk-sw i { position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .2s cubic-bezier(.3, 1.4, .5, 1); }
+.tk-bell.on .tk-sw { background: var(--accent); }
+.tk-bell.on .tk-sw i { transform: translateX(11px); }
+.ticker.collapsed .tk-bell { margin: 0 6px 0 -4px; padding: 3px; }
+@keyframes nt-ring { 0%, 86%, 100% { transform: rotate(0); } 89% { transform: rotate(14deg); } 92% { transform: rotate(-12deg); } 95% { transform: rotate(7deg); } }
+
+.nt-stack { position: fixed; z-index: 45; bottom: var(--feed-h, 64px); right: max(20px, calc((100vw - 1320px) / 2 + 20px));
+  width: 290px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.nt { --c: var(--accent); display: flex; align-items: center; gap: 10px; padding: 7px 12px 7px 10px; pointer-events: auto; cursor: pointer;
+  border-radius: 10px; border: 1px solid var(--rule); border-left: 3px solid var(--c); background: var(--surface); color: var(--ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .16); font-size: 12.5px; animation: nt-in .3s ease-out; }
+.nt.good { --c: var(--up); } .nt.bad, .nt.behind { --c: var(--dn); }
+.nt:hover { background: var(--hover); }
+.nt.out { animation: nt-out .25s ease-in forwards; }
+.nt-d { min-width: 26px; color: var(--c); font-weight: 700; font-variant-numeric: tabular-nums; }
+.nt-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.nt-t > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.nt-s { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes nt-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes nt-out { to { opacity: 0; transform: translateY(4px); } }
+@media (max-width: 700px) { .nt-stack { right: 10px; width: min(330px, calc(100vw - 20px)); } }
+@media (prefers-reduced-motion: reduce) { .nt, .tk-bell.on svg { animation: none; } }
