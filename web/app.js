@@ -309,6 +309,8 @@
     if (YES_NO[l.market]) return nameFn(l.market) + (isUnder(l) ? " · No" : " · Yes");
     return (isUnder(l) ? UNDER_PRE[pre] || pre : pre) + l.line + " " + nameFn(l.market);
   }
+  // Every count and % is how often THIS bet cashed (an Under: he stayed below the line), so bigger is always better
+  function fitOf(l, e) { e = e || (l && l.edge) || {}; return e.fit_r == null ? null : isUnder(l) ? -e.fit_r : e.fit_r; }   // + = fits the bet
   function won(l, v, line) { return isUnder(l) ? v < line : v > line; }   // did this game cash the pick
   function fmtMetricValue(m) {
     var v = m.value, u = m.unit || "";
@@ -614,8 +616,8 @@
     pop.appendChild(h("div", { class: "tp-facts" },
       h("span", null, h("b", null, tierName(t)), " signal"),
       l5.length ? h("span", null, h("b", null, o5 + "/" + l5.length), " L5") : null,
-      n20 ? h("span", null, h("b", null, e.hits20 + "/" + n20), " L" + n20) : null,
-      e.sim_line_n ? h("span", null, h("b", null, e.sim_line_hits + "/" + e.sim_line_n), " like tonight") : null,
+      n20 ? h("span", null, isUnder(leg) ? "Under hit " : null, h("b", null, e.hits20 + "/" + n20), " L" + n20) : null,
+      e.sim_line_n ? h("span", null, isUnder(leg) ? "Under hit " : null, h("b", null, e.sim_line_hits + "/" + e.sim_line_n), " like tonight") : null,
       e.fit_r != null ? h("span", null, "fit ", h("b", null, (e.fit_r < 0 ? "−" : "") + Math.abs(e.fit_r).toFixed(2).replace(/^0/, ""))) : null));
     pop.appendChild(h("div", { class: "tp-foot" }, "Click for the full report"));
     pop.hidden = false;
@@ -967,21 +969,26 @@
     var seen = {}, picks = [];
     (board.today || []).forEach(function (e) {
       e.legs.forEach(function (l) {
-        var k = l.player_id + "|" + l.market + "|" + l.line;
-        if (seen[k] || l.our_chance == null || l.book_fair == null) return;
-        seen[k] = 1;
+        var k = l.player_id + "|" + l.market + "|" + l.line + "|" + (isUnder(l) ? "u" : "o");   // Over and Under of one prop are two picks
+        if (seen[k]) { seen[k].copies++; return; }
+        if (l.our_chance == null || l.book_fair == null) return;
         var r = liveLeg(e, l) || {};
         if (l.result === "void" || r.state === "out" || r.state === "dnp") return;
         var hit = l.result === "hit" || r.state === "cleared" ? 1 : l.result === "miss" || r.state === "dead" ? 0 : null;
         var fin = l.result === "hit" || l.result === "miss" || r.status === "final" || r.state === "dead";
-        picks.push({ l: l, r: r, hit: hit, fin: fin && hit != null,
-          pace: hit === 1 || (hit == null && r.proj != null && r.proj > l.line) });
+        var p = { l: l, r: r, hit: hit, fin: fin && hit != null, copies: 1,
+          pace: hit === 1 || (hit == null && (isUnder(l)
+            ? r.status === "live" && (r.proj != null ? r.proj < l.line : r.value != null && r.value < l.line)   // Under: still below
+            : r.proj != null && r.proj > l.line)) };
+        seen[k] = p;
+        picks.push(p);
       });
     });
     if (!picks.length) return null;
+    var picksAll = picks;
     function sum(a, f) { return a.reduce(function (t, x) { return t + f(x); }, 0); }
     var F = picks.filter(function (x) { return x.fin; });
-    var st = { n: picks.length, model: sum(picks, function (x) { return x.l.our_chance; }), book: sum(picks, function (x) { return x.l.book_fair; }),
+    var st = { picks: picksAll, n: picks.length, model: sum(picks, function (x) { return x.l.our_chance; }), book: sum(picks, function (x) { return x.l.book_fair; }),
       cleared: sum(picks, function (x) { return x.hit === 1 ? 1 : 0; }), pace: sum(picks, function (x) { return x.pace ? 1 : 0; }),
       started: sum(picks, function (x) { return x.r.status === "live" || x.r.status === "final" || x.l.result ? 1 : 0; }),
       fn: F.length, fhits: sum(F, function (x) { return x.hit; }),
@@ -992,6 +999,44 @@
       st.units = sum(F, function (x) { return x.hit ? dec(x.l.over_odds) - 1 : -1; });
     }
     return st;
+  }
+
+  // A plain list of unique picks: who, the bet, model vs market, and how it went
+  function uniqueList(items, label) {
+    var list = h("div", { class: "uq-list" }, items.map(function (x) {
+        var l = x.l, mark = x.res === "hit" ? "✓" : x.res === "miss" ? "✗" : x.res === "void" ? "void" : "";
+        return h("div", { class: "uq-row " + (x.res || "wait") },
+          h("span", { class: "uq-mk" }, mark),
+          h("span", { class: "uq-who" }, (l.player_name || "") + " ", h("b", null, bet(l, "O ", marketShort)),
+            x.copies > 1 ? h("span", { class: "muted" }, " ×" + x.copies) : null),
+          h("span", { class: "uq-num muted" }, "model " + fmtPct(l.our_chance) + " · mkt " + fmtPct(l.book_fair)),
+          h("span", { class: "uq-res" }, x.actual != null ? fmtNum(x.actual) : x.now || ""));
+      }));
+    return label ? h("details", { class: "uq" }, h("summary", null, label), list) : list;
+  }
+  // Every slate: how many of your unique picks hit vs how many the market (no-vig) and the model expected
+  function uniqueHistory(days) {
+    days = (days || []).filter(function (d) { return d.n; });
+    if (!days.length) return null;
+    var G = days.filter(function (d) { return d.graded; });
+    var tot = G.reduce(function (t, d) { return { n: t.n + d.graded, h: t.h + d.hits, m: t.m + d.market, md: t.md + d.model }; }, { n: 0, h: 0, m: 0, md: 0 });
+    return h("section", { class: "uqh" },
+      h("h4", { class: "rs-h" }, "Unique picks vs market, by day",
+        tot.n ? h("span", { class: "muted small" }, " · all days: " + tot.h + " of " + tot.n + " hit, market expected " + fmtNum(tot.m, 1) +
+          " (" + (tot.h - tot.m >= 0 ? "+" : "−") + fmtNum(Math.abs(tot.h - tot.m), 1) + ")") : null),
+      h("div", { class: "uqh-head" }, h("span", null, "Day"), h("span", null, "Hit"), h("span", null, "Market expected"),
+        h("span", null, "Model expected"), h("span", null, "vs market")),
+      days.map(function (d) {
+        var diff = d.hits - d.market;
+        return h("details", { class: "uqh-day" },
+          h("summary", null,
+            h("span", null, fmtGameDate(d.date)),
+            h("span", null, d.graded ? h("b", null, d.hits + " / " + d.graded) : h("span", { class: "muted" }, d.n + " waiting")),
+            h("span", null, d.graded ? fmtNum(d.market, 1) : "—"),
+            h("span", null, d.graded ? fmtNum(d.model, 1) : "—"),
+            h("span", { class: d.graded ? (diff >= 0 ? "pos" : "neg") : "muted" }, d.graded ? (diff >= 0 ? "+" : "−") + fmtNum(Math.abs(diff), 1) : "")),
+          uniqueList(d.picks.map(function (p) { return { l: p, res: p.result, actual: p.actual, copies: p.copies }; })));
+      }));
   }
 
   function edgeScoreboard() {
@@ -1035,7 +1080,13 @@
           h("span", { class: "es-win " + (st.bm < st.bb ? "up" : "dn") }, st.bm < st.bb ? "Model closer" : "Market closer")),
         h("div", { class: "es-frow small muted" },
           h("span", null, "Brier model " + st.bm.toFixed(3) + " vs market " + st.bb.toFixed(3) + " (lower is closer)"),
-          h("span", { class: st.units >= 0 ? "pos" : "neg" }, (st.units >= 0 ? "+" : "−") + Math.abs(st.units).toFixed(2) + "u at DK prices"))) : null);
+          h("span", { class: st.units >= 0 ? "pos" : "neg" }, (st.units >= 0 ? "+" : "−") + Math.abs(st.units).toFixed(2) + "u at DK prices"))) : null,
+      uniqueList(st.picks.map(function (x) {
+        var r = x.r || {};
+        var res = x.hit === 1 ? "hit" : x.hit === 0 ? "miss" : null;
+        var now = res ? null : r.status === "live" && r.value != null ? fmtNum(r.value) + " now" : r.status === "pre" || !r.status ? "not started" : null;
+        return { l: x.l, res: res, now: now, actual: x.l.actual, copies: x.copies };
+      }), "See all " + st.n + " unique picks"));
     return box;
   }
 
@@ -1395,19 +1446,22 @@
   }
   function parlayHold(e) { var hs = board.hold && board.hold.holdings; return hs && e.kind === "parlay" ? hs[e.id + ":parlay"] : null; }
   function money(v) { return (v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2); }
+  // One quiet line per holding: what you hold, what you paid, where it is now, P&L. The rest is in the hover.
   function holdingStrip(hd) {
     var pnl = hd.pnl, pct = hd.cost > 0 && pnl != null ? pnl / hd.cost : null;
     var cls = pnl == null ? "" : pnl > 0.004 ? "pos" : pnl < -0.004 ? "neg" : "";
-    function cell(k, v, sub, c) { return h("div", { class: "kh-cell" }, h("div", { class: "kh-k" }, k), h("div", { class: "kh-v " + (c || "") }, v), sub ? h("div", { class: "kh-s" }, sub) : null); }
-    return h("div", { class: "kh" },
-      h("span", { class: "kh-tag" }, "Kalshi"),
-      cell("You hold", fmtNum(hd.contracts, 0) + " " + hd.side, "cost " + money(hd.cost)),
-      cell("Bought at", hd.avg_price != null ? cents(hd.avg_price) : "—", hd.avg_price != null ? centsOdds(hd.avg_price) : null),
-      hd.parlay ? cell("If it " + (hd.side === "NO" ? "misses" : "hits"), money(hd.contracts), "+" + money(hd.contracts - hd.cost) + " profit", "pos")
-        : cell("Now", hd.now != null ? cents(hd.now) : "—", "bid" + (hd.last != null ? " · last " + cents(hd.last) : "")),
-      hd.parlay ? cell("Otherwise", "$0", "−" + money(hd.cost) + " loss", "neg")
-        : cell("Worth now", hd.value != null ? money(hd.value) : "—", "pays " + money(hd.contracts) + " if it " + (hd.side === "NO" ? "misses" : "hits")),
-      hd.parlay ? cell("Settles", "After the games", "parlays have no live price") : cell("Profit / loss", pnl != null ? (pnl > 0 ? "+" : "") + money(pnl) : "—", pct != null ? (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(Math.round(pct * 100)) + "%" : null, cls));
+    var pays = money(hd.contracts) + " if it " + (hd.side === "NO" ? "misses" : "hits");
+    var tip = "Kalshi: " + fmtNum(hd.contracts, 0) + " " + hd.side + ", cost " + money(hd.cost) +
+      (hd.avg_price != null ? ", bought at " + cents(hd.avg_price) + " (" + centsOdds(hd.avg_price) + ")" : "") +
+      (hd.parlay ? ". Parlays have no live price; settles after the games" :
+        (hd.now != null ? ". Bid now " + cents(hd.now) : "") + (hd.last != null ? ", last " + cents(hd.last) : "") +
+        (hd.value != null ? ". Worth " + money(hd.value) + " now" : "")) + ". Pays " + pays + ".";
+    return h("div", { class: "kh", title: tip },
+      h("span", { class: "kh-tag" }, "K"),
+      h("span", { class: "kh-v" }, fmtNum(hd.contracts, 0) + " " + hd.side),
+      hd.avg_price != null ? h("span", { class: "kh-s" }, "@ " + cents(hd.avg_price) + (!hd.parlay && hd.now != null ? " → " + cents(hd.now) : "")) : null,
+      hd.parlay ? h("span", { class: "kh-s" }, "pays " + money(hd.contracts))
+        : h("span", { class: "kh-pl " + cls }, pnl != null ? (pnl > 0 ? "+" : "") + money(pnl) + (pct != null ? " (" + (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(Math.round(pct * 100)) + "%)" : "") : "—"));
   }
 
   function loadBoard(force) {
@@ -2053,6 +2107,8 @@
       boardCard("Singles", d.singles, "at DK's price"),
       boardCard("Parlays", d.parlays, "at the combined price"),
       boardCard("Every leg (singles + parlay legs)", d.legs, "if each leg were bet alone")));
+    var uh = uniqueHistory(d.unique_days);
+    if (uh) wrap.appendChild(uh);
 
     wrap.appendChild(h("h4", { class: "rs-h" }, "All positions", h("span", { class: "muted small rank-hint" }, " · drag ⠿ to rank them; the top one is your favorite")));
     var rank = posRank(), rpos = {};
@@ -2107,7 +2163,7 @@
             liveCell(e, l),
             holdFor(e, l, i) ? holdingStrip(holdFor(e, l, i)) : null);
         })),
-        parlayHold(e) ? h("div", { class: "kh-parlay" }, h("div", { class: "kh-ph" }, "Your Kalshi parlay"), holdingStrip(parlayHold(e))) : null);
+        parlayHold(e) ? h("div", { class: "kh-parlay" }, h("span", { class: "kh-ph" }, "Parlay"), holdingStrip(parlayHold(e))) : null);
       posDrag(card, ordered);
       list.appendChild(card);
     });
@@ -2396,8 +2452,8 @@
     if (e && e.priced === false) facts.push("No " + BK() + " price" + (e.est_odds != null ? ", est. " + fmtOdds(e.est_odds) : ""));
 
     var strip = formStrip(leg);
-    if (!strip && e && e.n20) facts.push("Over in " + e.hits20 + " of last " + e.n20);
-    if (e && e.sim_line_n) facts.push("This line in similar games: " + e.sim_line_hits + "/" + e.sim_line_n +
+    if (!strip && e && e.n20) facts.push((isUnder(leg) ? "Under hit in " : "Over in ") + e.hits20 + " of last " + e.n20);
+    if (e && e.sim_line_n) facts.push((isUnder(leg) ? "Under hit in similar games: " : "This line in similar games: ") + e.sim_line_hits + "/" + e.sim_line_n +
       (e.oth_line_n ? " (" + Math.round(e.sim_line_rate * 100) + "% vs " + Math.round(e.oth_line_rate * 100) + "% otherwise)" : ""));
     var others = js.filter(function (j) { return j !== primary; });
     return h("div", {
@@ -2429,7 +2485,7 @@
       strip,
       h("div", { class: "leg-facts" }, tierBadge(t),
         opts.proven ? h("span", { class: "badge proven", title: PROVEN_HELP }, "✓ Validated") : null,
-        fitBadge(e),
+        fitBadge(e, leg),
         e && e.small_sample ? h("span", { class: "badge warn", title: "Only a few past games behind this" }, "small sample") : null,
         h("span", null, facts.join(" · "))));
   }
@@ -2539,13 +2595,13 @@
     var svg = s("svg", { class: "form-svg", width: W, height: H, viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" });
     var overs = 0, overs5 = 0, nSim = 0, simOver = 0, nRoom = 0, roomOver = 0;
     vals.forEach(function (v, i) {
-      var over = won(leg, v, line), inL5 = i >= n - n5;
-      if (over) { overs++; if (inL5) overs5++; }
+      var over = won(leg, v, line), inL5 = i >= n - n5, hit = over;   // counts = times this bet cashed
+      if (hit) { overs++; if (inL5) overs5++; }
       var x = i * (bw + gap) + (inL5 ? split : 0);
       var sim = !!simSet[ids[i]], away = !!outSet[String(ids[i])];
-      if (roomed && !away) { nRoom++; if (over) roomOver++;
+      if (roomed && !away) { nRoom++; if (hit) roomOver++;
         svg.appendChild(s("rect", { x: x - 1, y: TZ, width: bw + 2, height: H0, rx: 1, style: { fill: "var(--sig-bg)" } })); }
-      if (sim) { nSim++; if (over) simOver++;
+      if (sim) { nSim++; if (hit) simOver++;
         svg.appendChild(s("rect", { x: x - 1, y: TZ, width: bw + 2, height: H0, rx: 1, style: { fill: "var(--sig-bg)" } })); }
       var mk = markKeys(flags[i]);
       MARKS.forEach(function (m, r) {
@@ -2560,9 +2616,11 @@
     svg.appendChild(s("line", { x1: 0, x2: W, y1: ly, y2: ly, "stroke-width": 1, style: { stroke: "var(--ink)" }, opacity: 0.55 }));
     var markHelp = anyMark ? " Ticks above a bar: purple = his QB was out, orange = a regular at his position was out, teal = extreme weather." : "";
     var hl = NFL ? (roomed ? " Shaded = his games with this week's lineup around him; faded = a different lineup." : "") : " Blue = a game like tonight.";
-    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short." + hl + markHelp }, svg);
-    var strip = h("div", { class: "form-strip", title: "Last " + n + " games, oldest to newest. Green = cleared " + line + ", red = fell short." + hl + " Dashed line = tonight's line." + markHelp },
-      svg,
+    if (compact) return h("span", { class: "form-mini", title: "Last " + n + " games, oldest to newest. " + (isUnder(leg) ? "Green = stayed under " + line + ", red = hit it." : "Green = cleared " + line + ", red = fell short.") + hl + markHelp }, svg);
+    var uh = isUnder(leg), green = uh ? "Green = stayed under " + line + ", red = hit it." : "Green = cleared " + line + ", red = fell short.";
+    var strip = h("div", { class: "form-strip" + (uh ? " under-ct" : ""), title: "Last " + n + " games, oldest to newest. " + green + hl + " Dashed line = tonight's line." +
+      (uh ? " The counts are times the Under hit." : "") + markHelp },
+      svg, uh ? h("span", { class: "form-n" }, "Under hit") : null,
       h("span", { class: "form-n" }, h("b", null, overs5 + "/" + n5), " L5"),
       h("span", { class: "form-n" }, h("b", null, overs + "/" + n), " L" + n),
       nSim ? h("span", { class: "form-n sim" }, h("b", null, simOver + "/" + nSim), " like tonight") : null,
@@ -2587,7 +2645,7 @@
   ];
   var SINGLES_SORTS = [
     { key: "edge", name: "Largest edge", val: function (p) { return (p.edge || {}).edge_pts || 0; } },
-    { key: "fit", name: "Best signal fit", val: function (p) { var r = (effLeg(p).edge || {}).fit_r; return r == null ? -2 : r; } },
+    { key: "fit", name: "Best signal fit", val: function (p) { var r = fitOf(effLeg(p)); return r == null ? -2 : r; } },
     { key: "chance", name: "Highest probability", val: function (p) { return (p.edge || {}).our_chance || 0; } },
     { key: "roi", name: "Expected return", val: function (p) { return p.expected_roi || 0; } },
     { key: "proof", name: "Widest signal gap", val: function (p) { return (p.edge || {}).matchup_diff_pct || 0; } },
@@ -2755,11 +2813,11 @@
       h("div", { class: "list-tools-right" },
         chip("Validated only", state.provenOnly, function () { state.provenOnly = !state.provenOnly; render(); }, { title: PROVEN_HELP }),
         chip("Similar 85%+", state.simLineOnly, function () { state.simLineOnly = !state.simLineOnly; render(); },
-          { title: "Only picks that cleared tonight's exact line in 85% or more of his similar games this season" }),
+          { title: "Only picks that cleared tonight's exact line in 85% or more of his similar games this season (Unders: stayed under in 85%+)" }),
         chip("Fit .30+", state.fitOnly, function () { state.fitOnly = !state.fitOnly; render(); },
-          { title: "Only picks where his games this season follow the signal: fit r of 0.30 or more (the line in See the fit)" }),
+          { title: "Only picks where his games this season follow the signal: fit r of 0.30 or more, or −0.30 or less for Unders (the line in See the fit)" }),
         chip("Last 20 65%+", state.l20Only, function () { state.l20Only = !state.l20Only; render(); },
-          { title: NFL ? "Only picks he's gone over in 65%+ of his games this season" : "Only picks he's gone over in 13 or more of his last 20 games (65%+)" }),
+          { title: NFL ? "Only picks he's gone over in 65%+ of his games this season" : "Only picks he's gone over in 13 or more of his last 20 games (65%+); Unders: stayed under in 13+" }),
         h("div", { class: "view-toggle", role: "group", "aria-label": "Layout" },
           [["cards", "Cards"], ["table", "Table"]].map(function (o) {
             return h("button", { type: "button", "aria-pressed": String(state.singlesView === o[0]), onclick: function () { state.singlesView = o[0]; render(); } }, o[1]);
@@ -2825,9 +2883,14 @@
     { key: "edge", label: "Edge", cls: "c-num" }, { key: null, label: "", cls: "c-act" }];
   // Tonight's exact line in the similar games vs his other games (whole season). 85%+ in similar games = the filter.
   var SIM_LINE_MIN = 0.85;
-  function simLine(e) {
+  function simLine(e, leg) {
     if (!e || !e.sim_line_n) return null;
     var good = e.sim_line_rate >= SIM_LINE_MIN;
+    if (isUnder(leg)) return h("div", { class: "sub num sim-line" + (good ? " good" : ""),
+      title: "Stayed under tonight's line in " + e.sim_line_hits + " of " + e.sim_line_n + " similar games" +
+        (e.oth_line_n ? ", vs " + e.oth_line_hits + " of " + e.oth_line_n + " in his other games" : "") },
+      "Under hit " + e.sim_line_hits + "/" + e.sim_line_n + " (" + Math.round(e.sim_line_rate * 100) + "%)" +
+      (e.oth_line_n ? " vs " + Math.round(e.oth_line_rate * 100) + "%" : ""));
     return h("div", { class: "sub num sim-line" + (good ? " good" : ""),
       title: "Cleared tonight's line in " + e.sim_line_hits + " of " + e.sim_line_n + " similar games" +
         (e.oth_line_n ? ", vs " + e.oth_line_hits + " of " + e.oth_line_n + " in his other games" : "") },
@@ -2837,16 +2900,17 @@
   function simLineOk(l) { var e = effLeg(l).edge || {}; return e.sim_line_n > 0 && e.sim_line_rate >= SIM_LINE_MIN; }
   var L20_MIN = 0.65;
   var FIT_MIN = 0.30;
-  function fitOk(l) { var r = (effLeg(l).edge || {}).fit_r; return r != null && r >= FIT_MIN; }
-  function fitBadge(e) {
+  function fitOk(l) { var r = fitOf(effLeg(l)); return r != null && r >= FIT_MIN; }   // Unders: raw r <= -FIT_MIN
+  function fitBadge(e, leg) {
     if (e && e.fit_r == null && e.fit_few != null)
       return h("span", { class: "badge fit-badge fit-none", title: "Only " + e.fit_few + " games like tonight this season; a fit needs 8+ to count" },
         "fit · " + e.fit_few + " games");
     if (!e || e.fit_r == null) return null;
-    var r = e.fit_r, a = Math.abs(r);
-    var cls = r >= .5 ? "fit-strong" : r >= .3 ? "fit-good" : r >= .1 ? "fit-weak" : "fit-none";
-    var word = r < 0 && a >= .1 ? "wrong way" : a < .1 ? "no fit" : a < .3 ? "weak fit" : a < .5 ? "good fit" : "strong fit";
-    return h("span", { class: "badge fit-badge " + cls, title: "How closely his " + (e.fit_n || "") + " games this season follow this signal (r from −1 to 1; the fit line in See the fit)" },
+    var r = e.fit_r, a = Math.abs(r), u = isUnder(leg), g = u ? -r : r;   // g > 0 = fits the bet
+    var cls = g >= .5 ? "fit-strong" : g >= .3 ? "fit-good" : g >= .1 ? "fit-weak" : "fit-none";
+    var word = g < 0 && a >= .1 ? "wrong way" : a < .1 ? "no fit" : a < .3 ? "weak fit" : a < .5 ? "good fit" : "strong fit";
+    return h("span", { class: "badge fit-badge " + cls, title: "How closely his " + (e.fit_n || "") + " games this season follow this signal (r from −1 to 1; the fit line in See the fit)" +
+      (u ? ". For an Under, negative is good: −.30 or lower is a good fit." : "") },
       "r " + (r < 0 ? "−" : "") + a.toFixed(2).replace(/^0/, "") + " · " + word);
   }
   function l20Ok(l) { var e = effLeg(l).edge || {}; return e.n20 > 0 && e.hits20 / e.n20 >= L20_MIN; }
@@ -2894,9 +2958,10 @@
         h("div", { class: "sig-name" }, primary ? mmShort(primary.key) : "—",
           js.length > 1 ? h("span", { class: "muted", title: "Also: " + js.filter(function (j) { return j !== primary; }).map(function (j) { return mmShort(j.key); }).join(", ") }, " +" + (js.length - 1)) : null),
         h("div", { class: "sub num" + (worse ? " dn" : "") }, ev || (primary && primary.reason ? "" : "")),
-        simLine(e)),
+        simLine(e, leg)),
       h("div", { class: "c c-form" }, formStrip(leg, true),
-        h("div", { class: "sub num" }, fc ? fc.o5 + "/" + fc.n5 + " · " + fc.o + "/" + fc.n + (fc.ns ? " · " : "") : "", fc && fc.ns ? h("span", { class: "simc" }, fc.os + "/" + fc.ns) : null)),
+        h("div", { class: "sub num" + (isUnder(leg) ? " under-ct" : ""), title: isUnder(leg) ? "Times the Under hit (last 5 · last 20 · similar games)" : null },
+          fc && isUnder(leg) ? "Under hit " : "", fc ? fc.o5 + "/" + fc.n5 + " · " + fc.o + "/" + fc.n + (fc.ns ? " · " : "") : "", fc && fc.ns ? h("span", { class: "simc" }, fc.os + "/" + fc.ns) : null)),
       h("div", { class: "c c-num" }, pct1(e.our_chance)),
       h("div", { class: "c c-num muted" }, e.book_chance != null ? pct1(e.book_chance) : (e.est_book_chance != null ? "~" + pct1(e.est_book_chance) : "—")),
       h("div", { class: "c c-num c-edge " + (edge > 0 ? "up" : edge < 0 ? "dn" : "") }, pts1(edge), h("span", { class: "meter m" + ({ Strong: 3, Solid: 2, Lean: 1 }[t] || 0), title: tierName(t) })),
@@ -3508,22 +3573,22 @@
     var sims = games.filter(function (g) { return g.similar; });
     var simOver = sims.filter(function (g) { return g.value != null && won(leg, g.value, line); }).length;
     sec.appendChild(secHead("", "Last " + (games.length || 20) + " games",
-      games.length ? (isUnder(leg) ? "Stayed under " : "Cleared ") + line + " in " + overs + " of " + games.length : null));
+      games.length ? (isUnder(leg) ? "Under " + line + " hit in " + overs + " of " + games.length : "Cleared " + line + " in " + overs + " of " + games.length) : null));
     if (!games.length) {
       sec.appendChild(h("div", { class: "empty" }, "No games yet this season."));
       return sec;
     }
     sec.appendChild(h("div", { class: "chart-box" }, barChart(games, line, d.market || leg.market, isUnder(leg)),
       h("div", { class: "chart-legend" },
-        h("span", null, h("i", { class: "swatch", style: { background: "var(--up)" } }), "Cleared"),
-        h("span", null, h("i", { class: "swatch", style: { background: "var(--dn)" } }), "Fell short"),
+        h("span", null, h("i", { class: "swatch", style: { background: "var(--up)" } }), isUnder(leg) ? "Under hit" : "Cleared"),
+        h("span", null, h("i", { class: "swatch", style: { background: "var(--dn)" } }), isUnder(leg) ? "Under missed" : "Fell short"),
         h("span", null, h("i", { class: "swatch sim" }), "Game like tonight"),
         h("span", null, h("i", { class: "swatch", style: { background: "var(--ink)", height: "2px", verticalAlign: "3px" } }), "Tonight's line (" + line + ")"),
         h("span", null, h("i", { class: "swatch", style: { background: "var(--accent)", height: "2px", width: "8px", verticalAlign: "3px" } }), "His usual going in")),
       markLegend(games.map(function (g) { return g.flags; }), "mk-legend chart-legend")));
     sec.appendChild(h("p", { class: "caption" },
       "Each bar is his " + stat + " in one game, oldest on the left. Highlighted bars are " + String((d.edge && d.edge.similar_label) || "similar games").replace(/^games/, "games") +
-      (sims.length ? ": he " + (isUnder(leg) ? "stayed under " : "went over ") + line + " in " + simOver + " of those " + sims.length + "." : " (none in this stretch).") +
+      (sims.length ? ": he " + (isUnder(leg) ? "stayed under " + line + " in " + simOver : "went over " + line + " in " + simOver) + " of those " + sims.length + "." : " (none in this stretch).") +
       " The small bronze tick is what he'd been averaging going into that game. @ = road game."));
     var rows = games.slice().reverse().map(function (g) {
       var over = g.value != null && won(leg, g.value, line);
@@ -3542,7 +3607,7 @@
     sec.appendChild(h("details", { class: "fold-inline" }, h("summary", null, "Game-by-game table"), h("div", { class: "table-wrap" },
       h("table", { class: "data" },
         h("thead", null, h("tr", null, h("th", null, "Date"), h("th", null, "Opponent"), h("th", { class: "r" }, "Min"),
-          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, "Over?"),
+          h("th", { class: "r" }, marketShort(d.market || leg.market)), h("th", { class: "r" }, "His usual"), h("th", { class: "r" }, isUnder(leg) ? "Stayed under?" : "Over?"),
           NFL ? h("th", null, "Notes") : null)),
         h("tbody", null, rows)))));
     return sec;
@@ -3628,11 +3693,12 @@
     }
     sec.appendChild(h("div", { class: "table-wrap" }, h("table", { class: "data splits" },
       h("thead", null, h("tr", null, h("th", null, "Situation"), h("th", { class: "r" }, "Games"), h("th", { class: "r" }, "Average"),
-        h("th", { class: "r" }, "Minutes"), h("th", { class: "r" }, "Beat tonight's line"))),
+        h("th", { class: "r" }, "Minutes"), h("th", { class: "r" }, d.side === "under" ? "Under hit" : "Beat tonight's line"))),
       h("tbody", null, splits.map(function (sp) {
         if (!sp.n) return h("tr", null, h("td", null, sp.label), h("td", { class: "r" }, "0"),
           h("td", { class: "r muted", colspan: 3 }, "No games yet"));
-        var beat = sp.hit_rate == null ? "—" : fmtPct(sp.hit_rate) + " (" + Math.round(sp.hit_rate * sp.n) + " of " + sp.n + ")";
+        var hr = sp.hit_rate;   // Unders: how often the Under hit
+        var beat = hr == null ? "—" : fmtPct(hr) + " (" + Math.round(hr * sp.n) + " of " + sp.n + ")";
         return h("tr", { class: (sp.similar || /like tonight/i.test(sp.label)) ? "sim-row" : null },
           h("td", null, sp.label, sp.small_sample ? [" ", h("span", { class: "badge warn" }, "small sample")] : null),
           h("td", { class: "r" }, String(sp.n)),
@@ -3704,6 +3770,24 @@
     draw();
     return sec;
   }
+  // Hover on a game in a fit plot: the date, then his box score with the stats behind this bet first
+  var BOX_FIRST = { "3pm": ["3pt", "fga", "pts"], pts: ["pts", "fga", "3pt", "fta"], reb: ["reb", "pts", "ast"], ast: ["ast", "tov", "pts"],
+    pra: ["pts", "reb", "ast"], stl: ["stl", "blk", "tov"], blk: ["blk", "reb", "stl"], dd2: ["pts", "reb", "ast", "stl", "blk"], td3: ["pts", "reb", "ast", "stl", "blk"] };
+  function boxLine(b, market) {
+    if (!b) return "";
+    var f = {
+      pts: b.pts != null ? b.pts + " pts" : null, reb: b.reb != null ? b.reb + " reb" : null, ast: b.ast != null ? b.ast + " ast" : null,
+      "3pt": b.fg3m != null ? b.fg3m + "-for-" + (b.fg3a != null ? b.fg3a : "?") + " from three" : null,
+      fga: b.fga != null ? b.fga + " FGA" : null, fta: b.fta != null ? b.fta + " FTA" : null,
+      stl: b.stl != null ? b.stl + " stl" : null, blk: b.blk != null ? b.blk + " blk" : null, tov: b.tov != null ? b.tov + " TO" : null };
+    var first = BOX_FIRST[market] || ["pts", "reb", "ast"], rest = ["pts", "reb", "ast", "3pt", "fga", "fta", "stl", "blk", "tov"];
+    var lead = first.map(function (k) { return f[k]; }).filter(Boolean);
+    var more = rest.filter(function (k) { return first.indexOf(k) < 0; }).map(function (k) { return f[k]; }).filter(Boolean);
+    return "\n" + lead.join(" · ") + (more.length ? "\n" + more.join(" · ") : "");
+  }
+  function dotTip(q, stat, market) {
+    return fmtGameDate(q.date) + " vs " + q.opp + ": " + q.y + " " + stat + " in " + q.min + " min" + (q.min < 15 ? " (short night)" : "") + boxLine(q.box, market);
+  }
   function plotScale(v) { var m = Math.max(1, v); var step = m <= 6 ? 1 : m <= 15 ? 3 : m <= 30 ? 5 : 10; return { max: Math.ceil(m / step) * step, step: step }; }
   function fitWords(r) { var a = Math.abs(r); return a < .1 ? "no real" : a < .3 ? "a weak" : a < .5 ? "a moderate" : "a strong"; }
   function scatterPlot(p, d) {
@@ -3737,7 +3821,7 @@
     p.points.forEach(function (q) {
       var hit = line != null && q.y > line;
       var c = s("circle", { cx: X(q.x), cy: Y(q.y), r: 4.5, class: "p-dot " + (line == null ? "" : hit ? "hit" : "miss") + (q.min < 15 ? " low" : "") + (q.opp === p.opp ? " same" : "") });
-      c.appendChild(s("title", null, fmtGameDate(q.date) + " vs " + q.opp + ": " + q.y + " " + stat + " in " + q.min + " min" + (q.min < 15 ? " (short night)" : "")));
+      c.appendChild(s("title", null, dotTip(q, stat, d.market)));
       g.appendChild(c);
     });
     if (p.tonight_x != null && p.tonight_fit != null) {
@@ -3750,12 +3834,16 @@
     var per = Math.abs(f.slope / 3);
     var read = [
       h("b", null, fitWords(f.r).replace(/^./, function (c) { return c.toUpperCase(); }) + " " + (dir ? "upward" : "downward") + " fit"),
-      " (r = " + f.r.toFixed(2) + ", " + p.n + " games): going from the toughest 10 to the next 10 to the softest 10 " + (dir ? "adds" : "takes away") + " about ",
+      " (r = " + (d.side === "under" ? (-f.r).toFixed(2) + " for the Under" : f.r.toFixed(2)) + ", " + p.n + " games): going from the toughest 10 to the next 10 to the softest 10 " + (dir ? "adds" : "takes away") + " about ",
       h("b", null, fmtNum(per, 1) + " " + stat), " per step."
     ];
     if (p.tonight_fit != null && line != null) read.push(" Against " + p.opp + " (" + ordinal(Math.round(p.tonight_x * 100)) + " pct) the fit says ",
       h("b", { class: p.tonight_fit > line ? "pos" : "neg" }, fmtNum(p.tonight_fit, 1)), " vs the line of " + line + ".");
-    if (p.side !== "against" && !dir && Math.abs(f.r) >= .1) read.push(" ", h("span", { class: "neg" }, "His games go the wrong way for this signal."));
+    if (d.side === "under") {
+      if (Math.abs(f.r) >= .1) read.push(" ", h("span", { class: dir ? "pos" : "neg" }, dir
+        ? "Tough matchups drag his numbers down, which is what an Under wants (negative r is good here; −.30 or lower is a good fit)."
+        : "His games go the wrong way for an Under: he doesn't drop off against tough defenses."));
+    } else if (p.side !== "against" && !dir && Math.abs(f.r) >= .1) read.push(" ", h("span", { class: "neg" }, "His games go the wrong way for this signal."));
     wrap.appendChild(h("p", { class: "plot-read" }, read));
     wrap.appendChild(h("div", { class: "plot-legend" },
       h("span", null, h("i", { class: "lg hit" }), "over the line"), h("span", null, h("i", { class: "lg miss" }), "under"),
@@ -3785,7 +3873,7 @@
         var jit = (((j * 37) % 17) / 16 - .5) * bw * .7;
         var hit = line != null && q.y > line;
         var c = s("circle", { cx: cx + jit, cy: Y(q.y), r: 4.5, class: "p-dot " + (line == null ? "" : hit ? "hit" : "miss") + (q.min < 15 ? " low" : "") });
-        c.appendChild(s("title", null, fmtGameDate(q.date) + " vs " + q.opp + ": " + q.y + " " + stat + " in " + q.min + " min"));
+        c.appendChild(s("title", null, dotTip(q, stat, d.market)));
         g.appendChild(c);
       });
       if (g0.avg != null) {

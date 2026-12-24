@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import time
 
 from app import sport, store
 from app.config import MIN_AVG_MINUTES_L10, TOP_K
@@ -163,6 +165,46 @@ def _under_legs(ctx: Context, scorer, props: list[dict], allowed: set, scores: d
     return out
 
 
+# The whole slate's legs per signal, reused until the data changes: a busy slate (2,000+ Kalshi lines, Overs and
+# Unders) takes ~30s to score, and the sheet asks again on every load and filter change.
+_LEG_CACHE: dict[tuple, tuple] = {}
+_LEG_LOCKS: dict[tuple, threading.Lock] = {}
+LEG_CACHE_TTL = 600
+
+
+def _data_version() -> str:
+    try:
+        r = store.query("SELECT MAX(COALESCE(last_attempt, '')) || '|' || MAX(COALESCE(last_ok, '')) AS v FROM refresh_log")
+        return (r[0]["v"] if r else "") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _cached_legs(ctx: Context, key: str, game_ids, markets, include_alt: bool, min_edge: str,
+                 include_under: bool) -> tuple[list[dict], dict]:
+    ck = (sport.get(), ctx.date_et, key, include_alt, include_under)
+    ver = _data_version()
+
+    def fresh(h):
+        return h and h[0] == ver and time.monotonic() - h[1] <= LEG_CACHE_TTL
+
+    hit = _LEG_CACHE.get(ck)
+    if not fresh(hit):
+        with _LEG_LOCKS.setdefault(ck, threading.Lock()):     # a second request waits for the build in progress
+            hit = _LEG_CACHE.get(ck)
+            if not fresh(hit):
+                legs, diag = build_legs(ctx, key, None, None, k=10_000, include_alt=include_alt, min_edge="any",
+                                        include_under=include_under)
+                hit = _LEG_CACHE[ck] = (ver, time.monotonic(), legs, diag)
+    _, _, legs, diag = hit
+    allowed = set(markets or sport_markets()) & get(key).markets
+    games = set(game_ids) if game_ids else None
+    shown = [l for l in legs if l["market"] in allowed and (games is None or l["game_id"] in games)]
+    kept = [dict(l) for l in shown if meets(l["edge_tier"], min_edge)]
+    return kept, {**diag, "allowed_markets": sorted(allowed), "qualifying_legs": len(kept),
+                  "dropped_edge": diag.get("dropped_edge", 0) + len(shown) - len(kept)}
+
+
 def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | None = None,
                      markets: list[str] | None = None, k: int = TOP_K,
                      include_alt: bool = True, min_edge: str = "any", include_under: bool = True) -> tuple[list[dict], dict]:
@@ -175,8 +217,7 @@ def build_legs_multi(ctx: Context, mismatches: list[str], game_ids: list[str] | 
     merged: dict[str, dict] = {}
     per: dict[str, dict] = {}
     for key in mismatches:
-        legs, diag = build_legs(ctx, key, game_ids, markets, k=10_000, include_alt=include_alt, min_edge=min_edge,
-                                include_under=include_under)
+        legs, diag = _cached_legs(ctx, key, game_ids, markets, include_alt, min_edge, include_under)
         per[key] = {"qualifying_legs": diag["qualifying_legs"], "allowed_markets": diag["allowed_markets"],
                     "dropped_edge": diag["dropped_edge"]}
         s = get(key)

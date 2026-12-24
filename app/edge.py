@@ -63,7 +63,24 @@ TIER_RANK = {t: i for i, t in enumerate(TIERS)}
 FRIENDLY_THIRD = 2 / 3
 
 
+_USUAL: dict[int, tuple[pd.DataFrame, dict]] = {}
+
+
 def with_usual(logs: pd.DataFrame, market: str, n: int | None = None) -> pd.DataFrame:
+    """Memoized per logs object (the context hands out the same frame per player), so the many lines and signals
+    of one player and stat share one rolling average. Callers treat the result as read-only."""
+    hit = _USUAL.get(id(logs))
+    if hit is None or hit[0] is not logs:
+        if len(_USUAL) > 4000:
+            _USUAL.clear()
+        hit = _USUAL[id(logs)] = (logs, {})
+    key = (market, n)
+    if key not in hit[1]:
+        hit[1][key] = _with_usual(logs, market, n)
+    return hit[1][key]
+
+
+def _with_usual(logs: pd.DataFrame, market: str, n: int | None = None) -> pd.DataFrame:
     """Chronological logs with `stat`, `usual` (avg of prior n games, needs >= 3) and `beat`.
     n defaults to the sport's baseline (NBA BASELINE_GAMES = 10, NFL 8)."""
     if n is None:
@@ -126,46 +143,49 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     if df.empty:
         return {"tier": "None", "edge": None, "edge_pct": None, "edge_pts": None, "n_similar": 0,
                 "summary": ["Not enough games to judge this one."], "verdict": "No edge: not enough games."}
-    recent = df["stat"].tail(sport.tuning().baseline_games if sport.is_nfl() else BASELINE_GAMES)
-    usual_now = float(recent.mean())
+    # Plain arrays: this runs for every line x signal on the slate (thousands), and pandas indexing dominated.
+    st = df["stat"].to_numpy(dtype=float)
+    bt = df["beat"].to_numpy(dtype=float)
+    recent = st[-(sport.tuning().baseline_games if sport.is_nfl() else BASELINE_GAMES):]
+    usual_now = float(np.nanmean(recent))
     n_base = len(recent)
     gap = line - usual_now
 
-    mask = similar_mask_fn(df).reindex(df.index).fillna(False).astype(bool)
-    sim = df[mask & df["beat"].notna()]
-    allg = df[df["beat"].notna()]
-    n = len(sim)
-    raw_lift = float(sim["beat"].mean()) if n else 0.0
+    m = similar_mask_fn(df).reindex(df.index).fillna(False).to_numpy(dtype=bool)
+    has = ~np.isnan(bt)
+    sim_b = bt[m & has]
+    all_b = bt[has]
+    n, n_allg = len(sim_b), len(all_b)
+    raw_lift = float(sim_b.mean()) if n else 0.0
     lift = raw_lift * n / (n + EDGE_SHRINK_GAMES) if n else 0.0
     projection = usual_now + lift
     edge = projection - line
-    beats = int((sim["beat"] > gap).sum())
-    beats_all = int((allg["beat"] > gap).sum())
-    p_all = (beats_all + 1) / (len(allg) + 2)
+    beats = int((sim_b > gap).sum())
+    beats_all = int((all_b > gap).sum())
+    p_all = (beats_all + 1) / (n_allg + 2)
     priced = over_odds is not None
     book = implied_prob(over_odds) if priced else None
     prior = book if priced else (est_book if est_book is not None else p_all)
 
     # Matchup split on raw averages (what the drawer's table shows): these teams vs everyone else.
-    sim_all = df[mask]
-    oth_all = df[~mask]
-    avg_sim = float(sim_all["stat"].mean()) if len(sim_all) else None
-    avg_oth = float(oth_all["stat"].mean()) if len(oth_all) else None
+    sim_s, oth_s = st[m], st[~m]
+    n_sa, n_oa = len(sim_s), len(oth_s)
+    avg_sim = float(np.nanmean(sim_s)) if n_sa else None
+    avg_oth = float(np.nanmean(oth_s)) if n_oa else None
     diff = (avg_sim - avg_oth) if (avg_sim is not None and avg_oth is not None) else None
     diff_pct = diff / max(line, 0.5) if diff is not None else None
 
     # Tonight's exact line in the similar games vs his other games (the whole season, not just the last 20).
     # Outlier guard (shown, and used by the NFL "Validated" rule): the gap without his single best similar game.
     gap_wo_best = None
-    if len(sim_all) >= 3 and avg_oth is not None:
-        s_sorted = sim_all["stat"].sort_values()
-        gap_wo_best = float(s_sorted.iloc[:-1].mean()) - avg_oth
-    sim_line_n, oth_line_n = len(sim_all), len(oth_all)
-    sim_line_hits = int((sim_all["stat"] > line).sum())
-    oth_line_hits = int((oth_all["stat"] > line).sum())
+    if n_sa >= 3 and avg_oth is not None:
+        gap_wo_best = float(np.nanmean(np.sort(sim_s)[:-1])) - avg_oth
+    sim_line_n, oth_line_n = n_sa, n_oa
+    sim_line_hits = int((sim_s > line).sum())
+    oth_line_hits = int((oth_s > line).sum())
 
     # His last 20 games at tonight's exact line (the sport's form window).
-    last20 = df["stat"].tail(recent_n)
+    last20 = st[-recent_n:]
     n20, hits20 = len(last20), int((last20 > line).sum())
 
     w = EDGE_L20_WEIGHT
@@ -177,7 +197,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     if market_pull:
         our = our + market_pull * (prior - our)
     edge_pts = (our - book) if priced else None
-    tier = tier_for(edge_pts, len(sim_all), diff_pct)
+    tier = tier_for(edge_pts, n_sa, diff_pct)
 
     # ---------- plain English, three lines (the UI shows these as-is)
     above = "above" if gap > 0 else "below"
@@ -187,19 +207,19 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     if market in YES_NO:        # double-/triple-double: talk in "how often", not averages
         what = STAT_NAME[market][:-1]
         s = [f"He's had a {what} in {usual_now:.0%} of his last {n_base} games and {hits20} of his last {n20}."]
-        if diff is not None and len(sim_all):
+        if diff is not None and n_sa:
             s.append(f"In {similar_label} he got one {avg_sim:.0%} of the time ({beats} of {n}), vs {avg_oth:.0%} "
-                     f"in his other games" + (" (small sample)." if len(sim_all) < EDGE_MIN_SAMPLE else "."))
+                     f"in his other games" + (" (small sample)." if n_sa < EDGE_MIN_SAMPLE else "."))
         else:
             s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
-                     f"{beats_all} of {len(allg)}.")
-    elif diff is not None and len(sim_all):
+                     f"{beats_all} of {n_allg}.")
+    elif diff is not None and n_sa:
         s.append(f"In {similar_label} he averages {avg_sim:.1f}, vs {avg_oth:.1f} in his other games "
                  f"({diff:+.1f}), and cleared a line that far {above} his average {beats} of {n} times"
-                 + (" (small sample)." if len(sim_all) < EDGE_MIN_SAMPLE else "."))
+                 + (" (small sample)." if n_sa < EDGE_MIN_SAMPLE else "."))
     else:
         s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
-                 f"{beats_all} of {len(allg)}.")
+                 f"{beats_all} of {n_allg}.")
     if priced:
         s.append(f"We give him a {our:.0%} chance; the {int(over_odds):+d} price implies {book:.0%}. "
                  f"Edge: {edge_pts * 100:+.0f} points.")
@@ -215,7 +235,7 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     }[tier]
     if not priced:
         verdict = "No DraftKings price at this line, so no edge to measure. Our chance still applies."
-    elif tier == "None" and diff is not None and len(sim_all) >= 2 and diff <= 0:
+    elif tier == "None" and diff is not None and n_sa >= 2 and diff <= 0:
         verdict = (f"No edge: he's actually done worse in {similar_label} "
                    f"({avg_sim:.1f} vs {avg_oth:.1f} in other games).")
 
@@ -240,9 +260,9 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "n_similar": n,
         "beats": beats,
         "beat_rate": round(beats / n, 3) if n else None,
-        "n_all": len(allg),
+        "n_all": n_allg,
         "beats_all": beats_all,
-        "beat_rate_all": round(beats_all / len(allg), 3) if len(allg) else None,
+        "beat_rate_all": round(beats_all / n_allg, 3) if n_allg else None,
         "similar_label": similar_label,
         "small_sample": n < EDGE_MIN_SAMPLE,
         "summary": s,
@@ -260,14 +280,22 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
         "sim_line_rate": round(sim_line_hits / sim_line_n, 3) if sim_line_n else None,
         "oth_line_hits": oth_line_hits, "oth_line_n": oth_line_n,
         "oth_line_rate": round(oth_line_hits / oth_line_n, 3) if oth_line_n else None,
-        "similar_game_ids": list(sim_all["game_id"]) if "game_id" in sim_all else [],
+        "similar_game_ids": list(df["game_id"].to_numpy()[m]) if "game_id" in df else [],
         "situation_lift": round(situation_lift, 4) if situation_lift else None,
         # Role check (the NBA lesson: a similar-vs-other gap caused by a bigger role misleads):
         # how much more he played in the similar games than in the others (minutes, or NFL snap %).
-        "role_gap": (round(float(sim_all["min"].mean() - oth_all["min"].mean()), 1)
-                     if "min" in df and len(sim_all) and len(oth_all) and sim_all["min"].notna().any()
-                     and oth_all["min"].notna().any() else None),
+        "role_gap": _role_gap(df, m),
     }
+
+
+def _role_gap(df: pd.DataFrame, m) -> float | None:
+    if "min" not in df:
+        return None
+    mins = df["min"].to_numpy(dtype=float)
+    a, b = mins[m], mins[~m]
+    if not len(a) or not len(b) or np.isnan(a).all() or np.isnan(b).all():
+        return None
+    return round(float(np.nanmean(a) - np.nanmean(b)), 1)
 
 
 def emp_over(logs: pd.DataFrame, market: str, line: float, n: int = 40) -> float:

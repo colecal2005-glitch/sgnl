@@ -136,8 +136,21 @@ def signals_both_sides(ctx, player_id: int, market: str) -> dict:
 LOW_MIN = 15   # games he played fewer minutes than this are drawn faded (injury exits, blowouts)
 
 
+BOX_COLS = ("pts", "reb", "ast", "fg3m", "fg3a", "fga", "fta", "stl", "blk", "tov")
+
+
+def _box(r) -> dict:
+    """His box score that night, for the plot's hover (only the columns this sport's logs have)."""
+    out = {}
+    for c in BOX_COLS:
+        v = getattr(r, c, None)
+        if v is not None and v == v:
+            out[c] = int(v) if float(v).is_integer() else round(float(v), 1)
+    return out
+
+
 def _pts(logs: pd.DataFrame, y: pd.Series) -> list[dict]:
-    return [{"y": float(v), "opp": r.opp_abbr, "date": str(r.game_date), "min": round(float(r.min or 0), 1)}
+    return [{"y": float(v), "opp": r.opp_abbr, "date": str(r.game_date), "min": round(float(r.min or 0), 1), "box": _box(r)}
             for v, r in zip(y, logs.itertuples())]
 
 

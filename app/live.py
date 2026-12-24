@@ -196,6 +196,7 @@ def _espn_box(raw: dict, head: dict) -> dict:
                 "statistics": {"points": _num(vals.get("points")), "reboundsTotal": _num(vals.get("rebounds")),
                                "assists": _num(vals.get("assists")),
                                "threePointersMade": _num(vals.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted")),
+                               "steals": _num(vals.get("steals")), "blocks": _num(vals.get("blocks")),
                                "minutes": f"PT{int(mins)}M00.00S"}})
         teams[_tri(t["team"]["abbreviation"])] = players
     for side in ("homeTeam", "awayTeam"):

@@ -160,7 +160,7 @@ html[data-skin="deathnote"]:not(#_) {
   .sim-row td { background: rgba(201, 168, 106, .07); }
   .reason-box, .formula, .matchup-sec .formula { background: #0A0909; color: var(--ink); border: 1px solid var(--rule); border-left: 2px solid var(--accent); border-radius: 1px; }
   .reason-kicker { font-family: var(--display); font-size: 15px; color: var(--accent); }
-  .def-card, .side-item, .kp-quote, .kx-acct, .kx-ticket, .kx-move, .kh { background: #0A0909; border-color: var(--rule); border-radius: 1px; }
+  .def-card, .side-item, .kp-quote, .kx-acct, .kx-ticket, .kx-move { background: #0A0909; border-color: var(--rule); border-radius: 1px; }
   .def-rank { border-radius: 1px; font-family: var(--mono); }
   .kp-quote.best { border-color: var(--accent); }
   .kp-price { font-family: var(--mono); color: var(--accent); }

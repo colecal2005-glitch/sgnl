@@ -18,7 +18,7 @@ YES_NO = {"dd2", "td3"}
 
 def add_derived(df: pd.DataFrame) -> pd.DataFrame:
     """NBA box-score logs + pra, dd2 (double-double: 10+ in two of pts/reb/ast/stl/blk) and td3 (three)."""
-    if "pts" not in df.columns or "reb" not in df.columns:
+    if "pts" not in df.columns or "reb" not in df.columns or {"pra", "dd2", "td3"} <= set(df.columns):
         return df
     df = df.copy()
     if "pra" not in df.columns:

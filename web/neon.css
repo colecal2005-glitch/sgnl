@@ -257,7 +257,7 @@ html[data-skin="neon"]:not(#_) .reason-box, html[data-skin="neon"]:not(#_) .form
 }
 html[data-skin="neon"]:not(#_) .reason-kicker { font-family: var(--mono); color: var(--sig); letter-spacing: .14em; text-transform: uppercase; }
 html[data-skin="neon"]:not(#_) .def-card, html[data-skin="neon"]:not(#_) .side-item, html[data-skin="neon"]:not(#_) .kp-quote, html[data-skin="neon"]:not(#_) .kx-acct,
-html[data-skin="neon"]:not(#_) .kx-ticket, html[data-skin="neon"]:not(#_) .kx-move, html[data-skin="neon"]:not(#_) .kh {
+html[data-skin="neon"]:not(#_) .kx-ticket, html[data-skin="neon"]:not(#_) .kx-move {
   background: rgba(5, 8, 20, .6); border-color: var(--edge); border-radius: 2px;
 }
 html[data-skin="neon"]:not(#_) .def-v { color: #fff; text-shadow: 0 0 14px rgba(59, 184, 196, .20); }

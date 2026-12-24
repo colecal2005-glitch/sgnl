@@ -166,3 +166,15 @@ def test_under_hit_and_flip():
     from app.unders import flip_rates
     assert hit_of(18, 19.5, "under") == 1 and hit_of(21, 19.5, "under") == 0 and hit_of(21, 19.5, None) == 1
     assert flip_rates({"l5": 0.8, "l10": None, "l20": 0.25})["l5"] == 0.2
+
+
+def test_espn_box_carries_steals_and_blocks():
+    """The live feed falls back to ESPN; steals/blocks legs (and DD/TD) need those columns."""
+    from app.live import _espn_box, stat_value
+    raw = {"boxscore": {"players": [{"team": {"abbreviation": "BOS"}, "statistics": [{
+        "keys": ["minutes", "points", "rebounds", "assists", "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "steals", "blocks"],
+        "athletes": [{"athlete": {"displayName": "Derrick White"}, "active": True,
+                      "stats": ["5", "4", "1", "2", "1-3", "1", "2"]}]}]}]}}
+    head = {"espnId": "1", "homeTeam": {"teamTricode": "BOS"}, "awayTeam": {"teamTricode": "POR"}}
+    s = _espn_box(raw, head)["homeTeam"]["players"][0]["statistics"]
+    assert stat_value(s, "stl") == 1 and stat_value(s, "blk") == 2

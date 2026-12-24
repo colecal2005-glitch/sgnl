@@ -59,6 +59,24 @@ def _startup() -> None:
     import threading
     threading.Thread(target=_snapshot_loop, daemon=True, name="pick-snapshot").start()
     threading.Thread(target=_grade_loop, daemon=True, name="pick-grade").start()
+    threading.Thread(target=_warm_loop, daemon=True, name="sheet-warm").start()
+
+
+def _warm_loop() -> None:
+    """Keep today's sheet scored in the background (app/legs.py caches it per data version), so opening the
+    app or changing a filter doesn't wait ~30s on a big slate. Rebuilds after a refresh or every 10 minutes."""
+    from app.legs import build_legs_multi
+    from app.mismatches import context, order
+    time.sleep(5)
+    while True:
+        for sp in _sports_on():
+            with sport.use(sp):
+                try:
+                    ctx = context(None)
+                    build_legs_multi(ctx, list(order()), k=1)
+                except Exception:  # noqa: BLE001
+                    log.exception("sheet warm-up failed (%s)", sp)
+        time.sleep(30)
 
 
 _SNAP_LOCK = __import__("threading").Lock()

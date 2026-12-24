@@ -206,8 +206,14 @@ class Context:
         df["3pm"] = df["fg3m"]
         return df.sort_values("game_date", ascending=False)
 
+    @cached_property
+    def _logs_by_player(self) -> dict[int, pd.DataFrame]:
+        return {int(k): g for k, g in self.logs.groupby("player_id", sort=False)}
+
     def player_logs(self, player_id: int) -> pd.DataFrame:
-        return self.logs[self.logs["player_id"] == int(player_id)]
+        """His games, newest first (one split, reused: a slate asks for the same player thousands of times)."""
+        g = self._logs_by_player.get(int(player_id))
+        return g if g is not None else self.logs.iloc[0:0]
 
     @cached_property
     def min_l10(self) -> dict[int, float]:

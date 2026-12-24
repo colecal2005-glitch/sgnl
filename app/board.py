@@ -221,6 +221,35 @@ def _summary(rows: list[dict]) -> dict:
     return s
 
 
+def unique_days(limit: int = 30) -> list[dict]:
+    """Each slate's unique picks (same player / game / stat / line / side on several tickets counts once),
+    how many hit, and how many the model and the no-vig market expected. Newest slate first."""
+    rows = store.query("SELECT e.slate_date, l.* FROM board_leg l JOIN board_entry e ON e.id=l.entry_id "
+                       "ORDER BY e.slate_date DESC, l.entry_id, l.idx")
+    days: dict[str, dict] = {}
+    for r in rows:
+        d = days.setdefault(r["slate_date"], {"date": r["slate_date"], "picks": {}})
+        side = r.get("side") or "over"
+        k = (r["player_id"], r["game_id"], r["market"], r["line"], side)
+        if k in d["picks"]:
+            d["picks"][k]["copies"] += 1
+            continue
+        d["picks"][k] = {"player_name": r["player_name"], "team_abbr": r["team_abbr"], "opp_abbr": r["opp_abbr"],
+                         "market": r["market"], "line": r["line"], "side": side, "odds": r["over_odds"],
+                         "our_chance": r["our_chance"], "book_fair": r["book_fair"], "actual": r["actual"],
+                         "result": r["result"], "copies": 1}
+    out = []
+    for d in list(days.values())[:limit]:
+        picks = list(d["picks"].values())
+        g = [p for p in picks if p["result"] in ("hit", "miss")]
+        out.append({"date": d["date"], "n": len(picks), "graded": len(g), "hits": sum(p["result"] == "hit" for p in g),
+                    "voids": sum(p["result"] == "void" for p in picks),
+                    "model": round(sum(p["our_chance"] or 0 for p in g), 2), "market": round(sum(p["book_fair"] or 0 for p in g), 2),
+                    "units": round(sum((to_dec(p["odds"]) - 1) if p["result"] == "hit" else -1.0 for p in g), 2),
+                    "picks": sorted(picks, key=lambda p: (p["result"] is None, p["result"] != "hit", -(p["our_chance"] or 0)))})
+    return out
+
+
 def results(period: str = "all", date: str | None = None) -> dict:
     from app.data import nba
     from app.tracker import period_range
@@ -252,4 +281,4 @@ def results(period: str = "all", date: str | None = None) -> dict:
     return {"period": period, "label": label, "start": start, "end": end, "today": today,
             "all": _summary(entries), "singles": _summary(singles), "parlays": _summary(parlays),
             "legs": _summary(legs),          # every leg on the board, singles and parlay legs alike
-            "entries": entries}
+            "entries": entries, "unique_days": unique_days()}
