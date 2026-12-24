@@ -1284,3 +1284,26 @@ html:not(#_):not(#__) .pl-table td:first-child { min-width: 150px; }
 @keyframes nt-out { to { opacity: 0; transform: translateY(4px); } }
 @media (max-width: 700px) { .nt-stack { right: 10px; width: min(330px, calc(100vw - 20px)); } }
 @media (prefers-reduced-motion: reduce) { .nt, .tk-bell.on svg { animation: none; } }
+
+/* ---------- Track record: Kalshi portfolio line ---------- */
+.pnl-curve { margin-top: 14px; }
+.pnl-curve.empty-curve { padding: 18px 0 6px; }
+.pc-cap { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+.pc-cap b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.pc-cap b.up { color: var(--up); } .pc-cap b.dn { color: var(--dn); }
+.pc-svg { display: block; width: 100%; height: auto; margin-top: 4px; overflow: visible; }
+.pc-grid { stroke: var(--rule-soft); stroke-width: 1; }
+.pc-zero { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 4 4; }
+.pc-lab { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pc-line { fill: none; stroke-width: 2.2; stroke-linejoin: round; }
+.pc-line.up { stroke: var(--up); } .pc-line.dn { stroke: var(--dn); }
+.pc-area { stroke: none; opacity: .14; }
+.pc-area.up { fill: var(--up); } .pc-area.dn { fill: var(--dn); }
+.pc-dot { stroke: var(--surface); stroke-width: 1; cursor: default; }
+.pc-dot.up { fill: var(--up); } .pc-dot.dn { fill: var(--dn); }
+.pc-dot:hover { r: 5; }
+.pc-now { stroke: var(--surface); stroke-width: 2; }
+.pc-now.up { fill: var(--up); } .pc-now.dn { fill: var(--dn); }
+.rs-cards-4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.rs-day.on { border-color: var(--accent); color: var(--accent); }
+.bd-tally { font-weight: 500; }

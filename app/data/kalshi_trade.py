@@ -371,7 +371,7 @@ def pnl(tz: str = "America/New_York") -> dict:
         b["wins" if net > 0 else "losses"] += 1
         items.append({"ticker": r.get("ticker"), "date": d, "time": when.isoformat(), "cost": round(cost, 2), "payout": round(pay, 2),
                       "fees": round(fee, 2), "pnl": round(net, 2), "result": r.get("market_result"),
-                      "combo": str(r.get("ticker", "")).startswith("KXMVE")})
+                      "combo": str(r.get("ticker", "")).startswith("KXMVE"), "_net": net})
     today = datetime.now(zone).date()
 
     def window(n: int | None) -> dict:
@@ -389,10 +389,15 @@ def pnl(tz: str = "America/New_York") -> dict:
         d = (today - timedelta(days=i)).isoformat()
         series.append({"date": d, "pnl": round(days.get(d, {}).get("pnl", 0.0), 2)})
     items.sort(key=lambda x: x["time"], reverse=True)
+    run, curve = 0.0, []                               # the portfolio line: running settled profit, one step per settlement
+    for x in reversed(items):
+        run += x.pop("_net")
+        curve.append({"time": x["time"], "date": x["date"], "pnl": x["pnl"], "cum": round(run, 2), "combo": x["combo"],
+                      "cost": round(x["cost"] + x["fees"], 2), "payout": x["payout"]})
     out = {"env": env(), "cash": round(cash, 2), "open_value": round(pv, 2), "open_cost": round(open_cost, 2),
            "open_pnl": round(pv - open_cost, 2), "open_count": len(acct.get("positions", [])),
            "today": window(1), "week": window(7), "month": window(30), "all": window(None),
-           "series": series, "recent": items[:12], "best": max(items, key=lambda x: x["pnl"]) if items else None}
+           "series": series, "curve": curve, "recent": items[:12], "best": max(items, key=lambda x: x["pnl"]) if items else None}
     _pnl_cache["v"] = (time.time(), out)
     return out
 

@@ -735,7 +735,7 @@
     results.refreshing = true; results.msg = null; renderStep();
     api("/api/results/refresh", { method: "POST" }).then(function (r) { results.msg = r.message; },
       function (e) { results.msg = "Couldn't pull scores: " + e.message; })
-      .then(function () { results.refreshing = false; loadResults(true); loadBoard(true); });
+      .then(function () { results.refreshing = false; loadBoard(true); });
   }
 
   function brierCell(v) { return v == null ? "—" : v.toFixed(3); }
@@ -744,15 +744,12 @@
     return h("span", { class: "rs-win " + (diff > 0 ? "us" : "book") }, diff > 0 ? "Model" : "Market");
   }
 
+  // Positions: place orders, watch them fill and settle. The scoring lives on Track record.
   function positionsPage() {
     var wrap = h("div", { class: "page results" });
-    wrap.appendChild(pageHead("Positions", "Frozen at the price when taken · live in-game · graded at the final"));
-    var pl = pnlPanel();
-    if (pl) wrap.appendChild(pl);
+    wrap.appendChild(pageHead("Positions", "Place orders on Kalshi · watch them live · graded at the final"));
     var bp = betPlanner();
     if (bp) wrap.appendChild(bp);
-    var sc = edgeScoreboard();
-    if (sc) wrap.appendChild(sc);
     wrap.appendChild(boardResults());
     return wrap;
   }
@@ -915,7 +912,7 @@
     if (pnl.busy || (!force && Date.now() - pnl.at < 30000)) return;
     pnl.busy = true;
     api("/api/kalshi/pnl").then(function (r) { pnl.data = r; pnl.err = null; }, function (e) { pnl.err = e.message; })
-      .then(function () { pnl.busy = false; pnl.at = Date.now(); if (state.step === 1) renderStep(); });
+      .then(function () { pnl.busy = false; pnl.at = Date.now(); if (state.step === 2) safeRender(); });
   }
   function pnlMoney(v) { return (v > 0 ? "+$" : v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2); }
   function pnlPanel() {
@@ -925,7 +922,6 @@
     if (!d.connected) return null;
     var P = [["today", "Today"], ["week", "7 days"], ["month", "30 days"], ["all", "All time"]];
     var w = d[pnl.period] || d.all, up = w.pnl > 0, dn = w.pnl < 0;
-    var max = Math.max.apply(null, d.series.map(function (x) { return Math.abs(x.pnl); }).concat([1]));
     var code = String(d.env || "").toUpperCase() + "·" + (d.all.wins + d.all.losses) + "·" + Math.round(d.all.pnl * 100);
     return h("section", { class: "pnl", "aria-label": "Kalshi profit and loss" },
       h("div", { class: "pnl-head" },
@@ -941,12 +937,7 @@
       h("div", { class: "pnl-status" }, (w.wins + w.losses) ? w.wins + "W  " + w.losses + "L  SETTLED" : "NOTHING SETTLED"),
       h("div", { class: "pnl-strip", "aria-hidden": "true" }, h("div", { class: "pnl-strip-run" },
         [0, 1, 2, 3, 4, 5].map(function () { return h("span", null, h("b", null, "SGNL"), " " + code); }))),
-      h("div", { class: "pnl-chart", title: "Settled profit by day, last 30 days" }, d.series.map(function (x) {
-        var hgt = Math.max(x.pnl ? 6 : 0, Math.round(Math.abs(x.pnl) / max * 100)) + "%";
-        return h("span", { class: "pc", title: x.date + ": " + pnlMoney(x.pnl) },
-          h("span", { class: "pc-t" }, x.pnl > 0 ? h("i", { class: "up", style: { height: hgt } }) : null),
-          h("span", { class: "pc-b" }, x.pnl < 0 ? h("i", { class: "dn", style: { height: hgt } }) : null));
-      })),
+      pnlCurve(d, pnl.period),
       h("div", { class: "pnl-facts" },
         h("span", null, "Cash ", h("b", null, "$" + d.cash.toFixed(2))),
         h("span", null, "Open ", h("b", null, d.open_count + " · $" + d.open_cost.toFixed(2) + " in")),
@@ -959,6 +950,64 @@
             h("span", { class: "muted" }, "$" + (x.cost + x.fees).toFixed(2) + " → $" + x.payout.toFixed(2)),
             h("b", { class: x.pnl > 0 ? "up" : "dn" }, pnlMoney(x.pnl)));
         })) : null);
+  }
+
+  // Portfolio line: settled profit running total, one step at every settlement, for the chosen window
+  function pnlCurve(d, period) {
+    var all = d.curve || [];
+    if (!all.length) return h("div", { class: "pnl-curve empty-curve muted small" }, "Your portfolio line starts with your first settlement.");
+    var days = { today: 1, week: 7, month: 30 }[period];
+    var cut = days ? (function () { var t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - (days - 1)); return t.getTime(); })() : -Infinity;
+    var before = 0, pts = [];
+    all.forEach(function (x) { if (new Date(x.time).getTime() < cut) before = x.cum; else pts.push(x); });
+    if (!pts.length) return h("div", { class: "pnl-curve empty-curve muted small" }, "Nothing settled in this window.");
+    var W = 800, H = 210, padL = 46, padR = 14, padT = 14, padB = 26;
+    var vals = [0].concat(pts.map(function (x) { return x.cum - before; }));
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (hi - lo < 1) { hi += .5; lo -= .5; }
+    var span = hi - lo; hi += span * .08; lo -= span * .08;
+    var n = pts.length;
+    function X(i) { return padL + (n === 0 ? 0 : i / n * (W - padL - padR)); }
+    function Y(v) { return padT + (hi - v) / (hi - lo) * (H - padT - padB); }
+    var path = "M" + X(0) + "," + Y(0), v0 = 0;
+    pts.forEach(function (x, i) { var v = x.cum - before; path += " H" + X(i + 1) + " V" + Y(v); v0 = v; });
+    var last = v0, up = last >= 0;
+    var zero = Y(0);
+    var area = path + " V" + zero + " H" + X(0) + " Z";
+    var g = s("svg", { class: "pc-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Settled profit over time: " + pnlMoney(last) });
+    var id = "pcg" + Math.random().toString(36).slice(2, 7);
+    g.appendChild(s("defs", null,
+      s("clipPath", { id: id + "a" }, s("rect", { x: 0, y: 0, width: W, height: zero })),
+      s("clipPath", { id: id + "b" }, s("rect", { x: 0, y: zero, width: W, height: H - zero }))));
+    // grid: zero line and the high/low labels
+    [hi - span * .08, 0, lo + span * .08].forEach(function (v, k) {
+      if (k !== 1 && Math.abs(v) < span * .12) return;
+      g.appendChild(s("line", { x1: padL, x2: W - padR, y1: Y(v), y2: Y(v), class: k === 1 ? "pc-zero" : "pc-grid" }));
+      g.appendChild(s("text", { x: padL - 6, y: Y(v) + 4, "text-anchor": "end", class: "pc-lab" }, pnlMoney(Math.round(v))));
+    });
+    g.appendChild(s("path", { d: area, class: "pc-area up", "clip-path": "url(#" + id + "a)" }));
+    g.appendChild(s("path", { d: area, class: "pc-area dn", "clip-path": "url(#" + id + "b)" }));
+    g.appendChild(s("path", { d: path, class: "pc-line up", "clip-path": "url(#" + id + "a)" }));
+    g.appendChild(s("path", { d: path, class: "pc-line dn", "clip-path": "url(#" + id + "b)" }));
+    // a tick at every settlement: hover for what it was
+    pts.forEach(function (x, i) {
+      var v = x.cum - before, t = new Date(x.time);
+      var c = s("circle", { cx: X(i + 1), cy: Y(v), r: n > 120 ? 1.6 : n > 50 ? 2.4 : 3.4, class: "pc-dot " + (x.pnl > 0 ? "up" : "dn") });
+      c.appendChild(s("title", null, (x.combo ? "Parlay" : "Single") + " · " + t.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " +
+        t.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) + "\n$" + x.cost.toFixed(2) + " → $" + x.payout.toFixed(2) + "  " + pnlMoney(x.pnl) +
+        "\nRunning: " + pnlMoney(v)));
+      g.appendChild(c);
+    });
+    // date labels: first and last settlement
+    var f = new Date(pts[0].time), l = new Date(pts[n - 1].time);
+    function dl(t) { return t.toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+    g.appendChild(s("text", { x: X(0), y: H - 6, class: "pc-lab" }, dl(f)));
+    if (n > 1) g.appendChild(s("text", { x: W - padR, y: H - 6, "text-anchor": "end", class: "pc-lab" }, dl(l)));
+    g.appendChild(s("circle", { cx: X(n), cy: Y(last), r: 5, class: "pc-now " + (up ? "up" : "dn") }));
+    return h("div", { class: "pnl-curve" },
+      h("div", { class: "pc-cap" }, h("span", null, "Portfolio · settled profit"), h("b", { class: up ? "up" : "dn" }, pnlMoney(last)),
+        h("span", { class: "muted" }, " over " + n + " settlement" + (n > 1 ? "s" : ""))),
+      g);
   }
 
   // ------------------------------------------------------------------ tonight: model vs market
@@ -1096,138 +1145,14 @@
     return box;
   }
 
+  // Track record: Kalshi P&L with the portfolio line, then how your picks did against the market.
   function trackPage() {
     var wrap = h("div", { class: "page results" });
-    wrap.appendChild(pageHead("Track record", "Daily sheet logged before tip · model vs no-vig market · Brier score"));
-    wrap.appendChild(autoResults());
+    wrap.appendChild(pageHead("Track record", "Kalshi P&L · your picks vs the no-vig market · Brier score"));
+    var pl = pnlPanel();
+    if (pl) wrap.appendChild(pl);
+    wrap.appendChild(boardScore());
     return wrap;
-  }
-
-  function autoResults() {
-    loadResults(false);
-    var d = results.data;
-    var wrap = h("div");
-    var today = new Date();
-    var yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    var yestStr = yest.getFullYear() + "-" + String(yest.getMonth() + 1).padStart(2, "0") + "-" + String(yest.getDate()).padStart(2, "0");
-
-    function setPeriod(p, date) { results.period = p; results.date = date || null; results.data = null; loadResults(false); renderStep(); }
-    var bar = h("div", { class: "rs-bar" },
-      h("div", { class: "seg" },
-        (NFL ? [["day", "One week"], ["month", "This month"], ["all", "All time"]]
-          : [["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
-          var on = o[0] === "day" ? (results.period === "day" && (results.date || yestStr) === yestStr) : results.period === o[0];
-          return h("button", { type: "button", class: "seg-btn", "aria-selected": String(on),
-            onclick: function () { setPeriod(o[0], o[0] === "day" ? yestStr : null); } }, o[1]);
-        })),
-      d && d.all_dates && d.all_dates.length ? h("select", { class: "rs-day", "aria-label": "Pick a slate",
-        onchange: function (e) { if (e.target.value) setPeriod("day", e.target.value); } },
-        [h("option", { value: "" }, "Pick a day…")].concat(d.all_dates.map(function (x) {
-          var o = h("option", { value: x }, fmtGameDate(x));
-          if (results.period === "day" && results.date === x) o.selected = true;
-          return o;
-        }))) : null,
-      h("button", { type: "button", class: "btn btn-primary rs-refresh", disabled: results.refreshing, onclick: refreshScores },
-        results.refreshing ? "Pulling scores…" : "Refresh scores"));
-    wrap.appendChild(bar);
-    if (results.msg) wrap.appendChild(h("p", { class: "muted small" }, results.msg));
-    if (d && d.last_graded) wrap.appendChild(h("p", { class: "muted small" }, "Scores last pulled " + fmtTime(d.last_graded) + "."));
-
-    if (results.error) { wrap.appendChild(h("div", { class: "empty" }, results.error)); return wrap; }
-    if (!d || results.loading) { wrap.appendChild(h("div", { class: "empty" }, "Loading the record…")); return wrap; }
-
-    var title = d.period === "day" ? fmtGameDate(d.start) + (d.start === yestStr ? " (yesterday)" : "") : d.label;
-    wrap.appendChild(h("h3", { class: "section-title" }, title));
-
-    if (!d.logged) {
-      wrap.appendChild(h("div", { class: "empty" }, d.period === "day"
-        ? "No signals were logged for this slate. The sheet is logged automatically each day before the first tip, while the app is running."
-        : "Nothing logged in this period yet."));
-      return wrap;
-    }
-    if (!d.n) {
-      wrap.appendChild(h("div", { class: "empty" }, d.logged + " signals logged, " + d.ungraded +
-        " waiting on results. Hit Refresh scores once the games are final."));
-      if (d.picks) wrap.appendChild(picksTable(d.picks));
-      return wrap;
-    }
-
-    var usWin = d.diff > 0;
-    wrap.appendChild(h("div", { class: "rs-verdict " + (usWin ? "us" : "book") }, d.verdict));
-    wrap.appendChild(h("div", { class: "rs-cards" },
-      h("div", { class: "rs-card" },
-        h("div", { class: "rs-k" }, "Signals that hit"),
-        h("div", { class: "rs-v" }, d.hits + " of " + d.n),
-        h("div", { class: "rs-s" }, fmtPct(d.hit_rate) + (d.voids ? " · " + d.voids + " didn't play (void)" : "") +
-          (d.ungraded ? " · " + d.ungraded + " waiting" : ""))),
-      h("div", { class: "rs-card" },
-        h("div", { class: "rs-k" }, "Hits expected"),
-        h("div", { class: "rs-v" }, h("span", { class: "rs-us" }, "Model " + fmtNum(d.our_expected, 1)), " · ",
-          h("span", { class: "rs-book" }, "Market " + fmtNum(d.book_expected, 1))),
-        h("div", { class: "rs-s" }, "The sum of each side's chances. The real count was " + d.hits + ".")),
-      h("div", { class: "rs-card" },
-        h("div", { class: "rs-k" }, "Brier score (lower is closer)"),
-        h("div", { class: "rs-v" }, h("span", { class: "rs-us" + (usWin ? " best" : "") }, "Model " + brierCell(d.our_brier)), " · ",
-          h("span", { class: "rs-book" + (usWin ? "" : " best") }, "Market " + brierCell(d.book_brier))),
-        h("div", { class: "rs-s" }, "The model was closer on " + d.closer_count + " of " + d.n + " signals. A coin flip scores 0.250.")),
-      h("div", { class: "rs-card" },
-        h("div", { class: "rs-k" }, "Flat $1 on every pick"),
-        h("div", { class: "rs-v " + (d.roi >= 0 ? "good" : "bad") }, (d.roi >= 0 ? "+" : "") + fmtPct(d.roi, 1)),
-        h("div", { class: "rs-s" }, "Return at the DK price we logged."))));
-
-    if (d.buckets && d.buckets.length) {
-      wrap.appendChild(h("h4", { class: "rs-h" }, "Calibration"));
-      wrap.appendChild(h("table", { class: "rs-table" },
-        h("thead", null, h("tr", null, ["Model said", "Signals", "Model avg", "Market avg", "Actually hit"].map(function (t) { return h("th", null, t); }))),
-        h("tbody", null, d.buckets.map(function (b) {
-          var closer = Math.abs(b.our_avg - b.hit_rate) <= Math.abs(b.book_avg - b.hit_rate);
-          return h("tr", null, h("td", null, b.range), h("td", null, String(b.n)),
-            h("td", { class: closer ? "best" : "" }, fmtPct(b.our_avg)), h("td", { class: closer ? "" : "best" }, fmtPct(b.book_avg)),
-            h("td", null, h("b", null, fmtPct(b.hit_rate))));
-        }))));
-    }
-
-    if (d.period !== "day" && d.days && d.days.length) {
-      wrap.appendChild(h("h4", { class: "rs-h" }, "Day by day"));
-      wrap.appendChild(h("table", { class: "rs-table" },
-        h("thead", null, h("tr", null, ["Slate", "Hit", "Expected (model / market)", "Brier (model / market)", "Closer"].map(function (t) { return h("th", null, t); }))),
-        h("tbody", null, d.days.map(function (x) {
-          return h("tr", { class: "rs-click", onclick: function () { setPeriod("day", x.date); } },
-            h("td", null, fmtGameDate(x.date)),
-            h("td", null, x.n ? x.hits + "/" + x.n : (x.ungraded ? x.ungraded + " waiting" : "—")),
-            h("td", null, x.n ? fmtNum(x.our_expected, 1) + " / " + fmtNum(x.book_expected, 1) : "—"),
-            h("td", null, x.n ? brierCell(x.our_brier) + " / " + brierCell(x.book_brier) : "—"),
-            h("td", null, winnerTag(x.diff)));
-        }))));
-    }
-    if (d.picks) wrap.appendChild(picksTable(d.picks));
-    wrap.appendChild(h("details", { class: "rs-how" }, h("summary", null, "How this is scored"),
-      h("p", null, "Every pick ends up 1 (went over) or 0 (didn't). Each side's penalty on a pick is (its chance − result)². " +
-        "Say 60% and it hits: 0.16. Say 60% and it misses: 0.36. So a 60% that misses still counts, it just costs more. " +
-        "Average the penalties over every pick: the lower number was closer to the truth."),
-      h("p", null, "The book's chance has DraftKings' cut taken out (Over + Under add up to about 106%, so we scale them back to 100%). " +
-        "Players who didn't play are void and left out."),
-      h("p", null, "One night is noisy. The verdict says how many standard errors apart the two sides are: under 1 could be luck, over 2 is unlikely to be.")));
-    return wrap;
-  }
-
-  function picksTable(picks) {
-    return h("div", null, h("h4", { class: "rs-h" }, "The full sheet"),
-      h("table", { class: "rs-table rs-picks" },
-        h("thead", null, h("tr", null, ["Player", "Signal", "Model", "Market", "Result", "Penalty (model / market)"].map(function (t) { return h("th", null, t); }))),
-        h("tbody", null, picks.map(function (p) {
-          var res = p.result === "hit" ? h("span", { class: "rs-hit" }, "✓ " + fmtNum(p.actual))
-            : p.result === "miss" ? h("span", { class: "rs-miss" }, "✗ " + fmtNum(p.actual))
-            : p.result === "void" ? h("span", { class: "muted" }, "DNP") : h("span", { class: "muted" }, "waiting");
-          var pen = p.our_pen == null ? "—" : null;
-          return h("tr", null,
-            h("td", null, p.player_name, h("div", { class: "muted small" }, p.team_abbr + " v " + p.opp_abbr)),
-            h("td", null, bet(p, "O ", marketShort), h("div", { class: "muted small" }, fmtOdds(p.over_odds))),
-            h("td", null, fmtPct(p.our_chance)), h("td", null, fmtPct(p.book_fair)), h("td", null, res),
-            h("td", null, pen || h("span", null,
-              h("span", { class: p.our_pen <= p.book_pen ? "best" : "" }, p.our_pen.toFixed(2)), " / ",
-              h("span", { class: p.book_pen < p.our_pen ? "best" : "" }, p.book_pen.toFixed(2)))));
-        }))));
   }
 
   // ------------------------------------------------------------------ My Board: picks and parlays you chose
@@ -1235,11 +1160,17 @@
   // graded with the same box scores and scored the same way as the auto picks.
   // live alerts switch (the bell on the live feed)
   var notif = { on: (function () { try { return localStorage.getItem("live-notify") === "1"; } catch (e) { return false; } })(), stack: null };
-  var board = { period: "all", date: null, data: null, key: null, loading: false, error: null,
+  var board = { period: "today", date: null, data: null, key: null, loading: false, error: null,
     today: null, todayKey: null, busy: {}, live: null, liveAt: null, liveTimer: null };
 
   // Live: while My Board is on screen, pull in-game numbers every 30s. Finals get graded server-side.
-  function boardVisible() { return state.step === 1 && !document.hidden; }
+  function boardVisible() { return (state.step === 1 || state.step === 2) && !document.hidden; }
+  // Re-render for live updates, but not while you're typing in a box or have a dropdown open on the page
+  function safeRender() {
+    var a = document.activeElement;
+    if (a && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName) && $("step-body") && $("step-body").contains(a)) return;
+    renderStep();
+  }
   function pollLive() {
     clearTimeout(board.liveTimer);
     if (document.hidden && !notif.on) { board.liveTimer = setTimeout(pollLive, 5000); return; }   // alerts on: keep polling in the background
@@ -1249,7 +1180,7 @@
       board.live = r; board.liveAt = new Date(); fast = !!r.any_live;
       renderTicker(false);
       if (r.settled) { boardChanged(); }
-      if (boardVisible()) { loadHoldings(); renderStep(); focusEntry(); }
+      if (boardVisible()) { if (state.step === 1) loadHoldings(); safeRender(); focusEntry(); }
     }, function () { /* keep the last numbers */ })
       .then(function () { board.liveTimer = setTimeout(pollLive, fast ? 20000 : 30000); });
   }
@@ -1572,7 +1503,7 @@
     var q = "period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "");
     api("/api/kalshi/holdings?" + q).then(function (r) { board.hold = r; board.holdErr = null; },
       function (e) { board.holdErr = e.message; })
-      .then(function () { board.holdBusy = false; if (boardVisible()) { renderStep(); focusEntry(); } });
+      .then(function () { board.holdBusy = false; if (state.step === 1 && !document.hidden) { safeRender(); focusEntry(); } });
   }
   function holdFor(e, l, i) {
     var hs = board.hold && board.hold.holdings;
@@ -1606,9 +1537,9 @@
       board.data = d;
       loadHoldings();
     }, function (e) { board.error = e.message; })
-      .then(function () { board.loading = false; if (state.step === 1) { renderStep(); focusEntry(); } });
+      .then(function () { board.loading = false; if (state.step === 1 || state.step === 2) { renderStep(); focusEntry(); } });
   }
-  function boardChanged() { board.key = null; loadBoardToday(true); if (state.step === 1) loadBoard(true); }
+  function boardChanged() { board.key = null; loadBoardToday(true); if (state.step === 1 || state.step === 2) loadBoard(true); }
 
   function boardLeg(l) {
     var e = l.edge || {};
@@ -1698,7 +1629,7 @@
       : l.result === "void" ? h("span", { class: "muted" }, "DNP") : h("span", { class: "muted" }, "waiting");
   }
 
-  function boardCard(title, s, what) {
+  function boardCard(title, s, what, note) {
     if (!s.logged) return h("div", { class: "rs-card" }, h("div", { class: "rs-k" }, title), h("div", { class: "rs-v muted" }, "—"),
       h("div", { class: "rs-s" }, "None added yet."));
     if (!s.n) return h("div", { class: "rs-card" }, h("div", { class: "rs-k" }, title), h("div", { class: "rs-v" }, s.logged + " added"),
@@ -1712,7 +1643,8 @@
         (s.ungraded ? s.ungraded + " waiting. " : "") + (s.voids ? s.voids + " void. " : "")),
       h("div", { class: "rs-s" }, "Brier ", h("span", { class: "rs-us" + (usWin ? " best" : "") }, "model " + brierCell(s.our_brier)), " · ",
         h("span", { class: "rs-book" + (usWin ? "" : " best") }, "market " + brierCell(s.book_brier)),
-        " · ", "$1 each: " + (s.roi >= 0 ? "+" : "") + fmtPct(s.roi, 1) + " " + what));
+        " · ", "$1 each: " + (s.roi >= 0 ? "+" : "") + fmtPct(s.roi, 1) + " " + what),
+      note ? h("div", { class: "rs-s muted" }, note) : null);
   }
 
   // Positions open their analysis: the pick as of the slate it was taken on (NFL: that week's sheet)
@@ -2210,19 +2142,39 @@
     });
   }
 
+  // The period bar both pages share: big buttons, plus a dropdown to pick any one day you have positions on
+  function boardPeriodBar() {
+    var d = board.data;
+    function setPeriod(p, date) { board.period = p; board.date = date || null; board.data = null; loadBoard(false); renderStep(); }
+    var yest = d && d.today ? (function () { var t = new Date(d.today + "T12:00:00"); t.setDate(t.getDate() - 1);
+      return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0"); })() : null;
+    var picked = board.period === "day" && board.date && board.date !== yest ? board.date : null;
+    var dates = (d && d.dates) || board.dates || [];
+    if (d && d.dates) board.dates = d.dates;
+    return h("div", { class: "rs-bar" },
+      h("div", { class: "seg" }, (NFL ? [["today", "This week"], ["month", "This month"], ["all", "All time"]]
+        : [["today", "Today"], ["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
+        var on = board.period === o[0] && (o[0] !== "day" || !picked);
+        return h("button", { type: "button", class: "seg-btn", "aria-selected": String(on), onclick: function () { setPeriod(o[0], o[0] === "day" ? yest : null); } }, o[1]);
+      })),
+      dates.length ? h("select", { class: "rs-day" + (picked ? " on" : ""), "aria-label": NFL ? "Pick a week" : "Pick a day",
+        onchange: function (e) { if (e.target.value) setPeriod("day", e.target.value); } },
+        [h("option", { value: "" }, NFL ? "Pick a week…" : "Pick a day…")].concat(dates.map(function (x) {
+          return h("option", { value: x, selected: picked === x }, fmtGameDate(x));
+        }))) : null,
+      h("button", { type: "button", class: "btn btn-primary rs-refresh", disabled: results.refreshing, onclick: refreshScores },
+        results.refreshing ? "Pulling scores…" : "Refresh scores"));
+  }
+  function boardTitle(d) {
+    return d.period === "day" || d.period === "today" ? fmtGameDate(d.start) : d.label;
+  }
+
   function boardResults() {
     loadBoard(false);
     if (!board.liveTimer) pollLive();
     var d = board.data;
     var wrap = h("div", { class: "board" });
-    function setPeriod(p) { board.period = p; board.data = null; loadBoard(false); renderStep(); }
-    wrap.appendChild(h("div", { class: "rs-bar" },
-      h("div", { class: "seg" }, (NFL ? [["today", "This week"], ["month", "This month"], ["all", "All time"]]
-        : [["today", "Today"], ["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
-        return h("button", { type: "button", class: "seg-btn", "aria-selected": String(board.period === o[0]), onclick: function () { setPeriod(o[0]); } }, o[1]);
-      })),
-      h("button", { type: "button", class: "btn btn-primary rs-refresh", disabled: results.refreshing, onclick: refreshScores },
-        results.refreshing ? "Pulling scores…" : "Refresh scores")));
+    wrap.appendChild(boardPeriodBar());
     if (results.msg) wrap.appendChild(h("p", { class: "muted small" }, results.msg));
     if (board.live && board.live.error) wrap.appendChild(h("p", { class: "muted small" }, board.live.error));
     if (board.live && board.live.note) wrap.appendChild(h("p", { class: "muted small" }, board.live.note));
@@ -2232,24 +2184,17 @@
     if (board.error) { wrap.appendChild(h("div", { class: "empty" }, board.error)); return wrap; }
     if (!d || board.loading) { wrap.appendChild(h("div", { class: "empty" }, "Loading positions…")); return wrap; }
 
-    wrap.appendChild(h("h3", { class: "section-title" }, d.period === "day" || d.period === "today" ? fmtGameDate(d.start) : d.label));
+    var A = d.all || {};
+    wrap.appendChild(h("h3", { class: "section-title" }, boardTitle(d),
+      d.entries.length ? h("span", { class: "muted small bd-tally" }, " · " + d.entries.length + " position" + (d.entries.length > 1 ? "s" : "") +
+        (A.n ? " · " + A.hits + " hit, " + (A.n - A.hits) + " missed" : "") + (A.ungraded ? " · " + A.ungraded + " open" : "")) : null));
     if (!d.entries.length) {
       wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions here yet"),
         "Use + Pos on a signal, or Add to positions on a parlay. " +
         "Each is frozen at the current price and graded after the game."));
       return wrap;
     }
-    var L = d.legs;
-    if (L.n) wrap.appendChild(h("div", { class: "rs-verdict " + (L.diff > 0 ? "us" : "book") },
-      "Every leg you took (" + L.n + " graded): " + L.verdict.replace(/ over \d+ picks/, "")));
-    wrap.appendChild(h("div", { class: "rs-cards" },
-      boardCard("Singles", d.singles, "at DK's price"),
-      boardCard("Parlays", d.parlays, "at the combined price"),
-      boardCard("Every leg (singles + parlay legs)", d.legs, "if each leg were bet alone")));
-    var uh = uniqueHistory(d.unique_days);
-    if (uh) wrap.appendChild(uh);
-
-    wrap.appendChild(h("h4", { class: "rs-h" }, "All positions", h("span", { class: "muted small rank-hint" }, " · drag ⠿ to rank them; the top one is your favorite")));
+    wrap.appendChild(h("p", { class: "muted small rank-hint" }, "Drag ⠿ to rank them; the top one is your favorite. Kalshi buttons open the order ticket. How you're doing against the market is on Track record."));
     var rank = posRank(), rpos = {};
     rank.forEach(function (id, i) { rpos[id] = i; });
     var ordered = d.entries.slice().sort(function (a, b) {
@@ -2313,7 +2258,35 @@
         return h("div", { class: "kh-other" }, h("div", { class: "kh-ot" }, o.parlay ? h("span", { class: "badge" }, "Parlay") : null, " " + (o.title || o.ticker)),
           holdingStrip(o));
       })));
-    wrap.appendChild(h("details", { class: "rs-how" }, h("summary", null, "How positions are scored"),
+    return wrap;
+  }
+
+  // Track record: tonight's unique picks, then Unique / Singles / Parlays / Every leg for the period, then day by day
+  function boardScore() {
+    loadBoard(false);
+    if (!board.liveTimer) pollLive();
+    var d = board.data;
+    var wrap = h("div", { class: "board" });
+    wrap.appendChild(boardPeriodBar());
+    if (results.msg) wrap.appendChild(h("p", { class: "muted small" }, results.msg));
+    var sc = edgeScoreboard();
+    if (sc) wrap.appendChild(sc);
+    if (board.error) { wrap.appendChild(h("div", { class: "empty" }, board.error)); return wrap; }
+    if (!d || board.loading) { wrap.appendChild(h("div", { class: "empty" }, "Loading the record…")); return wrap; }
+    wrap.appendChild(h("h3", { class: "section-title" }, boardTitle(d)));
+    if (!d.entries.length) { wrap.appendChild(h("div", { class: "empty" }, "No positions in this period.")); return wrap; }
+    var L = d.legs;
+    if (L.n) wrap.appendChild(h("div", { class: "rs-verdict " + (L.diff > 0 ? "us" : "book") },
+      "Every leg you took (" + L.n + " graded): " + L.verdict.replace(/ over \d+ picks/, "")));
+    var U = d.unique;
+    wrap.appendChild(h("div", { class: "rs-cards rs-cards-4" },
+      U ? boardCard("Unique picks", U, "if each were bet once", U.copies > U.logged ? U.logged + " unique across " + U.copies + " legs (repeats count once)." : null) : null,
+      boardCard("Singles", d.singles, "at DK's price"),
+      boardCard("Parlays", d.parlays, "at the combined price"),
+      boardCard("Every leg (singles + parlay legs)", d.legs, "if each leg were bet alone")));
+    var uh = uniqueHistory(d.unique_days);
+    if (uh) wrap.appendChild(uh);
+    wrap.appendChild(h("details", { class: "rs-how" }, h("summary", null, "How this is scored"),
       h("p", null, "Each pick or parlay is frozen when you add it: the line, DraftKings' price, our chance and the book's chance with DK's cut taken out. " +
         "You can remove it until its game tips; after that it stays on the record."),
       h("p", null, "A parlay hits only if every leg hits (an Over goes over, an Under stays under). If a player doesn't play, that leg is void and dropped, like DK does, and the parlay is graded on the legs left. " +
@@ -2327,7 +2300,7 @@
   var MM_SHORT = { pnr: "PnR handler", roll: "Roll man", rim: "Rim attacker", three: "Volume shooter", reb: "Rebounder",
     defout: "Key defender out", usage: "Usage bump", pace: "Pace-up", playmaker: "Playmaker", iso: "Isolation",
     transition: "Transition", post: "Post-up",
-    pass_d: "Soft pass D", run_d: "Soft run D", mate_out: "Teammate out", big_fav: "Big favorite", script_high: "High team total" };
+    pass_d: "Soft pass D", run_d: "Soft run D", mate_out: "Teammate out", qb_out: "QB out", big_fav: "Big favorite", script_high: "High team total" };
   function mmShort(k) { var m = mismatchByKey(k); return MM_SHORT[k] || (m && m.label) || k; }
 
   function stepper(label, valueNode, dec, inc, canDec, canInc, aria) {

@@ -278,7 +278,19 @@ def results(period: str = "all", date: str | None = None) -> dict:
         e["locked"] = any(tips.get(l["game_id"]) and tips[l["game_id"]] <= now for l in e["legs"])
     singles = [e for e in entries if e["kind"] == "single"]
     parlays = [e for e in entries if e["kind"] == "parlay"]
+    slate = {e["id"]: e["slate_date"] for e in entries}
+    seen: dict[tuple, dict] = {}
+    for l in legs:   # unique picks: the same player / game / stat / line / side on several tickets counts once
+        k = (slate.get(l["entry_id"]), l["player_id"], l["game_id"], l["market"], l["line"], l.get("side") or "over")
+        if k in seen:
+            seen[k]["_copies"] += 1
+        else:
+            seen[k] = {**l, "_copies": 1}
+    uniq = _summary(list(seen.values()))
+    uniq["copies"] = sum(v["_copies"] for v in seen.values())
+    dates = [r["slate_date"] for r in store.query("SELECT DISTINCT slate_date FROM board_entry ORDER BY slate_date DESC")]
     return {"period": period, "label": label, "start": start, "end": end, "today": today,
             "all": _summary(entries), "singles": _summary(singles), "parlays": _summary(parlays),
             "legs": _summary(legs),          # every leg on the board, singles and parlay legs alike
+            "unique": uniq, "dates": dates,
             "entries": entries, "unique_days": unique_days()}

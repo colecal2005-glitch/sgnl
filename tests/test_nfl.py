@@ -23,7 +23,7 @@ def test_registry_and_markets_follow_sport():
     from app import mismatches
     nba = mismatches.order()
     with sport.use("nfl"):
-        assert mismatches.order() == ["pass_d", "run_d", "mate_out", "big_fav", "script_high"]
+        assert mismatches.order() == ["pass_d", "run_d", "mate_out", "qb_out", "big_fav", "script_high"]
         assert "rec_yds" in mismatches.markets() and "pts" not in mismatches.markets()
         assert set(mismatches.registry()) == set(mismatches.order())
     assert mismatches.order() == nba and "pnr" in nba
@@ -222,6 +222,9 @@ class _LCtx:
 
     player_logs = raw
 
+    def is_out(self, pid):
+        return self.status.get(pid) == "Out"
+
 
 def test_room_matches_this_weeks_lineup():
     from app.nfl import lineup
@@ -315,3 +318,33 @@ def test_game_marks_qb_position_weather():
     assert got["G4"] == {"pos"} and got["G6"] == {"pos"}
     assert got["G7"] == {"wx"}
     assert got["G1"] == set() and got["G2"] == set()     # light rain isn't extreme
+
+
+def test_teammate_missing_lately_counts_as_out_and_rr_yds():
+    from app.nfl import signals
+    # WR A missed the last 2 games and isn't on an injury report yet (this week's not posted): still out
+    ctx = _LCtx(lambda wk, a_out: 9 if a_out else 4, a_out_weeks=(9, 10))
+    mates = signals._key_mates_out(ctx)
+    assert [m["name"] for m in mates["KC"]] == ["A A"]
+    assert "missed the last 2 games" in mates["KC"][0]["status"]
+    res = signals._mate_score(ctx)[2]
+    assert res.qualifies and "missed the last 2 games" in res.reason
+    assert signals.ROLE_MARKETS["RB"] == {"rush_yds", "rr_yds"} and "rr_yds" in signals.MATE_OUT.markets
+
+
+def test_starting_qb_out_signal_only_where_his_numbers_went_up():
+    from app.nfl import signals
+    # backup X X also starts week 2: B catches 9 in both backup games, 4 otherwise
+    ctx = _LCtx(lambda wk, a_out: 9 if wk in (2, 3) else 4, status={3: "Out"}, a_out_weeks=())
+    L = ctx.logs
+    L.loc[(L["player_id"] == 3) & (L["week"] == 2), "pass_att"] = 2
+    ctx.logs = pd.concat([L, pd.DataFrame([(5, "X X", "G2", "2026-10-02", 2, "QB", 0, 0, 33, 0, 95, 2026, "KC")],
+                                          columns=L.columns)]).sort_values("game_date", ascending=False)
+    res = signals._qb_score(ctx)
+    ok = signals.QB_OUT.__dict__["market_ok"]
+    assert res[2].qualifies and ok(res[2], "rec") and res[2].__dict__["up"]["rec"] == (9.0, 4.0)
+    assert not res[4].qualifies and not ok(res[4], "rec")          # RB R's catches didn't move
+    mask, label = signals.QB_OUT.similar_games(ctx, 2, ctx.raw(2))
+    assert set(ctx.raw(2)[mask.values]["game_id"]) == {"G2", "G3"} and "Q Q" in label
+    one = _LCtx(lambda wk, a_out: 9 if wk == 3 else 4, status={3: "Out"})   # one game without him: noise
+    assert not signals._qb_score(one)[2].qualifies

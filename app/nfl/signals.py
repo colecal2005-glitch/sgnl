@@ -4,7 +4,10 @@ logs) -> which of his past games this season looked like this week.
 
     pass_d       the opponent is in the softest third at what it allows through the air to his position
     run_d        ...on the ground
-    mate_out     a key teammate (18%+ of targets or 40%+ of carries) is out; similar = games he missed
+    mate_out     a regular at his position is out (ruled Out / Doubtful, or missing his team's recent games with
+                 no word yet); similar = games that teammate missed
+    qb_out       the team's starting QB is out, and his own numbers at this bet type were higher in the games
+                 that QB missed; similar = those games
     script_high  the closing line implies 24.5+ points for his team
     big_fav      running backs: his team is favored by 6+ (running out the clock)
 
@@ -21,7 +24,7 @@ import pandas as pd
 from app.mismatches.base import Scorer, ScoreResult, ordinal, percentile
 
 MARKETS = ["pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td"]
-ORDER = ["pass_d", "run_d", "mate_out", "big_fav", "script_high"]
+ORDER = ["pass_d", "run_d", "mate_out", "qb_out", "big_fav", "script_high"]
 TOP = 2 / 3                      # the softest third of the league (backtest rule)
 HIGH_TOTAL = 24.5
 BIG_FAV = 6.0                    # favored by 6+ (spread is his team's margin: + = favored)
@@ -31,7 +34,12 @@ POS_WORD = {"QB": "QBs", "RB": "RBs", "WR": "WRs", "TE": "TEs"}
 SITUATION_LIFT = {   # 0.5 x measured lift in log-odds (scripts/nfl_backtest.py, 2023-2025)
     "pass_d": {"pass_yds": 0.21, "rec": 0.098, "rec_yds": 0.08},
     "run_d": {"rush_yds": 0.181, "rr_yds": 0.19},
-    "mate_out": {"rec": 0.128, "rec_yds": 0.12, "rush_yds": 0.269},
+    # rr_yds (RBs, another RB out): +3.8 pts beyond expectation but z 1.4 and 2024 went the other way, so no
+    # boost: the signal counts, and his own games without that teammate decide our chance
+    "mate_out": {"rec": 0.128, "rec_yds": 0.12, "rush_yds": 0.269, "rr_yds": 0.0},
+    # league-wide a backup QB HURTS (the qb_change caution); this signal only fires where this player's own
+    # numbers went up without the starter, so it adds no boost of its own
+    "qb_out": {},
     "script_high": {"td": 0.078, "pass_td": 0.147, "rush_yds": 0.091},
     # RBs only: hit rate 50.6% vs 41.8% (stand-in market 42.3% vs 41.5%), +8.0 pts beyond expectation,
     # z 2.7, every season (+6.7 / +10.2 / +6.8); 0.5 x that in log-odds
@@ -190,22 +198,52 @@ RUN_D = Scorer(
 
 
 # ---------------------------------------------------------------- key teammate out
-def _key_mates_out(ctx) -> dict[str, list[dict]]:
-    """team -> room regulars (app/nfl/lineup.py: RBs, WRs, TEs who share the work) ruled Out or Doubtful this week."""
-    key = "_nfl_mates"
+def _missed_lately(ctx, team: str, absent: set) -> int:
+    """How many of his team's most recent games in a row this room member missed."""
+    from app.nfl.lineup import _cur
+    cur = _cur(ctx)
+    t = cur[cur["team_abbr"] == team].groupby("game_id")["game_date"].first().sort_values(ascending=False)
+    n = 0
+    for g in t.index:
+        if g not in absent:
+            break
+        n += 1
+    return n
+
+
+def _out_word(ctx, team: str, m: dict) -> str:
+    if m["injury"] in ("Out", "Doubtful"):
+        return m["injury"].lower()
+    n = _missed_lately(ctx, team, m["absent"])
+    gone = "the last game" if n == 1 else f"the last {n} games"
+    return f"out (missed {gone}, not on the injury report yet)" if n \
+        else "out (not on the injury report yet)"
+
+
+def _rooms_out(ctx) -> dict[str, list[dict]]:
+    """team -> room members (app/nfl/lineup.py) not expected to play this week: ruled Out / Doubtful, or
+    missing his team's recent games with no word (lineup.expected == 'unknown', e.g. on IR before this
+    week's report is posted). Same rule the lineup layer uses to say he's out."""
+    key = "_nfl_rooms_out"
     if key in ctx.__dict__:
         return ctx.__dict__[key]
     from app.nfl.lineup import room
     out: dict[str, list[dict]] = {}
     for team in set(ctx.opponent):
         for m in room(ctx, team):
-            if m["role"] != "qb" and m["injury"] in ("Out", "Doubtful"):
-                out.setdefault(team, []).append({**m, "status": m["injury"]})
+            if m["status"] != "in":
+                out.setdefault(team, []).append({**m, "status": _out_word(ctx, team, m)})
     ctx.__dict__[key] = out
     return out
 
 
-ROLE_MARKETS = {"RB": {"rush_yds"}, "WR": {"rec", "rec_yds"}, "TE": {"rec", "rec_yds"}}
+def _key_mates_out(ctx) -> dict[str, list[dict]]:
+    """team -> room regulars at a position (RBs, WRs, TEs who share the work) who are out this week."""
+    return {t: [m for m in ms if m["role"] != "qb"] for t, ms in _rooms_out(ctx).items()
+            if any(m["role"] != "qb" for m in ms)}
+
+
+ROLE_MARKETS = {"RB": {"rush_yds", "rr_yds"}, "WR": {"rec", "rec_yds"}, "TE": {"rec", "rec_yds"}}
 
 
 def _mate_score(ctx) -> dict[int, ScoreResult]:
@@ -227,7 +265,7 @@ def _mate_score(ctx) -> dict[int, ScoreResult]:
             player_id=pid, team_abbr=r.team_abbr, opp_abbr=ctx.opponent.get(r.team_abbr), score=0.0,
             player_pct=None, defense_pct=None, qualifies=True,
             reason=f"{top['name']} ({top['share']:.0%} of the team's {'targets' if top['kind'] == 'target' else 'carries'}"
-                   f" in his games) is {top['status'].lower()}" + (f", plus {len(ms) - 1} more" if len(ms) > 1 else ""),
+                   f" in his games) is {top['status']}" + (f", plus {len(ms) - 1} more" if len(ms) > 1 else ""),
             player_metrics=[_metric("His share of team " + ("carries" if r.position == "RB" else "targets"), sh, "%")]
             if sh is not None and not pd.isna(sh) else [],
             notes=[f"out: {m['name']}" for m in ms])
@@ -254,16 +292,72 @@ def _mate_market_ok(res: ScoreResult, market: str) -> bool:
 
 MATE_OUT = Scorer(
     key="mate_out", label="Teammate at his position out", group="Personnel",
-    markets={"rec", "rec_yds", "rush_yds"}, score=_mate_score, defense_pcts=lambda ctx: {},
+    markets={"rec", "rec_yds", "rush_yds", "rr_yds"}, score=_mate_score, defense_pcts=lambda ctx: {},
     similar_games=_mate_similar,
     player_side="A regular at his position (an RB with 20%+ of the carries, a WR with 12%+ of the targets, a TE with 10%+) "
-                "is ruled out; his work goes somewhere.",
+                "is out (ruled Out or Doubtful, or missing the team's recent games with no word yet); his work goes somewhere.",
     defense_side="No defense side: the signal is who's missing.",
     data_source="nflverse injury report + weekly stats (games each teammate missed)",
     plain="Someone who shares his job is out, and he's picked up the slack in the games that teammate missed.")
 MATE_OUT.__dict__["market_ok"] = _mate_market_ok
 # this signal compares games with and without the out teammate itself, so the lineup layer leaves those in
 MATE_OUT.__dict__["lineup_exempt"] = frozenset({"RB", "WR", "TE"})
+
+
+# ---------------------------------------------------------------- starting QB out
+QB_MARKETS = {"rush_yds", "rec", "rec_yds", "rr_yds", "td"}
+QB_MIN_WITHOUT = 2       # his games without the starter needed to say his numbers went up (one game is noise)
+
+
+def _qb_score(ctx) -> dict[int, ScoreResult]:
+    out = {}
+    rooms = _rooms_out(ctx)
+    players = _slate_players(ctx)
+    for r in players[players["position"] != "QB"].itertuples():
+        pid = int(r.player_id)
+        qb = next((m for m in rooms.get(r.team_abbr, []) if m["role"] == "qb"), None)
+        if not qb or ctx.is_out(pid):
+            continue
+        logs = ctx.raw_player_logs(pid) if hasattr(ctx, "raw_player_logs") else ctx.player_logs(pid)
+        if not len(logs):
+            continue
+        wo = logs["game_id"].isin(qb["absent"])
+        up = {}
+        for mk in QB_MARKETS:
+            if mk in logs and wo.sum() >= QB_MIN_WITHOUT and (~wo).sum() >= QB_MIN_WITHOUT:
+                a, b = float(logs.loc[wo, mk].mean()), float(logs.loc[~wo, mk].mean())
+                up[mk] = (round(a, 2), round(b, 2)) if a > b else None
+        res = ScoreResult(
+            player_id=pid, team_abbr=r.team_abbr, opp_abbr=ctx.opponent.get(r.team_abbr), score=0.0,
+            player_pct=None, defense_pct=None, qualifies=any(up.values()),
+            reason=f"{qb['name']} (the starting QB) is {qb['status']}; in the {int(wo.sum())} games he missed, "
+                   f"this player's numbers went up",
+            notes=[f"out: {qb['name']}"])
+        res.__dict__["qb"] = qb
+        res.__dict__["up"] = up
+        out[pid] = res
+    return out
+
+
+def _qb_similar(ctx, pid: int, logs: pd.DataFrame):
+    team = logs["team_abbr"].iloc[0] if len(logs) else None
+    qb = next((m for m in _rooms_out(ctx).get(team, []) if m["role"] == "qb"), None)
+    if not qb:
+        return pd.Series(False, index=logs.index), "games without the starting QB"
+    return logs["game_id"].isin(qb["absent"]), f"games without {qb['name']}"
+
+
+QB_OUT = Scorer(
+    key="qb_out", label="Starting QB out", group="Personnel",
+    markets=set(QB_MARKETS), score=_qb_score, defense_pcts=lambda ctx: {}, similar_games=_qb_similar,
+    player_side="His team's starting QB (60%+ of the pass attempts over the last 4 games) is out, and this player's "
+                "average at this bet type was higher in the 2+ games that QB missed than in the games he played.",
+    defense_side="No defense side: the signal is who's missing.",
+    data_source="nflverse injury report + box scores (games each QB started)",
+    plain="The starter is out, and with the backup in he's been getting more of the work. League-wide a backup QB "
+          "costs pass catchers (that caution still applies), so this only shows where his own games say otherwise.")
+QB_OUT.__dict__["market_ok"] = lambda res, market: bool(res.__dict__.get("up", {}).get(market))
+QB_OUT.__dict__["lineup_exempt"] = frozenset({"qb"})
 
 
 # ---------------------------------------------------------------- high team total
@@ -359,9 +453,9 @@ BIG_FAV_S = Scorer(
     plain="His team should be ahead late, and teams with a lead hand it to the running back to run out the clock.")
 
 
-for _s in (PASS_D, RUN_D, MATE_OUT, SCRIPT_HIGH, BIG_FAV_S):
+for _s in (PASS_D, RUN_D, MATE_OUT, QB_OUT, SCRIPT_HIGH, BIG_FAV_S):
     _s.__dict__["situation_lift"] = SITUATION_LIFT[_s.key]
 
 
 def registry() -> dict[str, Scorer]:
-    return {s.key: s for s in (PASS_D, RUN_D, MATE_OUT, BIG_FAV_S, SCRIPT_HIGH)}
+    return {s.key: s for s in (PASS_D, RUN_D, MATE_OUT, QB_OUT, BIG_FAV_S, SCRIPT_HIGH)}
