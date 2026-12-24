@@ -178,3 +178,16 @@ def test_espn_box_carries_steals_and_blocks():
     head = {"espnId": "1", "homeTeam": {"teamTricode": "BOS"}, "awayTeam": {"teamTricode": "POR"}}
     s = _espn_box(raw, head)["homeTeam"]["players"][0]["statistics"]
     assert stat_value(s, "stl") == 1 and stat_value(s, "blk") == 2
+
+
+def test_refresh_errors_are_short_and_readable():
+    from app.refresh import _short
+    e = ImportError("Unable to find a usable engine; tried using: 'pyarrow', 'fastparquet'.\nlong text...")
+    msg = _short(e)
+    assert "pyarrow" in msg and "open it again" in msg and "\n" not in msg
+
+
+def test_requirements_include_a_parquet_engine():
+    from pathlib import Path
+    reqs = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+    assert "pyarrow" in reqs   # the NFL refresh reads nflverse .parquet files

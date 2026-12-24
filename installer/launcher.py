@@ -149,6 +149,23 @@ def install_packages() -> None:
     subprocess.run([str(UV), "pip", "install", "--python", str(PY), "-r", str(APP / "requirements.txt")], check=True)
 
 
+PKG_MARK = HOME / "installed-requirements.txt"   # the requirements.txt that last installed cleanly
+
+
+def ensure_packages() -> None:
+    """Install packages whenever the app's requirements differ from the last clean install, so a failed or
+    interrupted install is retried on the next start instead of being skipped."""
+    reqs = APP / "requirements.txt"
+    if not reqs.exists():
+        return
+    want = reqs.read_text(encoding="utf-8")
+    if PY.exists() and PKG_MARK.exists() and PKG_MARK.read_text(encoding="utf-8") == want:
+        return
+    ensure_venv()
+    install_packages()
+    PKG_MARK.write_text(want, encoding="utf-8")
+
+
 def update(cfg: dict) -> None:
     cur = installed()
     try:
@@ -171,16 +188,13 @@ def update(cfg: dict) -> None:
                 z.extractall(new)
             if not (new / "run.py").exists():
                 raise RuntimeError("the download doesn't look like SGNL (no run.py)")
-            old_reqs = (APP / "requirements.txt").read_text(encoding="utf-8") if (APP / "requirements.txt").exists() else None
             old = HOME / "app.old"
             shutil.rmtree(old, ignore_errors=True)
             if APP.exists():
                 APP.rename(old)
             new.rename(APP)
             shutil.rmtree(old, ignore_errors=True)
-            ensure_venv()
-            if old_reqs != (APP / "requirements.txt").read_text(encoding="utf-8") or not cur:
-                install_packages()
+            ensure_packages()
             # the next start uses the newest launcher too
             if (APP / "installer" / "launcher.py").exists():
                 new_l = (APP / "installer" / "launcher.py").read_bytes()
@@ -258,6 +272,10 @@ def main() -> int:
         say("SGNL isn't installed yet and the download didn't work. Check your internet connection and open SGNL again.")
         pause("Press Enter to close.")
         return 1
+    try:
+        ensure_packages()
+    except Exception as e:  # noqa: BLE001
+        say(f"Installing packages didn't finish ({e.__class__.__name__}). SGNL will try again next time you open it.")
     code = run()
     if code not in (0, None) and "--no-pause" not in sys.argv:
         pause(f"SGNL stopped (code {code}). Press Enter to close.")

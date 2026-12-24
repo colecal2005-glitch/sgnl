@@ -52,7 +52,8 @@ def refresh_lines(force: bool = False, date_et: str | None = None) -> dict:
     need = max(1, n_games) * (draftkings.credits_per_game() if sport.is_nfl() else CREDITS_PER_GAME)
     if left is not None and left < need:
         r = kalshi.refresh_props(date_et)
-        r["message"] += f" (DraftKings skipped: {left} Odds API credits left, slate needs ~{need})"
+        if draftkings.api_key():   # no key at all: Kalshi is simply the source, nothing to explain
+            r["message"] += f" (DraftKings skipped: {left} Odds API credits left, slate needs ~{need})"
         return r
     r = draftkings.refresh_props(force=force, date_et=date_et)
     if not r.get("ok"):

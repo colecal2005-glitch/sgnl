@@ -9,6 +9,16 @@ import traceback
 from app import store
 
 
+def _short(exc: Exception) -> str:
+    """A readable one-liner for the refresh banner (the full traceback still goes to the console)."""
+    if isinstance(exc, ImportError):
+        mod = getattr(exc, "name", None) or ("pyarrow" if "pyarrow" in str(exc) else None)
+        return (f"a package is missing ({mod}). Close SGNL and open it again so it can finish installing."
+                if mod else "a package is missing. Close SGNL and open it again so it can finish installing.")
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    return f"{type(exc).__name__}: {text[:200]}"
+
+
 def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]:
     """Refresh everything for a slate date (default today).
 
@@ -39,7 +49,7 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
             out[name] = {"ok": bool(res.get("ok")), "message": res.get("message", "")}
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
-            msg = f"{type(exc).__name__}: {exc}"
+            msg = _short(exc)
             store.mark_refresh(name, False, msg)
             out[name] = {"ok": False, "message": msg}
     return out
@@ -60,7 +70,7 @@ def _refresh_nfl(force: bool, date: str | None) -> dict[str, dict]:
             out[name] = {"ok": bool(res.get("ok")), "message": res.get("message", "")}
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
-            msg = f"{type(exc).__name__}: {exc}"
+            msg = _short(exc)
             store.mark_refresh(name, False, msg)
             out[name] = {"ok": False, "message": msg}
     return out
