@@ -1834,7 +1834,7 @@
     kx.mode = "single"; kx.rfq = null;
     kx.leg = Object.assign({}, l, { slate_date: e.slate_date });
     kx.data = null; kx.err = null; kx.confirm = false; kx.msg = null; kx.busy = false; kx.move = null;
-    kx.form = { action: "buy", count: 1, price: null, tif: "good_till_canceled" };
+    kx.form = { action: "buy", count: 1, price: null, tif: "good_till_canceled", dollars: betDollars() };
     $("drawer").hidden = false; $("drawer-backdrop").hidden = false; document.body.style.overflow = "hidden";
     drawerToken++;
     var wrap = clear($("drawer-title-wrap"));
@@ -1854,7 +1854,7 @@
     kx.mode = "parlay"; kx.entry = e; kx.leg = null;
     kx.data = null; kx.err = null; kx.confirm = false; kx.msg = null; kx.busy = false; kx.move = null;
     kx.rfq = null; kx.quotes = null; kx.fills = null; kx.pick = null; kx.accepted = false; kx.acceptedAt = null; kx.gaveUp = false; kx.bought = null; kx.pollErr = null;
-    kx.form = { count: 1 };
+    kx.form = { count: 1, dollars: betDollars() };
     $("drawer").hidden = false; $("drawer-backdrop").hidden = false; document.body.style.overflow = "hidden";
     drawerToken++;
     var wrap = clear($("drawer-title-wrap"));
@@ -1992,18 +1992,20 @@
     var ref = d.legs_ask_product;
 
     if (step === 1) {
-      t.appendChild(h("div", { class: "kp-q" }, "How many contracts?"));
-      t.appendChild(h("p", { class: "small muted" }, "Each pays $1 if every leg hits (Overs go over, Unders stay under)."));
-      var input = h("input", { type: "number", min: "1", max: "500", step: "1", value: String(n), class: "kp-count", "aria-label": "Contracts",
-        oninput: function (ev) { kx.form.count = ev.target.value; var est = $("kp-est"); if (est) est.textContent = kpEst(ev.target.value); } });
+      t.appendChild(h("div", { class: "kp-q" }, "How much do you want to bet?"));
+      t.appendChild(h("p", { class: "small muted" }, "Each contract pays $1 if every leg hits (Overs go over, Unders stay under). We buy as many as your amount covers."));
+      if (kx.form.dollars > 0 && ref) { kx.form.count = contractsFor(kx.form.dollars, ref); n = kx.form.count; }
+      t.appendChild(dollarsRow(kx.form, ref, function (full) {
+        if (full) renderKalshi(); else { var c = $("kp-n"); if (c) c.textContent = String(kx.form.count); var est = $("kp-est"); if (est) est.textContent = kpEst(kx.form.count); }
+      }));
       t.appendChild(h("div", { class: "kp-stepper" },
-        h("button", { type: "button", class: "btn", "aria-label": "One fewer", onclick: function () { kx.form.count = Math.max(1, n - 1); renderKalshi(); } }, "−"),
-        input,
-        h("button", { type: "button", class: "btn", "aria-label": "One more", onclick: function () { kx.form.count = Math.min(500, n + 1); renderKalshi(); } }, "+"),
-        [1, 5, 10, 25].map(function (k) { return h("button", { type: "button", class: "chip" + (n === k ? " on" : ""), onclick: function () { kx.form.count = k; renderKalshi(); } }, String(k)); })));
+        h("button", { type: "button", class: "btn btn-sm", "aria-label": "One fewer contract", onclick: function () { kx.form.count = Math.max(1, n - 1); kx.form.dollars = 0; renderKalshi(); } }, "−"),
+        h("span", { class: "kp-count-v" }, h("b", { id: "kp-n" }, String(n)), " contracts"),
+        h("button", { type: "button", class: "btn btn-sm", "aria-label": "One more contract", onclick: function () { kx.form.count = Math.min(500, n + 1); kx.form.dollars = 0; renderKalshi(); } }, "+")));
       function kpEst(v) {
         var c = Math.max(1, Math.floor(Number(v) || 1));
-        return ref ? "Rough cost ≈ $" + (ref * c).toFixed(2) + " (legs bought separately would be " + cents(ref) + " each). Pays $" + c + " if it hits." : "Pays $" + c + " if it hits.";
+        return ref ? "About $" + (ref * c + kxFee(c, ref)).toFixed(2) + " with fees at today's leg prices (" + cents(ref) + " a contract). Pays $" + c + " if it hits. The live price comes next."
+          : "Pays $" + c + " if it hits.";
       }
       t.appendChild(h("p", { class: "small kp-est", id: "kp-est" }, kpEst(n)));
       t.appendChild(h("button", { type: "button", class: "btn btn-primary kx-go", disabled: kx.busy, onclick: askQuotes }, kx.busy ? "Asking…" : "Get live price"));
@@ -2178,9 +2180,34 @@
       .then(function () { kx.busy = false; renderKalshi(); loadKalshi(); setTimeout(loadKalshi, 4000); });
   }
 
+  // Bet in dollars: how many contracts $X buys at price p (0-1), with Kalshi's taker fee (7% x p x (1-p) a contract,
+  // rounded up to the cent) inside the amount. Your last amount is remembered.
+  function betDollars() { try { var v = Number(localStorage.getItem("kx-dollars")); return v > 0 ? v : 10; } catch (e) { return 10; } }
+  function saveDollars(v) { try { if (v > 0) localStorage.setItem("kx-dollars", String(v)); } catch (e) { /* private mode */ } }
+  function kxFee(n, p) { return Math.ceil(0.07 * n * p * (1 - p) * 100 - 1e-9) / 100; }
+  function contractsFor(dollars, p) {
+    if (!(p > 0) || !(dollars > 0)) return 1;
+    var n = Math.floor(dollars / p);
+    while (n > 1 && n * p + kxFee(n, p) > dollars + 1e-9) n--;
+    return Math.max(1, Math.min(500, n));
+  }
+  function dollarsRow(f, p, onChange) {    // "$ [10]  $5 $10 $25 $50"  -> sets f.dollars and f.count
+    return h("div", { class: "kx-dollars" },
+      h("label", null, h("span", null, "Amount"), h("span", { class: "kx-dollar-in" }, "$",
+        h("input", { type: "number", min: "1", max: "5000", step: "1", value: String(f.dollars || ""), "aria-label": "Dollars to bet",
+          oninput: function (ev) { f.dollars = Number(ev.target.value) || 0; f.count = contractsFor(f.dollars, p); onChange(false); },
+          onchange: function () { saveDollars(f.dollars); onChange(true); } }))),
+      h("span", { class: "chips chips-sm" }, [5, 10, 25, 50].map(function (v) {
+        return h("button", { type: "button", class: "chip" + (Number(f.dollars) === v ? " on" : ""), "aria-pressed": String(Number(f.dollars) === v),
+          onclick: function () { f.dollars = v; f.count = contractsFor(v, p); saveDollars(v); onChange(true); } }, "$" + v);
+      })));
+  }
+
   function kalshiTicket(d) {
     var f = kx.form, live = d.env === "prod";
-    var price = Math.min(99, Math.max(1, Math.round(Number(f.price) || 50))), count = Math.max(1, Math.floor(Number(f.count) || 1));
+    var price = Math.min(99, Math.max(1, Math.round(Number(f.price) || 50)));
+    if (f.action === "buy" && f.dollars > 0) f.count = contractsFor(f.dollars, price / 100);
+    var count = Math.max(1, Math.floor(Number(f.count) || 1));
     var cost = count * price / 100, win = count * (100 - price) / 100;
     var avail = d.account ? Number(d.account.available) : null, short = f.action === "buy" && avail != null && cost > avail + 1e-9;
     function set(k, v) { f[k] = v; kx.confirm = false; renderKalshi(); }
@@ -2188,17 +2215,22 @@
       h("div", { class: "seg kx-seg" }, (isUnder(kx.leg) ? [["buy", "Buy NO (under)"], ["sell", "Sell NO"]] : [["buy", "Buy YES (over)"], ["sell", "Sell YES"]]).map(function (o) {
         return h("button", { type: "button", class: "seg-btn", "aria-selected": String(f.action === o[0]), onclick: function () { set("action", o[0]); } }, o[1]);
       })),
+      f.action === "buy" ? dollarsRow(f, price / 100, function (full) { kx.confirm = false; if (full) renderKalshi(); else { var c = $("kx-count"); if (c) c.value = String(f.count); var e2 = $("kx-cost"); if (e2) e2.textContent = kxCostLine(); } }) : null,
       h("div", { class: "kx-fields" },
-        h("label", null, h("span", null, "Contracts"), h("input", { type: "number", min: "1", max: "500", step: "1", value: String(count),
-          oninput: function (ev) { f.count = ev.target.value; kx.confirm = false; } , onchange: function () { renderKalshi(); } })),
+        h("label", null, h("span", null, "Contracts"), h("input", { id: "kx-count", type: "number", min: "1", max: "500", step: "1", value: String(count),
+          oninput: function (ev) { f.count = ev.target.value; f.dollars = 0; kx.confirm = false; } , onchange: function () { renderKalshi(); } })),
         h("label", null, h("span", null, "Limit price (¢)"), h("input", { type: "number", min: "1", max: "99", step: "1", value: String(price),
           oninput: function (ev) { f.price = ev.target.value; kx.confirm = false; }, onchange: function () { renderKalshi(); } })),
         h("label", null, h("span", null, "If not filled"), h("select", { onchange: function (ev) { set("tif", ev.target.value); } },
           h("option", { value: "good_till_canceled", selected: f.tif === "good_till_canceled" ? "" : null }, "Rest on the book"),
           h("option", { value: "immediate_or_cancel", selected: f.tif === "immediate_or_cancel" ? "" : null }, "Cancel the rest")))),
-      h("p", { class: "small muted" }, f.action === "buy"
-        ? "Costs up to $" + cost.toFixed(2) + " · pays $" + count.toFixed(0) + " if he " + (isUnder(kx.leg) ? "stays under" : "goes over") + " (profit $" + win.toFixed(2) + ", before fees) · " + centsOdds(price / 100)
-        : "Sells up to " + count + (isUnder(kx.leg) ? " NO" : " YES") + " you hold at " + price + "¢ or better · brings in up to $" + cost.toFixed(2)));
+      h("p", { class: "small muted", id: "kx-cost" }, kxCostLine()));
+    function kxCostLine() {
+      var c = Math.max(1, Math.floor(Number(f.count) || 1)), co = c * price / 100, fee = kxFee(c, price / 100);
+      return f.action === "buy"
+        ? c + " contract" + (c > 1 ? "s" : "") + " · costs up to $" + co.toFixed(2) + " + about $" + fee.toFixed(2) + " fee · pays $" + c + " if he " + (isUnder(kx.leg) ? "stays under" : "goes over") + " (profit $" + (c - co).toFixed(2) + ") · " + centsOdds(price / 100)
+        : "Sells up to " + c + (isUnder(kx.leg) ? " NO" : " YES") + " you hold at " + price + "¢ or better · brings in up to $" + co.toFixed(2);
+    }
     if (!kx.confirm) {
       if (short) form.appendChild(h("p", { class: "small neg" }, "This costs $" + cost.toFixed(2) + " but only $" + avail.toFixed(2) +
         " is in the pot this market uses. Move cash above first, or lower the size."));
