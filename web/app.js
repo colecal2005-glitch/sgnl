@@ -75,7 +75,7 @@
     { key: "lineups", name: "Lineups" },
     { key: "odds", name: "DK lines" }
   ];
-  var STEPS = ["Signal sheet", "Positions", "Track record"];
+  var STEPS = ["Signal sheet", "Positions", "Track record", "Friends"];
   var ODDS_PICKS = [200, 300, 500, 800, 1000];
   var SVGNS = "http://www.w3.org/2000/svg";
   var TIERS = ["Strong", "Solid", "Lean", "None"];
@@ -714,7 +714,7 @@
 
   function renderStep() {
     var body = clear($("step-body"));
-    var fns = [stepBrowse, positionsPage, trackPage];
+    var fns = [stepBrowse, positionsPage, trackPage, friendsPage];
     body.appendChild(fns[state.step]());
   }
 
@@ -757,6 +757,163 @@
   function winnerTag(diff) {
     if (diff == null) return h("span", { class: "muted" }, "—");
     return h("span", { class: "rs-win " + (diff > 0 ? "us" : "book") }, diff > 0 ? "Model" : "Market");
+  }
+
+  // ------------------------------------------------------------------ Friends: positions shared through a private gist (app/friends.py)
+  var fr = { data: null, loading: false, error: null, busy: {}, msg: null, syncing: false, at: 0, share: null };
+  function loadFriends(force) {
+    if (fr.loading) return;
+    if (!force && fr.data && Date.now() - fr.at < 30000) return;
+    fr.loading = true; fr.error = null;
+    api("/api/friends" + (force ? "?force=true" : "")).then(function (d) { fr.data = d; fr.at = Date.now(); },
+      function (e) { fr.error = e.message; })
+      .then(function () { fr.loading = false; if (state.step === 3) renderStep(); });
+  }
+  function syncFriends() {
+    fr.syncing = true; fr.msg = null; renderStep();
+    api("/api/friends/sync", { method: "POST", headers: { "X-Signals-Trade": "1" } })
+      .then(function (d) { fr.data = d; fr.at = Date.now(); fr.msg = d.push && !d.push.ok ? { kind: "bad", text: d.push.message } : null; },
+        function (e) { fr.msg = { kind: "bad", text: e.message }; })
+      .then(function () { fr.syncing = false; if (state.step === 3) renderStep(); });
+  }
+  function copyFriendEntry(e, k) {
+    fr.busy[k] = true; fr.msg = null; renderStep();
+    api("/api/friends/copy", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { entry: e } })
+      .then(function (r) { fr.msg = { kind: r.ok ? "good" : "bad", text: r.message }; if (r.ok) boardChanged(); },
+        function (err) { fr.msg = { kind: "bad", text: err.message }; })
+      .then(function () { delete fr.busy[k]; if (state.step === 3) renderStep(); });
+  }
+  // his leg in the shape the parlay builder uses, at the price and chance he locked in
+  function friendSlipLeg(l) {
+    var est = !!l.estimated;
+    return { player_id: l.player_id, player_name: l.player_name, market: l.market, line: l.line, side: l.side || "over",
+      over_odds: est ? null : l.over_odds, game_id: l.game_id, team_abbr: l.team_abbr, opp_abbr: l.opp_abbr,
+      mismatch: l.mismatch, is_alt: l.is_alt, edge_tier: l.edge_tier,
+      edge: { our_chance: l.our_chance, book_chance: est ? null : l.book_fair, est_book_chance: est ? l.book_fair : null,
+              est_odds: est ? l.over_odds : null, tier: l.edge_tier } };
+  }
+  function friendLegResult(l) {
+    if (l.result === "hit") return h("span", { class: "bd-res hit" }, "✓ " + fmtNum(l.actual));
+    if (l.result === "miss") return h("span", { class: "bd-res miss" }, "✗ " + fmtNum(l.actual));
+    if (l.result === "void") return h("span", { class: "bd-res void" }, "Void");
+    return h("span", { class: "bd-res wait" }, W.beforeTip);
+  }
+  function friendEntry(who, e) {
+    var k = who + "|" + e.sport + "|" + e.id, today = e.slate_date === todayISO();
+    var res = e.result === "hit" ? h("span", { class: "bd-res hit" }, "✓ Hit") : e.result === "miss" ? h("span", { class: "bd-res miss" }, "✗ Miss")
+      : e.result === "void" ? h("span", { class: "bd-res void" }, "Void") : h("span", { class: "bd-res wait" }, "Open");
+    return h("div", { class: "bd-entry fr-entry" },
+      h("div", { class: "bd-head" },
+        h("div", { class: "bd-title" }, h("b", null, e.name), " ", h("span", { class: "muted small" }, e.kind === "parlay" ? e.legs.length + " legs" : "single")),
+        res),
+      h("div", { class: "bd-nums" },
+        h("span", null, (e.estimated ? "est. " : "") + fmtOdds(e.american_odds)),
+        h("span", { title: "His model chance when he added it" }, "model " + fmtPct(e.our_chance)),
+        h("span", { class: "muted", title: "The market's no-vig chance when he added it" }, "market " + fmtPct(e.book_fair))),
+      h("div", { class: "bd-legs" }, e.legs.map(function (l) {
+        return h("div", { class: "bd-leg" },
+          h("span", null, l.player_name + " ", h("b", null, (isUnder(l) ? "U " : "O ") + l.line + " " + marketShort(l.market)),
+            h("span", { class: "muted small" }, " " + (l.team_abbr || "") + " v " + (l.opp_abbr || "") + " · " + fmtOdds(l.over_odds) + (l.edge_tier && l.edge_tier !== "None" ? " · " + l.edge_tier : ""))),
+          h("span", { class: "fr-leg-r" }, friendLegResult(l),
+            today && !l.result ? h("button", { type: "button", class: "link-btn", title: "Add this leg to a parlay you're building",
+              onclick: function () { addToSlip(friendSlipLeg(l)); } }, "+ Parlay") : null));
+      })),
+      today && !e.result ? h("div", { class: "st-row fr-actions" },
+        h("button", { type: "button", class: "btn btn-sm btn-primary", disabled: !!fr.busy[k],
+          title: "Add it to your positions at the price and chance he locked in. Refused once a game has started.",
+          onclick: function () { copyFriendEntry(e, k); } }, fr.busy[k] ? "Adding…" : "Add to my positions"),
+        e.legs.length > 1 ? h("button", { type: "button", class: "btn btn-sm",
+          onclick: function () { addLegsToSlip(e.legs.map(friendSlipLeg)); } }, "Copy into a parlay") : null) : null);
+  }
+  function todayISO() { return (state.dates && state.dates[0] && state.dates[0].date) || new Date().toISOString().slice(0, 10); }
+  function friendsPage() {
+    var wrap = h("div", { class: "page results friends" });
+    loadFriends(false);
+    var d = fr.data;
+    wrap.appendChild(pageHead("Friends", d && d.configured ? "Shared with your code · you share as " + d.me : "See each other's positions",
+      d && d.configured ? h("button", { type: "button", class: "btn btn-sm bd-push", disabled: fr.syncing, onclick: syncFriends }, fr.syncing ? "Syncing…" : "Sync now") : null));
+    if (fr.msg) wrap.appendChild(h("div", { class: "kx-msg " + fr.msg.kind }, fr.msg.text));
+    if (fr.error && !d) { wrap.appendChild(h("div", { class: "empty error" }, h("strong", null, "Friends isn't available here"), fr.error)); return wrap; }
+    if (!d) { wrap.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading…")); return wrap; }
+    if (!d.configured || !fr.share) {
+      if (!fr.share) api("/api/settings").then(function (sd) { fr.share = sd.share; stg.data = sd; if (state.step === 3) renderStep(); }, function () {});
+      if (!d.configured) {
+        wrap.appendChild(h("section", { class: "section share-setup" }, h("h3", { class: "section-title" }, "See each other's positions"),
+          h("p", { class: "section-sub" }, "You both add positions as usual. His show up here, and you can add any of them to yours."),
+          fr.share ? shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === 3) renderStep(); if (fr.share && fr.share.configured) loadFriends(true); }) : null));
+        return wrap;
+      }
+    }
+    if (d.error) wrap.appendChild(h("div", { class: "kx-msg bad" }, d.error));
+    if (!d.friends.length) {
+      wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "Waiting for your friend"),
+        "Send him your share code. His positions show up here once he joins and his app is open."));
+      if (fr.share) wrap.appendChild(shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === 3) renderStep(); }));
+      return wrap;
+    }
+    d.friends.forEach(function (f) {
+      var es = f.entries.filter(function (e) { return e.sport === SPORT; });
+      var days = {};
+      es.forEach(function (e) { (days[e.slate_date] = days[e.slate_date] || []).push(e); });
+      var keys = Object.keys(days).sort().reverse();
+      var sec = h("section", { class: "section fr-friend" },
+        h("h3", { class: "section-title" }, f.name + "'s positions"),
+        h("p", { class: "section-sub" }, f.updated ? "Updated " + new Date(f.updated).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : ""));
+      if (!keys.length) sec.appendChild(h("div", { class: "empty" }, "No " + SPORT.toUpperCase() + " positions from " + f.name + " in the last few days."));
+      keys.forEach(function (day) {
+        sec.appendChild(h("h4", { class: "fr-day" }, day === todayISO() ? "Today" : new Date(day + "T12:00:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })));
+        sec.appendChild(h("div", { class: "bd-list" }, days[day].map(function (e) { return friendEntry(f.name, e); })));
+      });
+      wrap.appendChild(sec);
+    });
+    return wrap;
+  }
+  // One box for setting up sharing, used on the Friends tab and in Settings: your name, then make a code or paste his.
+  var shf = { name: null, code: "", busy: false, msg: null, copied: false };
+  function shareBox(sh, after) {
+    var name = shf.name != null ? shf.name : (sh.named ? sh.name : "");
+    function go(join) {
+      if (!name.trim()) { shf.msg = { kind: "bad", text: "Add your name first (it's what your friend sees)." }; after(); return; }
+      if (join && !shf.code.trim()) { shf.msg = { kind: "bad", text: "Paste the code your friend sent." }; after(); return; }
+      shf.busy = true; shf.msg = null; after();
+      api("/api/friends/setup", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { name: name.trim(), code: join ? shf.code : null } })
+        .then(function (r) { stg.data = r.settings; shf.msg = { kind: "good", text: r.message }; shf.code = ""; fr.data = null; fr.at = 0; },
+          function (e) { shf.msg = { kind: "bad", text: e.message }; })
+        .then(function () { shf.busy = false; after(); });
+    }
+    var box = h("div", { class: "share-box" });
+    if (shf.msg) box.appendChild(h("div", { class: "kx-msg " + shf.msg.kind }, shf.msg.text));
+    if (sh.configured) {
+      box.appendChild(h("div", { class: "st-status ok" }, h("span", { class: "st-dot" }), h("span", null, "Sharing as " + sh.name + (sh.error ? " · " + sh.error : ""))));
+      box.appendChild(h("div", { class: "share-code" },
+        h("code", null, sh.code),
+        h("button", { type: "button", class: "btn btn-sm", onclick: function () {
+          (navigator.clipboard ? navigator.clipboard.writeText(sh.code) : Promise.reject()).then(function () { shf.copied = true; after(); setTimeout(function () { shf.copied = false; after(); }, 1500); },
+            function () { window.prompt("Copy your share code:", sh.code); });
+        } }, shf.copied ? "Copied" : "Copy code")));
+      box.appendChild(h("p", { class: "small muted" }, "Text this code to your friend. He pastes it on his Friends tab. Anyone with the code can see your recent positions, so only send it to him."));
+      box.appendChild(h("button", { type: "button", class: "link-btn danger", disabled: shf.busy, onclick: function () {
+        if (!window.confirm("Stop sharing on this computer? Your friend stops seeing your positions (within a few hours) and you stop seeing his.")) return;
+        api("/api/friends/stop", { method: "POST", headers: { "X-Signals-Trade": "1" } }).then(function (r) { stg.data = r.settings; fr.data = null; fr.at = 0; after(); }, function () {});
+      } }, "Stop sharing"));
+      return box;
+    }
+    box.appendChild(h("label", { class: "st-field" }, h("span", null, "Your name (what your friend sees)"),
+      h("input", { type: "text", maxlength: "30", value: name, placeholder: "e.g. Cole", oninput: function (ev) { shf.name = ev.target.value; name = ev.target.value; } })));
+    box.appendChild(h("div", { class: "share-two" },
+      h("div", { class: "share-opt" },
+        h("b", null, "Starting it?"),
+        h("p", { class: "small muted" }, "Make a code, then text it to your friend."),
+        h("button", { type: "button", class: "btn btn-primary", disabled: shf.busy, onclick: function () { go(false); } }, shf.busy ? "…" : "Create share code")),
+      h("div", { class: "share-opt" },
+        h("b", null, "Got a code?"),
+        h("input", { type: "text", autocomplete: "off", spellcheck: "false", value: shf.code, placeholder: "sgnl-…", oninput: function (ev) { shf.code = ev.target.value; } }),
+        h("button", { type: "button", class: "btn", disabled: shf.busy, onclick: function () { go(true); } }, "Join"))));
+    box.appendChild(h("p", { class: "small muted" }, "No accounts or keys. Your last few days of positions go to a free relay (ntfy.sh) under the code, and his come back the same way."));
+    return box;
+  }
+  function shareSettings(d) {
+    return h("section", { class: "st-sec" }, h("h3", null, "Share with friends"), shareBox(d.share || {}, renderSettings));
   }
 
   // Positions: place orders, watch them fill and settle. The scoring lives on Track record.
@@ -3161,9 +3318,17 @@
     var ps = r.parlays || [];
     if (!ps.length) {
       box.appendChild(h("div", { class: "empty" }, h("strong", null, r.message || "No parlays found."), "Try another style, fewer legs, or more games."));
+      if (tgt && (r.leftover || []).length) r.leftover.forEach(function (l, i) { box.appendChild(browseRow(l, i)); });
       return box;
     }
+    if (tgt) box.appendChild(h("p", { class: "muted small tgt-sum" }, ps.length + " parlay" + (ps.length === 1 ? "" : "s") +
+      " with value near " + fmtOdds(oddsV) + ", best first · each pick in at most " + (r.max_uses || 2) + " parlays · no two share more than " + (r.max_shared || 1) + " pick"));
     ps.forEach(function (p, i) { box.appendChild(parlayCard(p, i)); });
+    if (tgt && (r.leftover || []).length) {
+      box.appendChild(h("h3", { class: "section-title tgt-left" }, "Singles for the rest"));
+      box.appendChild(h("p", { class: "muted small" }, "Picks with an edge that didn't make a parlay. Best value first."));
+      r.leftover.forEach(function (l, i) { box.appendChild(browseRow(l, i)); });
+    }
     return box;
   }
 
@@ -4160,6 +4325,8 @@
       h("div", { class: "st-row" },
         h("button", { type: "button", class: "btn btn-sm", disabled: stg.busy, onclick: function () { if (f.odds.trim()) saveSettings({ odds_api_key: f.odds }, "Odds API key saved."); } }, "Save key"),
         o.set && o.source === "app" ? h("button", { type: "button", class: "link-btn danger", disabled: stg.busy, onclick: function () { saveSettings({ clear_odds_key: true }, "Odds API key removed."); } }, "Remove") : null)));
+
+    body.appendChild(shareSettings(d));
 
     body.appendChild(h("section", { class: "st-sec st-about" }, h("h3", null, "About"),
       h("div", { class: "small muted" }, "Version " + d.version + " · your data lives in " + d.data_dir),

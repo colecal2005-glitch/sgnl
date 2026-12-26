@@ -61,6 +61,8 @@ def _startup() -> None:
     threading.Thread(target=_snapshot_loop, daemon=True, name="pick-snapshot").start()
     threading.Thread(target=_grade_loop, daemon=True, name="pick-grade").start()
     threading.Thread(target=_warm_loop, daemon=True, name="sheet-warm").start()
+    from app import friends
+    threading.Thread(target=friends.loop, daemon=True, name="friends-share").start()
 
 
 def _warm_loop() -> None:
@@ -419,8 +421,12 @@ def board_results(period: Literal["today", "day", "week", "month", "all"] = "all
 def board_add(body: BoardIn) -> dict:
     """Freeze a pick or parlay onto My Board (refused once any of its games has tipped)."""
     from app import board
+    from app import friends
     ctx = _ctx(_check_date(body.date))
-    return board.add({"kind": body.kind, "name": body.name, "slate_date": ctx.date_et, "legs": body.legs})
+    r = board.add({"kind": body.kind, "name": body.name, "slate_date": ctx.date_et, "legs": body.legs})
+    if r.get("ok"):
+        friends.push_soon()
+    return r
 
 
 @app.get("/api/board/live")
@@ -433,8 +439,10 @@ def board_live() -> dict:
 
 @app.delete("/api/board/{entry_id}")
 def board_remove(entry_id: int) -> dict:
-    from app import board
-    return board.remove(entry_id)
+    from app import board, friends
+    r = board.remove(entry_id)
+    friends.push_soon()
+    return r
 
 
 # ------------------------------------------------------------------ Kalshi account (your own key, this computer only)
@@ -462,6 +470,7 @@ class SettingsIn(BaseModel):
     lines_source: Literal["auto", "draftkings", "kalshi"] | None = None
     disconnect_kalshi: bool = False
     clear_odds_key: bool = False
+    share_name: str | None = None                  # what your friend sees on his Friends tab
 
 
 def _hint(v: str | None) -> str | None:
@@ -477,7 +486,8 @@ def _settings_view() -> dict:
             "kalshi": {"configured": s["configured"], "problem": s["problem"], "env": s["env"],
                        "key_id": _hint(st.get("KALSHI_API_KEY_ID")), "source": st.source("KALSHI_API_KEY_ID")},
             "odds": {"set": bool(st.get("ODDS_API_KEY")), "hint": _hint(st.get("ODDS_API_KEY")), "source": st.source("ODDS_API_KEY")},
-            "lines_source": (st.get("LINES_SOURCE") or "auto").lower()}
+            "lines_source": (st.get("LINES_SOURCE") or "auto").lower(),
+            "share": __import__("app.friends", fromlist=["status"]).status()}
 
 
 @app.get("/api/settings")
@@ -521,6 +531,8 @@ def settings_save(request: Request, body: SettingsIn) -> dict:
         up["ODDS_API_KEY"] = body.odds_api_key.strip()
     if body.lines_source:
         up["LINES_SOURCE"] = body.lines_source
+    if body.share_name is not None and body.share_name.strip():
+        up["SHARE_NAME"] = body.share_name.strip()[:30]
     if up:
         st.save(up)
         kt.forget_account()
@@ -757,3 +769,54 @@ def index():
 
 if WEB.exists():
     app.mount("/web", StaticFiles(directory=WEB), name="web")
+
+
+# ------------------------------------------------------------------ Friends (positions shared through a private gist)
+class FriendCopyIn(BaseModel):
+    entry: dict
+
+
+class FriendSetupIn(BaseModel):
+    name: str | None = None
+    code: str | None = None                        # set = join a friend's code; empty = make a new one
+
+
+@app.get("/api/friends")
+def friends_get(request: Request, force: bool = False) -> dict:
+    from app import friends
+    _local_only(request)
+    return friends.pull(force)
+
+
+@app.post("/api/friends/setup")
+def friends_setup(request: Request, body: FriendSetupIn) -> dict:
+    """Create a share code, or join a friend's."""
+    from app import friends
+    _local_only(request, write=True)
+    r = friends.setup(body.name, body.code if body.code and body.code.strip() else None)
+    if not r["ok"]:
+        raise HTTPException(400, r["message"])
+    return {**r, "settings": _settings_view()}
+
+
+@app.post("/api/friends/stop")
+def friends_stop(request: Request) -> dict:
+    from app import friends
+    _local_only(request, write=True)
+    friends.stop()
+    return {"ok": True, "settings": _settings_view()}
+
+
+@app.post("/api/friends/sync")
+def friends_sync(request: Request) -> dict:
+    from app import friends
+    _local_only(request, write=True)
+    r = friends.push()
+    return {"push": r, **friends.pull(force=True)}
+
+
+@app.post("/api/friends/copy")
+def friends_copy(request: Request, body: FriendCopyIn) -> dict:
+    from app import friends
+    _local_only(request, write=True)
+    return friends.copy_entry(body.entry)

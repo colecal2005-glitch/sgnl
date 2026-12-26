@@ -1307,3 +1307,24 @@ html:not(#_):not(#__) .pl-table td:first-child { min-width: 150px; }
 .rs-cards-4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .rs-day.on { border-color: var(--accent); color: var(--accent); }
 .bd-tally { font-weight: 500; }
+
+/* Friends tab */
+.fr-friend { margin-bottom: 22px; }
+.fr-day { margin: 14px 0 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.fr-leg-r { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.fr-actions { margin-top: 7px; gap: 8px; }
+/* four tabs + three sports + buttons don't fit one row below ~1280px: tabs get their own row */
+@media (max-width: 1280px) {
+  .tb-inner { flex-wrap: wrap; gap: 0 14px; }
+  .tabs { order: 3; width: 100%; border-top: 1px solid var(--rule-soft); }
+}
+.share-box { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.share-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.share-opt { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-lg); background: var(--surface); }
+.share-opt input { font: inherit; padding: 6px 8px; border: 1px solid var(--rule); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); }
+.share-opt p { margin: 0; }
+.share-code { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.share-code code { font-size: 13px; padding: 6px 10px; border: 1px dashed var(--rule); border-radius: var(--r-sm); user-select: all; word-break: break-all; }
+@media (max-width: 640px) { .share-two { grid-template-columns: 1fr; } }
+.tgt-sum { margin: 4px 0 8px; }
+.tgt-left { margin-top: 18px; }

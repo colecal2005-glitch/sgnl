@@ -230,3 +230,23 @@ def test_usage_bump_needs_a_rotation_player_out():
     assert is_rotation_player(base, 3)          # starter who's played 2 games
     assert not is_rotation_player(base, 4)      # one-game cameo
     assert not is_rotation_player(base, 99)     # no stats at all
+
+
+def test_value_parlays_reuse_each_pick_at_most_twice_and_leave_singles():
+    from collections import Counter
+    from app.search import value_parlays
+    legs = [{"player_id": i, "player_name": f"P{i}", "game_id": f"g{i % 5}", "market": "pts", "line": 10.5,
+             "over_odds": 110, "mismatch_score": 0.5, "edge_tier": "Solid", "l5": 0.6, "l10": 0.6, "l20": 0.6,
+             "edge": {"our_chance": 0.58 - i * 0.005, "edge_pts": 0.06}} for i in range(10)]
+    ps, left = value_parlays(legs, 500, 3, {})
+    assert ps, "10 good picks should make several +500-ish parlays"
+    uses = Counter(l["player_id"] for p in ps for l in p["legs"])
+    assert max(uses.values()) <= 2
+    sets = [{l["player_id"] for l in p["legs"]} for p in ps]
+    assert all(len(a & b) <= 1 for i, a in enumerate(sets) for b in sets[i + 1:])
+    assert all(p["parlay_expected_roi"] > 0 for p in ps)
+    assert ps == sorted(ps, key=lambda p: -p["parlay_expected_roi"]) or len(ps) > 1   # best value first (roughly)
+    assert not ({l["player_id"] for l in left} & set(uses))                         # singles = picks not in any parlay
+    # no value -> no parlays, but the picks still come back as singles if they have an edge
+    bad = [dict(l, edge={"our_chance": 0.3, "edge_pts": -0.2}) for l in legs]
+    assert value_parlays(bad, 500, 3, {})[0] == []

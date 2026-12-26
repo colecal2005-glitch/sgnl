@@ -1,7 +1,7 @@
 """NHLContext: the NBA Context's interface over the NHL tables, so legs / edge / search / tracker run as-is.
 
 A slate is one night (ET date), like the NBA. `logs` hold this season and last, newest first, only games
-before the slate (a past night's sheet must not see its own results); `min` is time on ice in minutes.
+before the slate; `player_logs` (what the model reads) is this season only (a past night's sheet must not see its own results); `min` is time on ice in minutes.
 """
 from __future__ import annotations
 
@@ -50,7 +50,14 @@ class NHLContext(Context):
 
     @cached_property
     def _by_player(self) -> dict[int, pd.DataFrame]:
-        return {int(k): g for k, g in self.logs.groupby("player_id", sort=False)} if len(self.logs) else {}
+        """His games THIS season only, as for the NBA: averages, hit rates and similar games all come from these.
+        (Last season stays in `logs` for things like who the regulars are and back-to-backs.)"""
+        L = self.logs
+        if not len(L):
+            return {}
+        if "season" in L:
+            L = L[L["season"] == self.season]
+        return {int(k): g for k, g in L.groupby("player_id", sort=False)}
 
     def player_logs(self, player_id: int) -> pd.DataFrame:
         g = self._by_player.get(int(player_id))
