@@ -1,4 +1,4 @@
-"""Which sport a request (or a background job) is working on: "nba" (default) or "nfl".
+"""Which sport a request (or a background job) is working on: "nba" (default), "nfl" or "nhl".
 
 The two sports share all the app code (edges, the sheet, the track record, positions) and keep their
 data apart: each sport has its own SQLite file (store.connect picks it), its own signal registry, its own
@@ -11,7 +11,7 @@ import contextvars
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-SPORTS = ("nba", "nfl")
+SPORTS = ("nba", "nfl", "nhl")
 _current: contextvars.ContextVar[str] = contextvars.ContextVar("sport", default="nba")
 
 
@@ -21,6 +21,11 @@ def get() -> str:
 
 def is_nfl() -> bool:
     return _current.get() == "nfl"
+
+
+def is_nhl() -> bool:
+    """Hockey plays most nights like the NBA: a slate is one date, so the NBA's date paths apply."""
+    return _current.get() == "nhl"
 
 
 def set_(name: str):
@@ -44,7 +49,8 @@ class Tuning:
     baseline_games: int          # "his usual" = average of this many recent games
     recent_n: int                # the "last 20" form window, in games
     recent_label: str            # how the UI names that window
-    min_role: float              # legs need this much L10 playing time (NBA minutes / NFL offensive snap %)
+    min_role: float              # legs need this much L10 playing time (NBA minutes / NFL offensive snap % /
+                                 # NHL time on ice, minutes)
     stale_days: int              # flag a player who hasn't played in this long
 
 
@@ -52,6 +58,8 @@ TUNING = {
     "nba": Tuning(baseline_games=10, recent_n=20, recent_label="Last 20", min_role=15, stale_days=7),
     # NFL: one game a week, this season only (the user's call: last season's roles and teams are too different).
     "nfl": Tuning(baseline_games=8, recent_n=20, recent_label="This season", min_role=35, stale_days=16),
+    # NHL: 82 games, a usual of 10 like the backtest (scripts/nhl_backtest.py); 10+ minutes a night
+    "nhl": Tuning(baseline_games=10, recent_n=20, recent_label="Last 20", min_role=10, stale_days=8),
 }
 
 

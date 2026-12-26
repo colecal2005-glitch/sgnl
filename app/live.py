@@ -307,6 +307,9 @@ def _loaders():
     if sport.is_nfl():
         from app.nfl.live import load_espn
         return (("ESPN", load_espn),)
+    if sport.is_nhl():
+        from app.nhl.live import load as load_nhl
+        return (("NHL.com", load_nhl),)
     return (("ESPN", _load_espn), ("NBA.com", _load_nba))
 
 
@@ -314,6 +317,9 @@ def _stat_keys(market: str):
     if sport.is_nfl():
         from app.nfl.live import STAT as NFL_STAT
         return NFL_STAT[market]
+    if sport.is_nhl():
+        from app.nhl.live import STAT as NHL_STAT
+        return NHL_STAT[market]
     return STAT[market]
 
 
@@ -321,6 +327,9 @@ def _game_elapsed(g: dict) -> float:
     if sport.is_nfl():
         from app.nfl.live import elapsed
         return elapsed(g.get("period") or 0, _minutes(g.get("gameClock")))
+    if sport.is_nhl():
+        from app.nhl.live import elapsed as nhl_elapsed
+        return nhl_elapsed(g.get("period") or 0, _minutes(g.get("gameClock")))
     return _elapsed(g.get("period") or 0, g.get("gameClock"))
 
 
@@ -334,7 +343,7 @@ def board_live(today: str) -> dict:
     from app import board
     board.init()
     nfl = sport.is_nfl()
-    full = 60 if nfl else 48
+    full = 60 if nfl or sport.is_nhl() else 48
     since = _since(today)
     legs = store.query(
         "SELECT l.*, e.slate_date FROM board_leg l JOIN board_entry e ON e.id=l.entry_id "
@@ -390,7 +399,7 @@ def board_live(today: str) -> dict:
                 v = stat_value(s, l["market"])
                 row.update(value=v, minutes=None if nfl else round(_minutes(s.get("minutes")), 1),
                            on_court=None if nfl else p.get("oncourt") == "1")
-                if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td", "dd2", "td3"):
+                if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td", "dd2", "td3", "goals", "ppp"):
                     row["proj"] = round(v * max(full, g["elapsed"]) / g["elapsed"], 1)
                 if l.get("side") == "under":      # No: alive while he's under, dead the moment he passes it
                     row["state"] = "dead" if v > l["line"] else ("cleared" if final else "alive")

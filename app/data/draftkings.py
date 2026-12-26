@@ -61,16 +61,38 @@ NFL_TEAMS = {  # Odds API full names -> nflverse abbreviations
 }
 
 
+# ---- NHL (icehockey_nhl). Shots, blocked shots and PP points exist only here (Kalshi has goals,
+# assists, points and saves). Goals is a ladder from 0.5 (= anytime goal).
+NHL_BASE = "https://api.the-odds-api.com/v4/sports/icehockey_nhl"
+NHL_MARKETS = {
+    "player_goals": "goals", "player_assists": "ast", "player_points": "pts", "player_shots_on_goal": "sog",
+    "player_blocked_shots": "blk", "player_power_play_points": "ppp", "player_total_saves": "saves",
+}
+NHL_ALT_MARKETS = {f"{k}_alternate": v for k, v in NHL_MARKETS.items()}
+NHL_TEAMS = {  # Odds API full names -> NHL abbreviations
+    "Anaheim Ducks": "ANA", "Boston Bruins": "BOS", "Buffalo Sabres": "BUF", "Calgary Flames": "CGY",
+    "Carolina Hurricanes": "CAR", "Chicago Blackhawks": "CHI", "Colorado Avalanche": "COL",
+    "Columbus Blue Jackets": "CBJ", "Dallas Stars": "DAL", "Detroit Red Wings": "DET", "Edmonton Oilers": "EDM",
+    "Florida Panthers": "FLA", "Los Angeles Kings": "LAK", "Minnesota Wild": "MIN", "Montreal Canadiens": "MTL",
+    "Montréal Canadiens": "MTL", "Nashville Predators": "NSH", "New Jersey Devils": "NJD",
+    "New York Islanders": "NYI", "New York Rangers": "NYR", "Ottawa Senators": "OTT", "Philadelphia Flyers": "PHI",
+    "Pittsburgh Penguins": "PIT", "San Jose Sharks": "SJS", "Seattle Kraken": "SEA", "St Louis Blues": "STL",
+    "St. Louis Blues": "STL", "Tampa Bay Lightning": "TBL", "Toronto Maple Leafs": "TOR", "Utah Hockey Club": "UTA",
+    "Utah Mammoth": "UTA", "Vancouver Canucks": "VAN", "Vegas Golden Knights": "VGK", "Washington Capitals": "WSH",
+    "Winnipeg Jets": "WPG",
+}
+
+
 def _base() -> str:
-    return NFL_BASE if sport.is_nfl() else BASE
+    return NFL_BASE if sport.is_nfl() else NHL_BASE if sport.is_nhl() else BASE
 
 
 def _markets() -> dict[str, str]:
-    return NFL_MARKETS if sport.is_nfl() else MARKETS
+    return NFL_MARKETS if sport.is_nfl() else NHL_MARKETS if sport.is_nhl() else MARKETS
 
 
 def _alt_markets() -> dict[str, str]:
-    return NFL_ALT_MARKETS if sport.is_nfl() else ALT_MARKETS
+    return NFL_ALT_MARKETS if sport.is_nfl() else NHL_ALT_MARKETS if sport.is_nhl() else ALT_MARKETS
 
 
 def credits_per_game() -> int:
@@ -91,6 +113,8 @@ def api_key() -> str | None:
 def team_abbr(full_name: str) -> str | None:
     if sport.is_nfl():
         return NFL_TEAMS.get(full_name)
+    if sport.is_nhl():
+        return NHL_TEAMS.get(full_name)
     if full_name in TEAM_ALIASES:
         return TEAM_ALIASES[full_name]
     for t in nba_teams.get_teams():

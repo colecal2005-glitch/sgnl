@@ -80,14 +80,16 @@ def latest(cfg: dict) -> dict | None:
     rel = _get_json(f"https://api.github.com/repos/{repo}/releases/latest")
     files = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
     out = {"tag": rel["tag_name"], "app": files.get("sgnl-app.zip"), "launcher": files.get("launcher.py"),
-           "seed": files.get("seed.db"), "seed_nfl": files.get("seed-nfl.db")}
-    if not out["seed"] or not out["seed_nfl"]:   # starter data is only attached now and then: take the newest
+           "seed": files.get("seed.db"), "seed_nfl": files.get("seed-nfl.db"),
+           "seed_nhl": files.get("seed-nhl.db")}
+    if not out["seed"] or not out["seed_nfl"] or not out["seed_nhl"]:   # starter data is only attached now and then: take the newest
         try:
             for r in _get_json(f"https://api.github.com/repos/{repo}/releases?per_page=20"):
                 names = {a["name"]: a["browser_download_url"] for a in r.get("assets", [])}
                 out["seed"] = out["seed"] or names.get("seed.db")
                 out["seed_nfl"] = out["seed_nfl"] or names.get("seed-nfl.db")
-                if out["seed"] and out["seed_nfl"]:
+                out["seed_nhl"] = out["seed_nhl"] or names.get("seed-nhl.db")
+                if out["seed"] and out["seed_nfl"] and out["seed_nhl"]:
                     break
         except Exception:
             pass
@@ -213,6 +215,7 @@ def update(cfg: dict) -> None:
             shutil.rmtree(work, ignore_errors=True)
     get_seed(info.get("seed"), DATA / "cache.db", "NBA", "SGNL will build it from NBA.com instead (slower).")
     get_seed(info.get("seed_nfl"), DATA / "nfl.db", "NFL", "the NFL tab will build it on its first refresh.")
+    get_seed(info.get("seed_nhl"), DATA / "nhl.db", "NHL", "the NHL tab will build it on its first refresh.")
 
 
 # ------------------------------------------------------------------ run
@@ -264,6 +267,7 @@ def main() -> int:
         if info:
             get_seed(info.get("seed"), DATA / "cache.db", "NBA", "SGNL will build it from NBA.com instead (slower).")
             get_seed(info.get("seed_nfl"), DATA / "nfl.db", "NFL", "the NFL tab will build it on its first refresh.")
+            get_seed(info.get("seed_nhl"), DATA / "nhl.db", "NHL", "the NHL tab will build it on its first refresh.")
     if "--no-update" not in sys.argv:
         update(cfg)
         if RESTART:   # this file was just replaced: let the new launcher finish the job (starter data, start-up)

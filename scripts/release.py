@@ -9,6 +9,7 @@ A release holds:
     launcher.py    the desktop launcher (it updates itself)
     seed.db        with --seed: your NBA cache minus your positions, so a new install skips the slow first build
     seed-nfl.db    ...and the same for the NFL
+    seed-nhl.db    ...and the NHL
 The tag is v<date>.<n>, e.g. v2026.12.21.1.
 """
 from __future__ import annotations
@@ -99,6 +100,10 @@ def main() -> None:
         if NFL_DB_PATH.exists():
             build_seed(out / "seed-nfl.db", NFL_DB_PATH)
             files["seed_nfl"] = "seed-nfl.db"
+        from app.config import NHL_DB_PATH
+        if NHL_DB_PATH.exists():
+            build_seed(out / "seed-nhl.db", NHL_DB_PATH)
+            files["seed_nhl"] = "seed-nhl.db"
     print(f"Built {tag}: {n} files" + (", starter data" if a.seed else ""))
 
     if a.local:

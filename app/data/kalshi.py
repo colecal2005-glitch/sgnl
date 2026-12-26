@@ -25,23 +25,28 @@ SERIES = {"KXNBAPTS": "pts", "KXNBAREB": "reb", "KXNBAAST": "ast", "KXNBA3PT": "
 NFL_SERIES = {"KXNFLPASSYDS": "pass_yds", "KXNFLPASSTDS": "pass_td", "KXNFLRSHYDS": "rush_yds",
               "KXNFLRECYDS": "rec_yds", "KXNFLREC": "rec", "KXNFLRRYDS": "rr_yds",
               "KXNFLTD": "td"}          # "1+ touchdowns" = anytime TD (Over 0.5)
+# NHL: "N+ goals / assists / points / saves" ladders (shots, blocks and PP points are DraftKings-only)
+NHL_SERIES = {"KXNHLGOAL": "goals", "KXNHLAST": "ast", "KXNHLPTS": "pts", "KXNHLSAVE": "saves"}
 MAX_SPREAD = 0.15
 # Kalshi team codes that differ from the NBA's.
 TEAM_ALIASES = {"GS": "GSW", "NY": "NYK", "SA": "SAS", "NO": "NOP", "PHO": "PHX", "UTAH": "UTA", "WSH": "WAS", "BRK": "BKN"}
 # ...and from nflverse's NFL codes.
 NFL_TEAM_ALIASES = {"JAC": "JAX", "LAR": "LA", "WSH": "WAS", "LVR": "LV", "KAN": "KC", "GNB": "GB", "NWE": "NE",
                     "NOR": "NO", "SFO": "SF", "TAM": "TB"}
+# ...and from the NHL's (LA = LAK, NJ = NJD, SJ = SJS, TB = TBL).
+NHL_TEAM_ALIASES = {"LA": "LAK", "NJ": "NJD", "SJ": "SJS", "TB": "TBL", "WAS": "WSH", "MON": "MTL", "UTAH": "UTA",
+                    "LV": "VGK", "VEG": "VGK", "CLB": "CBJ", "NAS": "NSH", "CAL": "CGY"}
 EVENT_RE = re.compile(r"-(\d{2}[A-Z]{3}\d{2})([A-Z]+)$")
 
 
 def _series() -> dict[str, str]:
     from app import sport
-    return NFL_SERIES if sport.is_nfl() else SERIES
+    return NFL_SERIES if sport.is_nfl() else NHL_SERIES if sport.is_nhl() else SERIES
 
 
 def _aliases() -> dict[str, str]:
     from app import sport
-    return NFL_TEAM_ALIASES if sport.is_nfl() else TEAM_ALIASES
+    return NFL_TEAM_ALIASES if sport.is_nfl() else NHL_TEAM_ALIASES if sport.is_nhl() else TEAM_ALIASES
 MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 
 
@@ -79,6 +84,24 @@ def slate_codes(date_et: str, games: list[dict] | None = None) -> set[str]:
     return {date_code(d) for d in days} if days else {date_code(date_et)}
 
 
+def _get(client: httpx.Client, url: str, params: dict, tries: int = 4) -> dict:
+    """GET with retries: a slow connection or Kalshi's rate limit (429) shouldn't lose the whole slate."""
+    import time
+    for i in range(tries):
+        try:
+            r = client.get(url, params=params)
+            if r.status_code == 429 or r.status_code >= 500:
+                raise httpx.HTTPStatusError(f"Kalshi answered {r.status_code}", request=r.request, response=r)
+            r.raise_for_status()
+            return r.json()
+        except (httpx.TransportError, httpx.HTTPStatusError) as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            if i == tries - 1 or (code is not None and code < 500 and code != 429):
+                raise
+            time.sleep(1.5 * 2 ** i)
+    return {}
+
+
 def fetch_markets(date_et: str, client: httpx.Client, codes: set[str] | None = None) -> list[tuple[str, dict]]:
     """[(market, kalshi market)] for tonight's open player props."""
     codes, out = codes or {date_code(date_et)}, []
@@ -88,9 +111,7 @@ def fetch_markets(date_et: str, client: httpx.Client, codes: set[str] | None = N
             params = {"series_ticker": series, "status": "open", "limit": 1000}
             if cursor:
                 params["cursor"] = cursor
-            r = client.get(f"{BASE}/markets", params=params)
-            r.raise_for_status()
-            j = r.json()
+            j = _get(client, f"{BASE}/markets", params)
             out += [(mk, m) for m in j.get("markets", [])
                     if any(f"-{c}" in (m.get("event_ticker") or "") for c in codes)]
             cursor = j.get("cursor")
@@ -150,7 +171,7 @@ def refresh_props(date_et: str) -> dict:
         return {"ok": False, "message": f"Kalshi: no games loaded for {date_et}"}
     codes = slate_codes(date_et, games)
     try:
-        with httpx.Client(timeout=30) as client:
+        with httpx.Client(timeout=httpx.Timeout(45, connect=15)) as client:
             raw = normalize(fetch_markets(date_et, client, codes), date_et, games, store.now_iso(), codes)
     except httpx.HTTPError as e:
         msg = f"Kalshi: {e}"

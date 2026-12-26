@@ -30,6 +30,9 @@ def order() -> list[str]:
     if sport.is_nfl():
         from app.nfl.signals import ORDER as NFL_ORDER
         return list(NFL_ORDER)
+    if sport.is_nhl():
+        from app.nhl.signals import ORDER as NHL_ORDER
+        return list(NHL_ORDER)
     return list(ORDER)
 
 
@@ -37,6 +40,9 @@ def registry() -> dict[str, Scorer]:
     if sport.is_nfl():
         from app.nfl.signals import registry as nfl_registry
         return nfl_registry()
+    if sport.is_nhl():
+        from app.nhl.signals import registry as nhl_registry
+        return nhl_registry()
     return _nba_registry()
 
 
@@ -52,6 +58,9 @@ def context(date_et: str | None = None) -> Context:
     if sport.is_nfl():
         from app.nfl.context import NFLContext
         return NFLContext(date_et)
+    if sport.is_nhl():
+        from app.nhl.context import NHLContext
+        return NHLContext(date_et)
     return Context(date_et)
 
 
@@ -60,4 +69,7 @@ def markets() -> list[str]:
     if sport.is_nfl():
         from app.nfl.signals import MARKETS
         return list(MARKETS)
+    if sport.is_nhl():
+        from app.nhl.signals import MARKETS as NHL_MARKETS
+        return list(NHL_MARKETS)
     return ["pts", "reb", "ast", "3pm", "pra", "stl", "blk", "dd2", "td3"]

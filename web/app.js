@@ -5,29 +5,40 @@
   // ------------------------------------------------------------------ sport (NBA / NFL)
   // One app, two sports: ?sport=nfl (or the last choice, kept in this browser). Every API call carries it.
   var SPORT = (function () {
-    var q = /[?&]sport=(nba|nfl)\b/i.exec(location.search), v = q ? q[1].toLowerCase() : null;
+    var q = /[?&]sport=(nba|nfl|nhl)\b/i.exec(location.search), v = q ? q[1].toLowerCase() : null;
     try { v = v || localStorage.getItem("signals-sport"); } catch (e) { /* private mode */ }
-    return v === "nfl" ? "nfl" : "nba";
+    return v === "nfl" || v === "nhl" ? v : "nba";
   })();
   var NFL = SPORT === "nfl";
-  var NTEAMS = NFL ? 32 : 30;
+  var NHL = SPORT === "nhl";      // hockey runs nightly like the NBA: only its bet types, words and sources differ
+  var NTEAMS = NFL || NHL ? 32 : 30;
   function switchSport(sp) {
     try { localStorage.setItem("signals-sport", sp); } catch (e) { /* private mode */ }
-    location.href = location.pathname + (sp === "nfl" ? "?sport=nfl" : "");
+    location.href = location.pathname + (sp !== "nba" ? "?sport=" + sp : "");
   }
   // Sport-specific words
   var W = NFL ? { tip: "kickoff", beforeTip: "Before kickoff", day: "Last week", today: "This week", night: "week",
     role: "snap %", teams: 32, usualN: 8 }
+    : NHL ? { tip: "puck drop", beforeTip: "Before puck drop", day: "Yesterday", today: "Today", night: "night", role: "min",
+      teams: 32, usualN: 10 }
     : { tip: "tip", beforeTip: "Before tip", day: "Yesterday", today: "Today", night: "night", role: "min", teams: 30, usualN: 10 };
   // Where the lines came from: DraftKings (The Odds API) or Kalshi. NBA keeps its "DK" wording.
   function BK() {
-    if (!NFL) return "DK";
+    if (!NFL && !NHL) return "DK";
     var o = state && state.freshness && state.freshness.odds;
     return o && /^Kalshi/.test(o.message || "") ? "Kalshi" : "DK";
   }
 
   // ------------------------------------------------------------------ constants
-  var MARKETS = NFL ? [
+  var MARKETS = NHL ? [
+    { key: "goals", name: "Goals", short: "G" },
+    { key: "ast", name: "Assists", short: "A" },
+    { key: "pts", name: "Points", short: "Pts" },
+    { key: "sog", name: "Shots on goal", short: "SOG" },
+    { key: "blk", name: "Blocked shots", short: "Blk" },
+    { key: "ppp", name: "Power-play points", short: "PPP" },
+    { key: "saves", name: "Saves", short: "Sv" }
+  ] : NFL ? [
     { key: "pass_yds", name: "Passing yards", short: "Pass" },
     { key: "pass_td", name: "Passing TDs", short: "Pass TD" },
     { key: "rush_yds", name: "Rushing yards", short: "Rush" },
@@ -50,7 +61,11 @@
   MARKETS.forEach(function (m) { MARKET_BY_KEY[m.key] = m; });
   // Lines come from DraftKings (The Odds API) or, when that's out of credits, Kalshi: label the chip by where they came from.
   function srcName(src, r) { return src.key === "odds" && /^Kalshi/.test((r && r.message) || "") ? "Kalshi lines" : src.name; }
-  var SOURCES = NFL ? [
+  var SOURCES = NHL ? [
+    { key: "nhl", name: "NHL stats" },
+    { key: "injuries", name: "Injuries" },
+    { key: "odds", name: "Lines" }
+  ] : NFL ? [
     { key: "nfl", name: "NFL stats" },
     { key: "injuries", name: "Injuries" },
     { key: "odds", name: "DK lines" }
@@ -219,7 +234,7 @@
     if (location.protocol === "file:") {
       return Promise.reject(new Error("This page was opened as a file. Start the app with `python run.py` and use http://localhost:8000 instead."));
     }
-    if (NFL) path += (path.indexOf("?") >= 0 ? "&" : "?") + "sport=nfl";
+    if (SPORT !== "nba") path += (path.indexOf("?") >= 0 ? "&" : "?") + "sport=" + SPORT;
     return fetch(path, init).catch(function () {
       throw new Error("Can't reach the app server. It isn't running (or was restarted). " +
         "Start it with `python run.py`, then open http://localhost:8000.");
@@ -458,7 +473,7 @@
     btn.classList.add("busy");
     btn.disabled = true;
     btn.querySelector(".label").textContent = "Refreshing…";
-    showNotice((NFL ? "Pulling fresh NFL stats, the injury report and lines for " : "Pulling fresh stats, injuries, lineups and DK lines for ") + dateLabel() + ". This can take a minute…");
+    showNotice((NHL ? "Pulling fresh NHL stats, injuries and lines for " : NFL ? "Pulling fresh NFL stats, the injury report and lines for " : "Pulling fresh stats, injuries, lineups and DK lines for ") + dateLabel() + ". This can take a minute…");
     api("/api/refresh" + dateQuery("?"), { method: "POST" }).then(function (res) {
       if (res.freshness) { state.freshness = res.freshness; renderFreshness(); }
       var items = SOURCES.map(function (src) {
@@ -526,7 +541,7 @@
     var cur = state.date || state.slateDate;
     state.dates.forEach(function (d) {
       var on = d.date === cur;
-      var note = !d.games ? "not loaded" : (d.props ? d.games + " games" : d.games + " games · no " + (NFL ? "" : "DK ") + "lines yet");
+      var note = !d.games ? "not loaded" : (d.props ? d.games + " games" : d.games + " games · no " + (NFL || NHL ? "" : "DK ") + "lines yet");
       if (NFL && d.week) note = "Week " + d.week + " · " + note;
       box.appendChild(h("button", {
         type: "button", class: "date-chip" + (on ? " on" : ""), "aria-pressed": String(on),
@@ -548,8 +563,8 @@
         NFL ? "Hit Refresh to pull its games, injury report and lines." :
         "Hit Refresh to pull its games, injury report, lineups and DK lines (lines usually go up the morning of game day)."]);
     } else if (!d.props) {
-      showNotice([h("strong", null, "No " + (NFL ? "" : "DK ") + "lines cached for " + d.label.toLowerCase() + " yet. "),
-        NFL ? "Hit Refresh to check (Kalshi's public markets are free)." : "Hit Refresh to check; it costs nothing while DraftKings hasn't posted them."]);
+      showNotice([h("strong", null, "No " + (NFL || NHL ? "" : "DK ") + "lines cached for " + d.label.toLowerCase() + " yet. "),
+        NFL || NHL ? "Hit Refresh to check (Kalshi's public markets are free)." : "Hit Refresh to check; it costs nothing while DraftKings hasn't posted them."]);
     }
     return loadSlate(false);
   }
@@ -637,7 +652,7 @@
     var r = state.result, items = [];
     if (r) items = singlesData(r).all.map(effLeg).filter(function (l) { return l.edge && l.edge.edge_pts != null; })
       .sort(function (a, b) { return b.edge.edge_pts - a.edge.edge_pts; }).slice(0, 28);
-    var key = (NFL ? "nfl" : "nba") + items.map(function (l) { return legKey(l) + l.line + l.edge.edge_pts; }).join("|") + state.games.length;
+    var key = SPORT + items.map(function (l) { return legKey(l) + l.line + l.edge.edge_pts; }).join("|") + state.games.length;
     if (tape.dataset.key === key) return;
     tape.dataset.key = key;
     clear(tape);
@@ -660,7 +675,7 @@
     }
     function run(arr, fn) { return h("div", { class: "tape-run" }, arr.map(fn)); }
     var main = h("div", { class: "tape-row tape-main" },
-      h("div", { class: "tape-badge" }, h("i", { class: "tape-dot" }), "SGNL", h("small", null, NFL ? "NFL" : "NBA")),
+      h("div", { class: "tape-badge" }, h("i", { class: "tape-dot" }), "SGNL", h("small", null, SPORT.toUpperCase())),
       h("div", { class: "tape-win" }, h("div", { class: "tape-track" }, run(items, quote), run(items, quote))));
     main.querySelector(".tape-track").style.animationDuration = Math.max(40, items.length * 5) + "s";
 
@@ -1221,7 +1236,7 @@
   // Every time a player on your positions adds to his number, a line goes on top of the feed and pushes the
   // rest down. Tap a line to see where he's at right now and which of your tickets he's on.
   var feed = { items: null, itemsKey: null, open: null, collapsed: (function () { try { return localStorage.getItem("feed-collapsed") === "1"; } catch (e) { return false; } })() };
-  function feedKey() { return "signals-feed-" + (NFL ? "nfl-" : "") + (state.slateDate || "today"); }
+  function feedKey() { return "signals-feed-" + (SPORT !== "nba" ? SPORT + "-" : "") + (state.slateDate || "today"); }
   function feedItems() {
     if (feed.items && feed.itemsKey === feedKey()) return feed.items;
     feed.itemsKey = feedKey();
@@ -1970,7 +1985,7 @@
     var mv = kx.move, amt = Math.round(Math.min(have, Math.max(0, Number(mv.amount) || 0)) * 100) / 100;
     var box = h("div", { class: "kx-move" },
       h("div", { class: "small" }, "Kalshi keeps cash in separate pots, and an order can only use the pot its market trades in. " +
-        (kx.mode === "parlay" ? "Parlays trade in " : "This " + (NFL ? "NFL" : "NBA") + " market trades in "),
+        (kx.mode === "parlay" ? "Parlays trade in " : "This " + SPORT.toUpperCase() + " market trades in "),
         h("b", null, "pot " + a.shard), "; $" + have.toFixed(2) + " of your cash is in pot " + src + "."));
     if (!mv.confirm) {
       box.appendChild(h("div", { class: "kx-move-row" },
@@ -2097,7 +2112,7 @@
   }
 
   // Your own ranking of positions (drag to reorder; the top one is your favorite). Saved in this browser, per sport.
-  function posRankKey() { return "sgnl-pos-rank-" + (NFL ? "nfl" : "nba"); }
+  function posRankKey() { return "sgnl-pos-rank-" + SPORT; }
   function posRank() { try { return JSON.parse(localStorage.getItem(posRankKey()) || "[]"); } catch (e) { return []; } }
   function savePosRank(ids) { try { localStorage.setItem(posRankKey(), JSON.stringify(ids)); } catch (e) { /* private mode */ } }
   // Put `id` just before `beforeId` (null = at the end) in the order shown. Everything from the top down to the
@@ -2300,7 +2315,11 @@
   var MM_SHORT = { pnr: "PnR handler", roll: "Roll man", rim: "Rim attacker", three: "Volume shooter", reb: "Rebounder",
     defout: "Key defender out", usage: "Usage bump", pace: "Pace-up", playmaker: "Playmaker", iso: "Isolation",
     transition: "Transition", post: "Post-up",
-    pass_d: "Soft pass D", run_d: "Soft run D", mate_out: "Teammate out", qb_out: "QB out", big_fav: "Big favorite", script_high: "High team total" };
+    pass_d: "Soft pass D", run_d: "Soft run D", mate_out: "Teammate out", qb_out: "QB out", big_fav: "Big favorite", script_high: "High team total",
+    shots_d: "Gives up shots", leaky_d: "Gives up goals", weak_goalie: "Weak goalie", backup_goalie: "Backup goalie",
+    pp_chance: "PP chance", pp1: "PP1", high_xgf: "High-scoring night", opp_b2b: "Opp back-to-back", toi_up: "Ice time up",
+    home: "Home ice", rink_high: "Generous rink", opp_shoots: "Opp shoots a lot", opp_shoots_sog: "Opp shots on goal",
+    own_leaky: "Team allows shots" };
   function mmShort(k) { var m = mismatchByKey(k); return MM_SHORT[k] || (m && m.label) || k; }
 
   function stepper(label, valueNode, dec, inc, canDec, canInc, aria) {
@@ -2329,7 +2348,7 @@
       var on = !!state.selected[g.game_id], tip = fmtTime(g.tip_utc);
       return chip([g.away + " @ " + g.home, tip ? h("small", null, " " + tip) : null], on,
         function () { state.selected[g.game_id] = !on; render(); },
-        { title: g.has_props ? g.n_props + " " + BK() + " props" + (g.n_alt ? ", " + g.n_alt + " alt lines" : "") : (NFL ? "No lines yet" : "No DraftKings props yet") });
+        { title: g.has_props ? g.n_props + " " + BK() + " props" + (g.n_alt ? ", " + g.n_alt + " alt lines" : "") : (NFL || NHL ? "No lines yet" : "No DraftKings props yet") });
     }), allNone(function () { state.games.forEach(function (g) { state.selected[g.game_id] = true; }); render(); },
       function () { state.selected = {}; render(); })));
     box.appendChild(filterRow("Markets", MARKETS.map(function (m) {
@@ -2500,18 +2519,18 @@
     return (e.cautions || []).filter(function (c) { return !(qb && c.key === "qb_change"); });
   }
   function lineupBadges(leg) {             // table rows: one badge when something big changed, plus cautions
-    if (!NFL) return null;
+    if (!NFL && !NHL) return null;
     var e = (leg && leg.edge) || {}, lu = e.lineup, mates = roomMates(lu), mk = marketShort(leg.market), out = [];
     if (mates.length) out.push(h("span", { class: "badge " + (lu.mode === "unclear" ? "bad" : "warn"),
       title: mates.map(function (m) { return mateHead(m) + ": " + mateNums(m, mk); }).join("; ") + (roomTail(lu) ? "; " + roomTail(lu) : "") },
       mates.slice(0, 2).map(mateHead).join(", ") + (mates.length > 2 ? " +" + (mates.length - 2) : "")));
     liveCautions(e, mates).forEach(function (c) {
-      out.push(h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label));
+      out.push(h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on " + (c.measured || "2023-2025") + "; lowers our chance.)" }, c.label));
     });
     return out.length ? out : null;
   }
   function roomLine(leg) {                 // cards: one alert line, only when something big changed or a caution applies
-    if (!NFL) return null;
+    if (!NFL && !NHL) return null;
     var e = (leg && leg.edge) || {}, lu = e.lineup, mk = marketShort(leg.market);
     var mates = roomMates(lu).slice(0, 2), cautions = liveCautions(e, mates), tail = roomTail(lu);
     if (!mates.length && !cautions.length) return null;
@@ -2522,7 +2541,7 @@
       }),
       mates.length && tail ? h("span", { class: "room-t" }, " · " + tail) : null,
       cautions.map(function (c) {
-        return h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on 2023-2025; lowers our chance.)" }, c.label);
+        return h("span", { class: "badge bad", title: c.detail + ". " + c.why + " (Measured on " + (c.measured || "2023-2025") + "; lowers our chance.)" }, c.label);
       }));
   }
   // The game in one line: his side of the spread, the points his team is expected to score, extreme weather
@@ -3213,7 +3232,7 @@
   // ------------------------------------------------------------------ my parlays (the slip)
   var dragLeg = null;
 
-  function slipStoreKey() { return "laybuilder.slips." + (NFL ? "nfl." : "") + (state.date || state.slateDate || "today"); }
+  function slipStoreKey() { return "laybuilder.slips." + (SPORT !== "nba" ? SPORT + "." : "") + (state.date || state.slateDate || "today"); }
   function loadSlips() {
     try {
       var d = JSON.parse(localStorage.getItem(slipStoreKey()) || "null");
@@ -3523,7 +3542,7 @@
 
   // NFL: what changed this week around him, only when it moved his numbers a lot, and what the game will force
   function lineupSection(d) {
-    if (!NFL) return null;
+    if (!NFL && !NHL) return null;
     var e = d.edge || {}, lu = d.lineup || e.lineup || {}, items = [], mk = marketShort(d.market);
     var mates = roomMates(lu);
     mates.forEach(function (m) {
@@ -3535,10 +3554,10 @@
     if (mates.length && lu.mode === "matched") items.push(h("li", null, "Only the " + lu.n_match + " games that match this week count (" +
       fmtNum(lu.avg_match, 1) + " " + mk + " a game, vs " + fmtNum(lu.avg_all, 1) + " in all " + lu.n_all + "). The rest are greyed out below."));
     liveCautions(e, mates).forEach(function (c) {
-      items.push(h("li", null, h("b", null, c.label + ": "), c.detail + ". " + c.why + " Lowers our chance (measured on 2023-2025)."));
+      items.push(h("li", null, h("b", null, c.label + ": "), c.detail + ". " + c.why + " Lowers our chance (measured on " + (c.measured || "2023-2025") + ")."));
     });
     if (!items.length) return null;
-    return h("section", { class: "d-section" }, secHead("", "What changed this week", null), h("ul", { class: "plain-list" }, items));
+    return h("section", { class: "d-section" }, secHead("", NHL ? "Tonight's cautions" : "What changed this week", null), h("ul", { class: "plain-list" }, items));
   }
 
   function renderDrawerBody(leg, d) {
@@ -4163,7 +4182,7 @@
   // ------------------------------------------------------------------ wiring
   function sportSwitch() {
     var wrap = h("div", { class: "sport-switch", role: "group", "aria-label": "Sport" },
-      ["nba", "nfl"].map(function (sp) {
+      ["nba", "nfl", "nhl"].map(function (sp) {
         var on = sp === SPORT;
         return h("button", { type: "button", class: "sport-btn" + (on ? " on" : ""), "aria-pressed": String(on),
           title: on ? "Showing the " + sp.toUpperCase() : "Switch to the " + sp.toUpperCase(),
@@ -4171,7 +4190,7 @@
       }));
     var wm = document.querySelector(".wordmark");
     if (wm && wm.parentNode) wm.parentNode.insertBefore(wrap, wm.nextSibling);
-    document.title = NFL ? "Signals · NFL" : "Signals";
+    document.title = SPORT !== "nba" ? "Signals · " + SPORT.toUpperCase() : "Signals";
     document.documentElement.setAttribute("data-sport", SPORT);
   }
 

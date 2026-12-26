@@ -33,6 +33,8 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
     store.init_db()
     if sport.is_nfl():
         return _refresh_nfl(force, date)
+    if sport.is_nhl():
+        return _refresh_nhl(force, date)
     today = nba.today_et()
     day = dt.date.fromisoformat(date) if date else today
     steps = [("nba", lambda: nba.refresh_nba(force=force)),
@@ -64,6 +66,25 @@ def _refresh_nfl(force: bool, date: str | None) -> dict[str, dict]:
     steps = [("nfl", lambda: nfl.refresh_nfl(force=force)),
              ("weather", lambda: cautions.refresh_weather(date or nfl.slate_key())),
              ("odds", lambda: lines.refresh_lines(force=force, date_et=date or nfl.slate_key()))]
+    for name, fn in steps:
+        try:
+            res = fn()
+            out[name] = {"ok": bool(res.get("ok")), "message": res.get("message", "")}
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            msg = _short(exc)
+            store.mark_refresh(name, False, msg)
+            out[name] = {"ok": False, "message": msg}
+    return out
+
+
+def _refresh_nhl(force: bool, date: str | None) -> dict[str, dict]:
+    """NHL: stats service + schedule + ESPN injuries (one step, 6h cache), then that night's lines."""
+    from app.data import lines
+    from app.nhl import data as nhl
+    out: dict[str, dict] = {}
+    steps = [("nhl", lambda: nhl.refresh_nhl(force=force)),
+             ("odds", lambda: lines.refresh_lines(force=force, date_et=date or nhl.today_et().isoformat()))]
     for name, fn in steps:
         try:
             res = fn()

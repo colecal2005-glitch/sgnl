@@ -33,6 +33,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from app import sport
 from app.config import (BASELINE_GAMES, EDGE_L20_WEIGHT, EDGE_MARKET_GAMES, EDGE_MIN_SAMPLE, EDGE_SHRINK_GAMES,
                         EDGE_SOLID_PTS, EDGE_STRONG_DIFF, EDGE_STRONG_PTS)
 from app.hitrates import STAT_COL, YES_NO, add_derived
@@ -40,7 +41,8 @@ from app.hitrates import STAT_COL, YES_NO, add_derived
 STAT_NAME = {"pts": "points", "reb": "rebounds", "ast": "assists", "3pm": "threes", "pra": "pts+reb+ast",
              "stl": "steals", "blk": "blocks", "dd2": "double-doubles", "td3": "triple-doubles",
              "pass_yds": "passing yards", "pass_td": "passing TDs", "rush_yds": "rushing yards",
-             "rec_yds": "receiving yards", "rec": "catches", "rr_yds": "rush+rec yards", "td": "touchdowns"}
+             "rec_yds": "receiving yards", "rec": "catches", "rr_yds": "rush+rec yards", "td": "touchdowns",
+             "goals": "goals", "sog": "shots on goal", "ppp": "power-play points", "saves": "saves"}
 TIERS = ("None", "Lean", "Solid", "Strong")
 
 # What "games like tonight" means for each mismatch, in plain words (the 10 teams = top third of 30).
@@ -162,6 +164,12 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
     edge = projection - line
     beats = int((sim_b > gap).sum())
     beats_all = int((all_b > gap).sum())
+    direct = sport.is_nhl()
+    if direct:
+        # NHL: mostly 0-1-2 stats, where "cleared a line that far from his average" breaks down (a 0 can
+        # count as clearing it). Count tonight's line itself, every game he played (the backtest's rule).
+        n, n_allg = int(m.sum()), len(st)
+        beats, beats_all = int((st[m] > line).sum()), int((st > line).sum())
     p_all = (beats_all + 1) / (n_allg + 2)
     priced = over_odds is not None
     book = implied_prob(over_odds) if priced else None
@@ -215,7 +223,8 @@ def compute_edge(logs: pd.DataFrame, market: str, line: float, over_odds: float 
                      f"{beats_all} of {n_allg}.")
     elif diff is not None and n_sa:
         s.append(f"In {similar_label} he averages {avg_sim:.1f}, vs {avg_oth:.1f} in his other games "
-                 f"({diff:+.1f}), and cleared a line that far {above} his average {beats} of {n} times"
+                 f"({diff:+.1f}), and cleared " + (f"{line:g} in {beats} of {n}" if direct else
+                                                    f"a line that far {above} his average {beats} of {n} times")
                  + (" (small sample)." if n_sa < EDGE_MIN_SAMPLE else "."))
     else:
         s.append(f"He hasn't played any {similar_label} yet, so we go by his overall record: "
@@ -335,6 +344,11 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
         lift += total(cautions)
     else:
         logs = ctx.player_logs(player_id)
+    nhl_cautions = None
+    if sport.is_nhl():                        # NHL: measured cautions lower our chance (app/nhl/cautions.py)
+        from app.nhl import cautions as nhl_c
+        nhl_cautions = nhl_c.for_player(ctx, int(player_id), market)
+        lift += nhl_c.total(nhl_cautions)
     key = (scorer.key, int(player_id), market if hasattr(ctx, "model_logs") else None)
     if key not in cache:
         if scorer.similar_games is not None:
@@ -350,6 +364,8 @@ def edge_for(ctx, scorer, player_id: int, market: str, line: float, over_odds: f
     e = compute_edge(logs, market, line, over_odds, lambda df: df["game_id"].isin(ids), label, est_book, lift, pull)
     if lineup:
         e["lineup"] = lineup
+    if nhl_cautions is not None:
+        e["cautions"] = nhl_cautions
     if hasattr(ctx, "model_logs"):
         e["cautions"] = cautions
         gk = ("_game_facts", int(player_id))

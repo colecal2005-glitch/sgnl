@@ -49,7 +49,7 @@ def refresh_lines(force: bool = False, date_et: str | None = None) -> dict:
         return draftkings.refresh_props(force=force, date_et=date_et)
     n_games = store.query("SELECT COUNT(*) AS n FROM games WHERE game_date=?", (date_et,))[0]["n"]
     left = odds_credits_left()
-    need = max(1, n_games) * (draftkings.credits_per_game() if sport.is_nfl() else CREDITS_PER_GAME)
+    need = max(1, n_games) * (draftkings.credits_per_game() if sport.is_nfl() or sport.is_nhl() else CREDITS_PER_GAME)
     if left is not None and left < need:
         r = kalshi.refresh_props(date_et)
         if draftkings.api_key():   # no key at all: Kalshi is simply the source, nothing to explain

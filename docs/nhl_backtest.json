@@ -1,0 +1,1449 @@
+{
+ "summary": [
+  {
+   "signal": "shots_d",
+   "market": "ast",
+   "n_on": 36954,
+   "n_off": 71220,
+   "hit_on": 0.266,
+   "hit_off": 0.2408,
+   "exp_on": 0.2495,
+   "resid_lift_pts": 2.51,
+   "resid_z": 8.95,
+   "by_season": {
+    "2024": 3.1,
+    "2025": 1.3,
+    "2026": 3.8
+   },
+   "same_way": true,
+   "brier_gain": -0.548,
+   "brier_gain_z": -3.01
+  },
+  {
+   "signal": "leaky_d",
+   "market": "ast",
+   "n_on": 36809,
+   "n_off": 71365,
+   "hit_on": 0.2645,
+   "hit_off": 0.2416,
+   "exp_on": 0.2489,
+   "resid_lift_pts": 2.37,
+   "resid_z": 8.44,
+   "by_season": {
+    "2024": 2.5,
+    "2025": 2.0,
+    "2026": 3.1
+   },
+   "same_way": true,
+   "brier_gain": -0.666,
+   "brier_gain_z": -3.83
+  },
+  {
+   "signal": "toi_up",
+   "market": "ast",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.2581,
+   "hit_off": 0.2481,
+   "exp_on": 0.2387,
+   "resid_lift_pts": 2.23,
+   "resid_z": 5.55,
+   "by_season": {
+    "2024": 1.3,
+    "2025": 3.0,
+    "2026": 2.4
+   },
+   "same_way": true,
+   "brier_gain": -0.737,
+   "brier_gain_z": -2.77
+  },
+  {
+   "signal": "home",
+   "market": "ast",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.2569,
+   "hit_off": 0.2419,
+   "exp_on": 0.2497,
+   "resid_lift_pts": 1.45,
+   "resid_z": 5.5,
+   "by_season": {
+    "2024": 2.3,
+    "2025": 0.7,
+    "2026": 1.1
+   },
+   "same_way": true,
+   "brier_gain": -0.233,
+   "brier_gain_z": -1.73
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "ast",
+   "n_on": 11320,
+   "n_off": 96854,
+   "hit_on": 0.2684,
+   "hit_off": 0.2472,
+   "exp_on": 0.2481,
+   "resid_lift_pts": 2.27,
+   "resid_z": 5.17,
+   "by_season": {
+    "2024": 2.6,
+    "2025": 2.1,
+    "2026": 1.8
+   },
+   "same_way": true,
+   "brier_gain": -1.03,
+   "brier_gain_z": -3.52
+  },
+  {
+   "signal": "weak_goalie",
+   "market": "ast",
+   "n_on": 36083,
+   "n_off": 72091,
+   "hit_on": 0.2583,
+   "hit_off": 0.2449,
+   "exp_on": 0.2493,
+   "resid_lift_pts": 1.35,
+   "resid_z": 4.82,
+   "by_season": {
+    "2024": 2.2,
+    "2025": 0.5,
+    "2026": 1.4
+   },
+   "same_way": true,
+   "brier_gain": -0.692,
+   "brier_gain_z": -3.92
+  },
+  {
+   "signal": "own_b2b",
+   "market": "ast",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.2352,
+   "hit_off": 0.252,
+   "exp_on": 0.2484,
+   "resid_lift_pts": -1.56,
+   "resid_z": -4.34,
+   "by_season": {
+    "2024": -1.5,
+    "2025": -1.2,
+    "2026": -2.5
+   },
+   "same_way": true,
+   "brier_gain": -0.6,
+   "brier_gain_z": -2.43
+  },
+  {
+   "signal": "backup_goalie",
+   "market": "ast",
+   "n_on": 33138,
+   "n_off": 75036,
+   "hit_on": 0.2556,
+   "hit_off": 0.2467,
+   "exp_on": 0.2484,
+   "resid_lift_pts": 1.04,
+   "resid_z": 3.62,
+   "by_season": {
+    "2024": 1.6,
+    "2025": 0.7,
+    "2026": 0.7
+   },
+   "same_way": true,
+   "brier_gain": -0.661,
+   "brier_gain_z": -3.74
+  },
+  {
+   "signal": "pp1",
+   "market": "ast",
+   "n_on": 39995,
+   "n_off": 68179,
+   "hit_on": 0.3633,
+   "hit_off": 0.1826,
+   "exp_on": 0.3575,
+   "resid_lift_pts": 0.92,
+   "resid_z": 3.25,
+   "by_season": {
+    "2024": 0.8,
+    "2025": 1.1,
+    "2026": 0.8
+   },
+   "same_way": true,
+   "brier_gain": 0.433,
+   "brier_gain_z": 2.88
+  },
+  {
+   "signal": "mate_out",
+   "market": "ast",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.2443,
+   "hit_off": 0.2508,
+   "exp_on": 0.2364,
+   "resid_lift_pts": 1.01,
+   "resid_z": 3.16,
+   "by_season": {
+    "2024": 1.0,
+    "2025": 1.0,
+    "2026": 0.9
+   },
+   "same_way": true,
+   "brier_gain": -0.87,
+   "brier_gain_z": -4.15
+  },
+  {
+   "signal": "pp_chance",
+   "market": "ast",
+   "n_on": 13667,
+   "n_off": 94507,
+   "hit_on": 0.3674,
+   "hit_off": 0.2323,
+   "exp_on": 0.3572,
+   "resid_lift_pts": 1.17,
+   "resid_z": 2.68,
+   "by_season": {
+    "2024": 1.4,
+    "2025": 1.2,
+    "2026": 0.5
+   },
+   "same_way": true,
+   "brier_gain": -0.524,
+   "brier_gain_z": -1.54
+  },
+  {
+   "signal": "high_xgf",
+   "market": "ast",
+   "n_on": 40615,
+   "n_off": 67559,
+   "hit_on": 0.2656,
+   "hit_off": 0.2397,
+   "exp_on": 0.2625,
+   "resid_lift_pts": 0.5,
+   "resid_z": 1.81,
+   "by_season": {
+    "2024": 0.6,
+    "2025": 0.1,
+    "2026": 1.1
+   },
+   "same_way": true,
+   "brier_gain": -0.534,
+   "brier_gain_z": -3.45
+  },
+  {
+   "signal": "opp_shoots",
+   "market": "blk",
+   "n_on": 36884,
+   "n_off": 71290,
+   "hit_on": 0.4078,
+   "hit_off": 0.3726,
+   "exp_on": 0.3849,
+   "resid_lift_pts": 3.48,
+   "resid_z": 11.1,
+   "by_season": {
+    "2024": 3.1,
+    "2025": 3.8,
+    "2026": 3.6
+   },
+   "same_way": true,
+   "brier_gain": -0.241,
+   "brier_gain_z": -1.08
+  },
+  {
+   "signal": "toi_up",
+   "market": "blk",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.4008,
+   "hit_off": 0.3823,
+   "exp_on": 0.3813,
+   "resid_lift_pts": 2.23,
+   "resid_z": 4.97,
+   "by_season": {
+    "2024": 2.5,
+    "2025": 2.2,
+    "2026": 1.9
+   },
+   "same_way": true,
+   "brier_gain": -0.623,
+   "brier_gain_z": -1.84
+  },
+  {
+   "signal": "mate_out",
+   "market": "blk",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.3982,
+   "hit_off": 0.3809,
+   "exp_on": 0.3849,
+   "resid_lift_pts": 1.69,
+   "resid_z": 4.66,
+   "by_season": {
+    "2024": 1.4,
+    "2025": 2.1,
+    "2026": 1.4
+   },
+   "same_way": true,
+   "brier_gain": -1.191,
+   "brier_gain_z": -4.44
+  },
+  {
+   "signal": "home",
+   "market": "blk",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.3796,
+   "hit_off": 0.3896,
+   "exp_on": 0.3848,
+   "resid_lift_pts": -1.03,
+   "resid_z": -3.5,
+   "by_season": {
+    "2024": -1.2,
+    "2025": -0.6,
+    "2026": -1.6
+   },
+   "same_way": true,
+   "brier_gain": -0.48,
+   "brier_gain_z": -2.94
+  },
+  {
+   "signal": "rink_high",
+   "market": "blk",
+   "n_on": 35593,
+   "n_off": 72581,
+   "hit_on": 0.3813,
+   "hit_off": 0.3863,
+   "exp_on": 0.3864,
+   "resid_lift_pts": -0.76,
+   "resid_z": -2.41,
+   "by_season": {
+    "2024": -0.4,
+    "2025": -0.4,
+    "2026": -1.7
+   },
+   "same_way": true,
+   "brier_gain": -0.841,
+   "brier_gain_z": -4.28
+  },
+  {
+   "signal": "own_b2b",
+   "market": "blk",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.3881,
+   "hit_off": 0.384,
+   "exp_on": 0.3852,
+   "resid_lift_pts": 0.34,
+   "resid_z": 0.83,
+   "by_season": {
+    "2024": 0.0,
+    "2025": 0.9,
+    "2026": -0.2
+   },
+   "same_way": false,
+   "brier_gain": -1.49,
+   "brier_gain_z": -4.75
+  },
+  {
+   "signal": "own_leaky",
+   "market": "blk",
+   "n_on": 37086,
+   "n_off": 71088,
+   "hit_on": 0.3845,
+   "hit_off": 0.3847,
+   "exp_on": 0.3835,
+   "resid_lift_pts": 0.15,
+   "resid_z": 0.49,
+   "by_season": {
+    "2024": -0.2,
+    "2025": -0.0,
+    "2026": 1.4
+   },
+   "same_way": false,
+   "brier_gain": -0.527,
+   "brier_gain_z": -3.09
+  },
+  {
+   "signal": "shots_d",
+   "market": "goals",
+   "n_on": 36954,
+   "n_off": 71220,
+   "hit_on": 0.1666,
+   "hit_off": 0.1512,
+   "exp_on": 0.157,
+   "resid_lift_pts": 1.52,
+   "resid_z": 6.47,
+   "by_season": {
+    "2024": 1.8,
+    "2025": 1.0,
+    "2026": 2.2
+   },
+   "same_way": true,
+   "brier_gain": -0.41,
+   "brier_gain_z": -3.03
+  },
+  {
+   "signal": "attempts_d",
+   "market": "goals",
+   "n_on": 36872,
+   "n_off": 71302,
+   "hit_on": 0.1663,
+   "hit_off": 0.1513,
+   "exp_on": 0.1573,
+   "resid_lift_pts": 1.44,
+   "resid_z": 6.12,
+   "by_season": {
+    "2024": 1.6,
+    "2025": 1.0,
+    "2026": 1.9
+   },
+   "same_way": true,
+   "brier_gain": -0.379,
+   "brier_gain_z": -2.86
+  },
+  {
+   "signal": "leaky_d",
+   "market": "goals",
+   "n_on": 36809,
+   "n_off": 71365,
+   "hit_on": 0.1652,
+   "hit_off": 0.1519,
+   "exp_on": 0.1567,
+   "resid_lift_pts": 1.36,
+   "resid_z": 5.77,
+   "by_season": {
+    "2024": 1.6,
+    "2025": 1.1,
+    "2026": 1.4
+   },
+   "same_way": true,
+   "brier_gain": -0.381,
+   "brier_gain_z": -2.88
+  },
+  {
+   "signal": "toi_up",
+   "market": "goals",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.1599,
+   "hit_off": 0.1559,
+   "exp_on": 0.146,
+   "resid_lift_pts": 1.65,
+   "resid_z": 4.9,
+   "by_season": {
+    "2024": 1.9,
+    "2025": 1.4,
+    "2026": 1.7
+   },
+   "same_way": true,
+   "brier_gain": -0.545,
+   "brier_gain_z": -2.86
+  },
+  {
+   "signal": "home",
+   "market": "goals",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.1615,
+   "hit_off": 0.1514,
+   "exp_on": 0.1569,
+   "resid_lift_pts": 1.0,
+   "resid_z": 4.53,
+   "by_season": {
+    "2024": 1.4,
+    "2025": 0.8,
+    "2026": 0.6
+   },
+   "same_way": true,
+   "brier_gain": -0.058,
+   "brier_gain_z": -0.58
+  },
+  {
+   "signal": "own_b2b",
+   "market": "goals",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.1463,
+   "hit_off": 0.1583,
+   "exp_on": 0.1565,
+   "resid_lift_pts": -1.15,
+   "resid_z": -3.86,
+   "by_season": {
+    "2024": -1.3,
+    "2025": -0.9,
+    "2026": -1.6
+   },
+   "same_way": true,
+   "brier_gain": -0.265,
+   "brier_gain_z": -1.38
+  },
+  {
+   "signal": "weak_goalie",
+   "market": "goals",
+   "n_on": 36083,
+   "n_off": 72091,
+   "hit_on": 0.1619,
+   "hit_off": 0.1537,
+   "exp_on": 0.1568,
+   "resid_lift_pts": 0.84,
+   "resid_z": 3.55,
+   "by_season": {
+    "2024": 1.3,
+    "2025": 0.3,
+    "2026": 1.0
+   },
+   "same_way": true,
+   "brier_gain": -0.596,
+   "brier_gain_z": -4.39
+  },
+  {
+   "signal": "mate_out",
+   "market": "goals",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.1543,
+   "hit_off": 0.157,
+   "exp_on": 0.1479,
+   "resid_lift_pts": 0.87,
+   "resid_z": 3.26,
+   "by_season": {
+    "2024": 0.9,
+    "2025": 0.8,
+    "2026": 0.9
+   },
+   "same_way": true,
+   "brier_gain": -0.298,
+   "brier_gain_z": -1.88
+  },
+  {
+   "signal": "backup_goalie",
+   "market": "goals",
+   "n_on": 33138,
+   "n_off": 75036,
+   "hit_on": 0.1603,
+   "hit_off": 0.1547,
+   "exp_on": 0.1564,
+   "resid_lift_pts": 0.63,
+   "resid_z": 2.6,
+   "by_season": {
+    "2024": 0.8,
+    "2025": 0.4,
+    "2026": 1.0
+   },
+   "same_way": true,
+   "brier_gain": -0.509,
+   "brier_gain_z": -3.67
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "goals",
+   "n_on": 11320,
+   "n_off": 96854,
+   "hit_on": 0.1638,
+   "hit_off": 0.1556,
+   "exp_on": 0.1558,
+   "resid_lift_pts": 0.94,
+   "resid_z": 2.56,
+   "by_season": {
+    "2024": 1.1,
+    "2025": 0.7,
+    "2026": 1.1
+   },
+   "same_way": true,
+   "brier_gain": -0.502,
+   "brier_gain_z": -2.21
+  },
+  {
+   "signal": "pp_chance",
+   "market": "goals",
+   "n_on": 13667,
+   "n_off": 94507,
+   "hit_on": 0.2503,
+   "hit_off": 0.1429,
+   "exp_on": 0.2423,
+   "resid_lift_pts": 0.97,
+   "resid_z": 2.49,
+   "by_season": {
+    "2024": 1.6,
+    "2025": 0.7,
+    "2026": 0.1
+   },
+   "same_way": true,
+   "brier_gain": -0.691,
+   "brier_gain_z": -2.58
+  },
+  {
+   "signal": "high_xgf",
+   "market": "goals",
+   "n_on": 40615,
+   "n_off": 67559,
+   "hit_on": 0.1665,
+   "hit_off": 0.1504,
+   "exp_on": 0.1649,
+   "resid_lift_pts": 0.33,
+   "resid_z": 1.44,
+   "by_season": {
+    "2024": 0.4,
+    "2025": 0.1,
+    "2026": 0.6
+   },
+   "same_way": true,
+   "brier_gain": -0.271,
+   "brier_gain_z": -2.31
+  },
+  {
+   "signal": "pp1",
+   "market": "goals",
+   "n_on": 39995,
+   "n_off": 68179,
+   "hit_on": 0.2443,
+   "hit_off": 0.1049,
+   "exp_on": 0.2426,
+   "resid_lift_pts": 0.35,
+   "resid_z": 1.41,
+   "by_season": {
+    "2024": 0.3,
+    "2025": 0.2,
+    "2026": 0.7
+   },
+   "same_way": true,
+   "brier_gain": 0.332,
+   "brier_gain_z": 2.77
+  },
+  {
+   "signal": "pp1",
+   "market": "ppp",
+   "n_on": 39995,
+   "n_off": 68179,
+   "hit_on": 0.2073,
+   "hit_off": 0.0264,
+   "exp_on": 0.2005,
+   "resid_lift_pts": 2.09,
+   "resid_z": 9.89,
+   "by_season": {
+    "2024": 1.7,
+    "2025": 2.4,
+    "2026": 2.2
+   },
+   "same_way": true,
+   "brier_gain": 0.161,
+   "brier_gain_z": 1.44
+  },
+  {
+   "signal": "pp_chance",
+   "market": "ppp",
+   "n_on": 13667,
+   "n_off": 94507,
+   "hit_on": 0.2131,
+   "hit_off": 0.0759,
+   "exp_on": 0.1998,
+   "resid_lift_pts": 2.26,
+   "resid_z": 6.27,
+   "by_season": {
+    "2024": 1.5,
+    "2025": 3.2,
+    "2026": 1.9
+   },
+   "same_way": true,
+   "brier_gain": -0.165,
+   "brier_gain_z": -0.62
+  },
+  {
+   "signal": "home",
+   "market": "ppp",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.0977,
+   "hit_off": 0.0888,
+   "exp_on": 0.0996,
+   "resid_lift_pts": 0.9,
+   "resid_z": 5.11,
+   "by_season": {
+    "2024": 1.2,
+    "2025": 0.3,
+    "2026": 1.4
+   },
+   "same_way": true,
+   "brier_gain": -0.337,
+   "brier_gain_z": -3.99
+  },
+  {
+   "signal": "toi_up",
+   "market": "ppp",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.0975,
+   "hit_off": 0.0926,
+   "exp_on": 0.0922,
+   "resid_lift_pts": 1.33,
+   "resid_z": 4.91,
+   "by_season": {
+    "2024": 1.1,
+    "2025": 1.6,
+    "2026": 1.1
+   },
+   "same_way": true,
+   "brier_gain": -0.246,
+   "brier_gain_z": -1.59
+  },
+  {
+   "signal": "leaky_d",
+   "market": "ppp",
+   "n_on": 36809,
+   "n_off": 71365,
+   "hit_on": 0.0985,
+   "hit_off": 0.0906,
+   "exp_on": 0.0996,
+   "resid_lift_pts": 0.8,
+   "resid_z": 4.22,
+   "by_season": {
+    "2024": 0.9,
+    "2025": 0.4,
+    "2026": 1.5
+   },
+   "same_way": true,
+   "brier_gain": -0.489,
+   "brier_gain_z": -4.91
+  },
+  {
+   "signal": "weak_goalie",
+   "market": "ppp",
+   "n_on": 36083,
+   "n_off": 72091,
+   "hit_on": 0.0973,
+   "hit_off": 0.0912,
+   "exp_on": 0.0993,
+   "resid_lift_pts": 0.67,
+   "resid_z": 3.53,
+   "by_season": {
+    "2024": 0.6,
+    "2025": 0.1,
+    "2026": 2.0
+   },
+   "same_way": true,
+   "brier_gain": -0.432,
+   "brier_gain_z": -4.02
+  },
+  {
+   "signal": "shots_d",
+   "market": "ppp",
+   "n_on": 36954,
+   "n_off": 71220,
+   "hit_on": 0.098,
+   "hit_off": 0.0908,
+   "exp_on": 0.1004,
+   "resid_lift_pts": 0.62,
+   "resid_z": 3.27,
+   "by_season": {
+    "2024": 1.4,
+    "2025": -0.5,
+    "2026": 1.3
+   },
+   "same_way": false,
+   "brier_gain": -0.435,
+   "brier_gain_z": -4.14
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "ppp",
+   "n_on": 11320,
+   "n_off": 96854,
+   "hit_on": 0.0993,
+   "hit_off": 0.0925,
+   "exp_on": 0.0988,
+   "resid_lift_pts": 0.77,
+   "resid_z": 2.59,
+   "by_season": {
+    "2024": 0.6,
+    "2025": 0.9,
+    "2026": 0.9
+   },
+   "same_way": true,
+   "brier_gain": -0.599,
+   "brier_gain_z": -3.52
+  },
+  {
+   "signal": "own_b2b",
+   "market": "ppp",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.0877,
+   "hit_off": 0.0942,
+   "exp_on": 0.099,
+   "resid_lift_pts": -0.57,
+   "resid_z": -2.39,
+   "by_season": {
+    "2024": -0.3,
+    "2025": -0.6,
+    "2026": -1.2
+   },
+   "same_way": true,
+   "brier_gain": -0.346,
+   "brier_gain_z": -2.36
+  },
+  {
+   "signal": "mate_out",
+   "market": "ppp",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.0881,
+   "hit_off": 0.0947,
+   "exp_on": 0.0914,
+   "resid_lift_pts": 0.39,
+   "resid_z": 1.85,
+   "by_season": {
+    "2024": 0.9,
+    "2025": 0.2,
+    "2026": -0.1
+   },
+   "same_way": false,
+   "brier_gain": -0.214,
+   "brier_gain_z": -1.82
+  },
+  {
+   "signal": "high_xgf",
+   "market": "ppp",
+   "n_on": 40615,
+   "n_off": 67559,
+   "hit_on": 0.1,
+   "hit_off": 0.0892,
+   "exp_on": 0.1047,
+   "resid_lift_pts": 0.28,
+   "resid_z": 1.52,
+   "by_season": {
+    "2024": 0.7,
+    "2025": -0.6,
+    "2026": 1.2
+   },
+   "same_way": false,
+   "brier_gain": -0.289,
+   "brier_gain_z": -3.0
+  },
+  {
+   "signal": "backup_goalie",
+   "market": "ppp",
+   "n_on": 33138,
+   "n_off": 75036,
+   "hit_on": 0.0926,
+   "hit_off": 0.0935,
+   "exp_on": 0.0986,
+   "resid_lift_pts": 0.06,
+   "resid_z": 0.3,
+   "by_season": {
+    "2024": 0.2,
+    "2025": -0.1,
+    "2026": 0.2
+   },
+   "same_way": false,
+   "brier_gain": -0.46,
+   "brier_gain_z": -4.23
+  },
+  {
+   "signal": "leaky_d",
+   "market": "pts",
+   "n_on": 36809,
+   "n_off": 71365,
+   "hit_on": 0.3517,
+   "hit_off": 0.3212,
+   "exp_on": 0.331,
+   "resid_lift_pts": 3.13,
+   "resid_z": 10.29,
+   "by_season": {
+    "2024": 3.6,
+    "2025": 2.5,
+    "2026": 3.6
+   },
+   "same_way": true,
+   "brier_gain": -0.553,
+   "brier_gain_z": -2.72
+  },
+  {
+   "signal": "shots_d",
+   "market": "pts",
+   "n_on": 36954,
+   "n_off": 71220,
+   "hit_on": 0.3515,
+   "hit_off": 0.3212,
+   "exp_on": 0.331,
+   "resid_lift_pts": 3.12,
+   "resid_z": 10.26,
+   "by_season": {
+    "2024": 4.1,
+    "2025": 1.6,
+    "2026": 4.4
+   },
+   "same_way": true,
+   "brier_gain": -0.483,
+   "brier_gain_z": -2.31
+  },
+  {
+   "signal": "toi_up",
+   "market": "pts",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.3407,
+   "hit_off": 0.3302,
+   "exp_on": 0.3142,
+   "resid_lift_pts": 3.03,
+   "resid_z": 6.98,
+   "by_season": {
+    "2024": 2.3,
+    "2025": 3.7,
+    "2026": 3.2
+   },
+   "same_way": true,
+   "brier_gain": -0.88,
+   "brier_gain_z": -3.01
+  },
+  {
+   "signal": "home",
+   "market": "pts",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.341,
+   "hit_off": 0.3221,
+   "exp_on": 0.3319,
+   "resid_lift_pts": 1.81,
+   "resid_z": 6.34,
+   "by_season": {
+    "2024": 2.7,
+    "2025": 1.2,
+    "2026": 1.2
+   },
+   "same_way": true,
+   "brier_gain": -0.212,
+   "brier_gain_z": -1.33
+  },
+  {
+   "signal": "own_b2b",
+   "market": "pts",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.3117,
+   "hit_off": 0.3351,
+   "exp_on": 0.331,
+   "resid_lift_pts": -2.28,
+   "resid_z": -5.82,
+   "by_season": {
+    "2024": -2.4,
+    "2025": -1.6,
+    "2026": -3.7
+   },
+   "same_way": true,
+   "brier_gain": -0.615,
+   "brier_gain_z": -2.14
+  },
+  {
+   "signal": "weak_goalie",
+   "market": "pts",
+   "n_on": 36083,
+   "n_off": 72091,
+   "hit_on": 0.3417,
+   "hit_off": 0.3264,
+   "exp_on": 0.3315,
+   "resid_lift_pts": 1.53,
+   "resid_z": 5.02,
+   "by_season": {
+    "2024": 2.6,
+    "2025": 0.4,
+    "2026": 1.6
+   },
+   "same_way": true,
+   "brier_gain": -0.893,
+   "brier_gain_z": -4.46
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "pts",
+   "n_on": 11320,
+   "n_off": 96854,
+   "hit_on": 0.3513,
+   "hit_off": 0.3292,
+   "exp_on": 0.3302,
+   "resid_lift_pts": 2.36,
+   "resid_z": 4.99,
+   "by_season": {
+    "2024": 2.7,
+    "2025": 2.1,
+    "2026": 2.2
+   },
+   "same_way": true,
+   "brier_gain": -1.046,
+   "brier_gain_z": -3.13
+  },
+  {
+   "signal": "mate_out",
+   "market": "pts",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.3292,
+   "hit_off": 0.3322,
+   "exp_on": 0.3172,
+   "resid_lift_pts": 1.53,
+   "resid_z": 4.38,
+   "by_season": {
+    "2024": 1.4,
+    "2025": 1.5,
+    "2026": 1.8
+   },
+   "same_way": true,
+   "brier_gain": -0.848,
+   "brier_gain_z": -3.55
+  },
+  {
+   "signal": "backup_goalie",
+   "market": "pts",
+   "n_on": 33138,
+   "n_off": 75036,
+   "hit_on": 0.3389,
+   "hit_off": 0.3283,
+   "exp_on": 0.3314,
+   "resid_lift_pts": 1.08,
+   "resid_z": 3.48,
+   "by_season": {
+    "2024": 1.5,
+    "2025": 0.8,
+    "2026": 0.8
+   },
+   "same_way": true,
+   "brier_gain": -0.808,
+   "brier_gain_z": -3.93
+  },
+  {
+   "signal": "pp_chance",
+   "market": "pts",
+   "n_on": 13667,
+   "n_off": 94507,
+   "hit_on": 0.454,
+   "hit_off": 0.3138,
+   "exp_on": 0.4417,
+   "resid_lift_pts": 1.41,
+   "resid_z": 3.13,
+   "by_season": {
+    "2024": 1.9,
+    "2025": 1.6,
+    "2026": -0.0
+   },
+   "same_way": false,
+   "brier_gain": -0.915,
+   "brier_gain_z": -2.61
+  },
+  {
+   "signal": "pp1",
+   "market": "pts",
+   "n_on": 39995,
+   "n_off": 68179,
+   "hit_on": 0.4464,
+   "hit_off": 0.2642,
+   "exp_on": 0.4406,
+   "resid_lift_pts": 0.92,
+   "resid_z": 3.05,
+   "by_season": {
+    "2024": 0.8,
+    "2025": 1.0,
+    "2026": 1.1
+   },
+   "same_way": true,
+   "brier_gain": 0.207,
+   "brier_gain_z": 1.28
+  },
+  {
+   "signal": "high_xgf",
+   "market": "pts",
+   "n_on": 40615,
+   "n_off": 67559,
+   "hit_on": 0.3431,
+   "hit_off": 0.3246,
+   "exp_on": 0.3386,
+   "resid_lift_pts": 0.72,
+   "resid_z": 2.44,
+   "by_season": {
+    "2024": 1.2,
+    "2025": 0.0,
+    "2026": 1.3
+   },
+   "same_way": false,
+   "brier_gain": -0.515,
+   "brier_gain_z": -2.92
+  },
+  {
+   "signal": "opp_shoots_sog",
+   "market": "saves",
+   "n_on": 2150,
+   "n_off": 4097,
+   "hit_on": 0.5702,
+   "hit_off": 0.4393,
+   "exp_on": 0.4834,
+   "resid_lift_pts": 13.24,
+   "resid_z": 10.03,
+   "by_season": {
+    "2024": 12.9,
+    "2025": 15.3,
+    "2026": 9.4
+   },
+   "same_way": true,
+   "brier_gain": 5.026,
+   "brier_gain_z": 3.58
+  },
+  {
+   "signal": "opp_shoots",
+   "market": "saves",
+   "n_on": 2123,
+   "n_off": 4124,
+   "hit_on": 0.569,
+   "hit_off": 0.4408,
+   "exp_on": 0.4836,
+   "resid_lift_pts": 12.94,
+   "resid_z": 9.77,
+   "by_season": {
+    "2024": 11.9,
+    "2025": 14.9,
+    "2026": 10.9
+   },
+   "same_way": true,
+   "brier_gain": 4.715,
+   "brier_gain_z": 3.5
+  },
+  {
+   "signal": "home",
+   "market": "saves",
+   "n_on": 3139,
+   "n_off": 3108,
+   "hit_on": 0.4613,
+   "hit_off": 0.5077,
+   "exp_on": 0.4848,
+   "resid_lift_pts": -4.73,
+   "resid_z": -3.75,
+   "by_season": {
+    "2024": -3.1,
+    "2025": -5.3,
+    "2026": -7.0
+   },
+   "same_way": true,
+   "brier_gain": 0.102,
+   "brier_gain_z": 0.15
+  },
+  {
+   "signal": "opp_weak_o",
+   "market": "saves",
+   "n_on": 2123,
+   "n_off": 4124,
+   "hit_on": 0.4569,
+   "hit_off": 0.4985,
+   "exp_on": 0.4869,
+   "resid_lift_pts": -4.54,
+   "resid_z": -3.41,
+   "by_season": {
+    "2024": -4.0,
+    "2025": -5.1,
+    "2026": -4.7
+   },
+   "same_way": true,
+   "brier_gain": -0.784,
+   "brier_gain_z": -0.78
+  },
+  {
+   "signal": "own_b2b",
+   "market": "saves",
+   "n_on": 927,
+   "n_off": 5320,
+   "hit_on": 0.5264,
+   "hit_off": 0.4771,
+   "exp_on": 0.4864,
+   "resid_lift_pts": 4.7,
+   "resid_z": 2.64,
+   "by_season": {
+    "2024": 2.0,
+    "2025": 4.5,
+    "2026": 12.0
+   },
+   "same_way": true,
+   "brier_gain": 0.02,
+   "brier_gain_z": 0.02
+  },
+  {
+   "signal": "own_strong_o",
+   "market": "saves",
+   "n_on": 2147,
+   "n_off": 4100,
+   "hit_on": 0.4779,
+   "hit_off": 0.4878,
+   "exp_on": 0.4988,
+   "resid_lift_pts": -3.19,
+   "resid_z": -2.39,
+   "by_season": {
+    "2024": -1.4,
+    "2025": -6.3,
+    "2026": -0.3
+   },
+   "same_way": true,
+   "brier_gain": -1.396,
+   "brier_gain_z": -1.75
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "saves",
+   "n_on": 657,
+   "n_off": 5590,
+   "hit_on": 0.4505,
+   "hit_off": 0.4884,
+   "exp_on": 0.4855,
+   "resid_lift_pts": -3.91,
+   "resid_z": -1.9,
+   "by_season": {
+    "2024": -3.9,
+    "2025": -6.3,
+    "2026": 3.5
+   },
+   "same_way": false,
+   "brier_gain": -0.877,
+   "brier_gain_z": -0.58
+  },
+  {
+   "signal": "rink_high",
+   "market": "saves",
+   "n_on": 2051,
+   "n_off": 4196,
+   "hit_on": 0.471,
+   "hit_off": 0.4909,
+   "exp_on": 0.4799,
+   "resid_lift_pts": -1.33,
+   "resid_z": -0.99,
+   "by_season": {
+    "2024": -2.4,
+    "2025": -1.7,
+    "2026": -0.5
+   },
+   "same_way": true,
+   "brier_gain": -0.476,
+   "brier_gain_z": -0.57
+  },
+  {
+   "signal": "own_leaky",
+   "market": "saves",
+   "n_on": 2132,
+   "n_off": 4115,
+   "hit_on": 0.4517,
+   "hit_off": 0.5013,
+   "exp_on": 0.444,
+   "resid_lift_pts": 1.17,
+   "resid_z": 0.88,
+   "by_season": {
+    "2024": -0.4,
+    "2025": 3.2,
+    "2026": 0.1
+   },
+   "same_way": false,
+   "brier_gain": -0.3,
+   "brier_gain_z": -0.37
+  },
+  {
+   "signal": "shots_d",
+   "market": "sog",
+   "n_on": 36954,
+   "n_off": 71220,
+   "hit_on": 0.4518,
+   "hit_off": 0.4164,
+   "exp_on": 0.4286,
+   "resid_lift_pts": 3.53,
+   "resid_z": 11.08,
+   "by_season": {
+    "2024": 3.5,
+    "2025": 3.6,
+    "2026": 3.4
+   },
+   "same_way": true,
+   "brier_gain": -0.479,
+   "brier_gain_z": -2.12
+  },
+  {
+   "signal": "attempts_d",
+   "market": "sog",
+   "n_on": 36872,
+   "n_off": 71302,
+   "hit_on": 0.4474,
+   "hit_off": 0.4187,
+   "exp_on": 0.429,
+   "resid_lift_pts": 2.79,
+   "resid_z": 8.77,
+   "by_season": {
+    "2024": 2.5,
+    "2025": 3.2,
+    "2026": 2.6
+   },
+   "same_way": true,
+   "brier_gain": -0.805,
+   "brier_gain_z": -3.57
+  },
+  {
+   "signal": "toi_up",
+   "market": "sog",
+   "n_on": 13562,
+   "n_off": 94612,
+   "hit_on": 0.4485,
+   "hit_off": 0.4256,
+   "exp_on": 0.4135,
+   "resid_lift_pts": 3.99,
+   "resid_z": 8.75,
+   "by_season": {
+    "2024": 4.2,
+    "2025": 4.2,
+    "2026": 2.9
+   },
+   "same_way": true,
+   "brier_gain": -0.286,
+   "brier_gain_z": -0.81
+  },
+  {
+   "signal": "home",
+   "market": "sog",
+   "n_on": 53980,
+   "n_off": 54194,
+   "hit_on": 0.4373,
+   "hit_off": 0.4197,
+   "exp_on": 0.4284,
+   "resid_lift_pts": 1.78,
+   "resid_z": 5.92,
+   "by_season": {
+    "2024": 2.0,
+    "2025": 1.4,
+    "2026": 2.1
+   },
+   "same_way": true,
+   "brier_gain": -0.595,
+   "brier_gain_z": -3.44
+  },
+  {
+   "signal": "opp_b2b",
+   "market": "sog",
+   "n_on": 11320,
+   "n_off": 96854,
+   "hit_on": 0.4549,
+   "hit_off": 0.4254,
+   "exp_on": 0.4293,
+   "resid_lift_pts": 2.86,
+   "resid_z": 5.8,
+   "by_season": {
+    "2024": 2.6,
+    "2025": 3.1,
+    "2026": 3.1
+   },
+   "same_way": true,
+   "brier_gain": -0.527,
+   "brier_gain_z": -1.43
+  },
+  {
+   "signal": "mate_out",
+   "market": "sog",
+   "n_on": 23184,
+   "n_off": 84990,
+   "hit_on": 0.4401,
+   "hit_off": 0.4253,
+   "exp_on": 0.427,
+   "resid_lift_pts": 1.67,
+   "resid_z": 4.54,
+   "by_season": {
+    "2024": 1.9,
+    "2025": 1.3,
+    "2026": 2.1
+   },
+   "same_way": true,
+   "brier_gain": -0.963,
+   "brier_gain_z": -3.46
+  },
+  {
+   "signal": "high_xgf",
+   "market": "sog",
+   "n_on": 40615,
+   "n_off": 67559,
+   "hit_on": 0.4359,
+   "hit_off": 0.424,
+   "exp_on": 0.429,
+   "resid_lift_pts": 1.11,
+   "resid_z": 3.56,
+   "by_season": {
+    "2024": 0.6,
+    "2025": 1.5,
+    "2026": 1.3
+   },
+   "same_way": true,
+   "brier_gain": -0.536,
+   "brier_gain_z": -2.79
+  },
+  {
+   "signal": "own_b2b",
+   "market": "sog",
+   "n_on": 16608,
+   "n_off": 91566,
+   "hit_on": 0.4158,
+   "hit_off": 0.4308,
+   "exp_on": 0.4273,
+   "resid_lift_pts": -1.36,
+   "resid_z": -3.27,
+   "by_season": {
+    "2024": -2.1,
+    "2025": -1.3,
+    "2026": 0.3
+   },
+   "same_way": false,
+   "brier_gain": -1.263,
+   "brier_gain_z": -4.06
+  },
+  {
+   "signal": "rink_high",
+   "market": "sog",
+   "n_on": 35593,
+   "n_off": 72581,
+   "hit_on": 0.4315,
+   "hit_off": 0.427,
+   "exp_on": 0.4247,
+   "resid_lift_pts": 1.01,
+   "resid_z": 3.17,
+   "by_season": {
+    "2024": 0.5,
+    "2025": 1.3,
+    "2026": 0.9
+   },
+   "same_way": true,
+   "brier_gain": -1.234,
+   "brier_gain_z": -5.92
+  },
+  {
+   "signal": "pp1",
+   "market": "sog",
+   "n_on": 39995,
+   "n_off": 68179,
+   "hit_on": 0.4327,
+   "hit_off": 0.426,
+   "exp_on": 0.4289,
+   "resid_lift_pts": 0.6,
+   "resid_z": 1.93,
+   "by_season": {
+    "2024": -0.1,
+    "2025": 0.9,
+    "2026": 1.4
+   },
+   "same_way": false,
+   "brier_gain": 0.057,
+   "brier_gain_z": 0.35
+  },
+  {
+   "signal": "weak_goalie",
+   "market": "sog",
+   "n_on": 36083,
+   "n_off": 72091,
+   "hit_on": 0.4319,
+   "hit_off": 0.4268,
+   "exp_on": 0.4289,
+   "resid_lift_pts": 0.45,
+   "resid_z": 1.41,
+   "by_season": {
+    "2024": 1.0,
+    "2025": 0.3,
+    "2026": -0.5
+   },
+   "same_way": false,
+   "brier_gain": -1.093,
+   "brier_gain_z": -4.98
+  }
+ ],
+ "n_games": 172575
+}

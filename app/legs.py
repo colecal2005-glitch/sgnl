@@ -21,7 +21,8 @@ ALL_MARKETS = ["pts", "reb", "ast", "3pm", "pra", "stl", "blk", "dd2", "td3"]
 MARKET_LABEL = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "3pm": "3PT made", "pra": "Pts+Reb+Ast",
                 "stl": "Steals", "blk": "Blocks", "dd2": "Double-double", "td3": "Triple-double",
                 "pass_yds": "Passing yards", "pass_td": "Passing TDs", "rush_yds": "Rushing yards",
-                "rec_yds": "Receiving yards", "rec": "Receptions", "rr_yds": "Rush+Rec yards", "td": "Anytime TD"}
+                "rec_yds": "Receiving yards", "rec": "Receptions", "rr_yds": "Rush+Rec yards", "td": "Anytime TD",
+                "goals": "Goals", "sog": "Shots on goal", "ppp": "Power-play points", "saves": "Saves"}
 
 
 def market_supported(res, market: str) -> bool:

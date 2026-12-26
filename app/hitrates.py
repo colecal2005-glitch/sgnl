@@ -10,7 +10,9 @@ STAT_COL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pra
             "stl": "stl", "blk": "blk", "dd2": "dd2", "td3": "td3",   # dd2/td3: 1 if he got one, else 0
             # NFL (app/nfl): its game_logs carry one column per bet type
             "pass_yds": "pass_yds", "pass_td": "pass_td", "rush_yds": "rush_yds", "rec_yds": "rec_yds",
-            "rec": "rec", "rr_yds": "rr_yds", "td": "td"}
+            "rec": "rec", "rr_yds": "rr_yds", "td": "td",
+            # NHL (app/nhl): pts / ast / blk reuse the NBA keys (points, assists, blocked shots)
+            "goals": "goals", "sog": "sog", "ppp": "ppp", "saves": "saves"}
 WINDOWS = (5, 10, 20)
 # Yes/No bets stored as Over 0.5 (the stat is 1 when it happened).
 YES_NO = {"dd2", "td3"}

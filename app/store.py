@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from app import sport
-from app.config import DB_PATH, NFL_DB_PATH
+from app.config import DB_PATH, NFL_DB_PATH, NHL_DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS refresh_log (
@@ -94,6 +94,16 @@ NFL_SCHEMA = SCHEMA.replace("""CREATE TABLE IF NOT EXISTS game_logs (
 );""", 1)
 NFL_TABLES = {"game_logs", "players", "nfl_situation", "nfl_defense", "nfl_mates_out"}
 
+# NHL: the NBA's daily tables; game_logs and the NHL context tables are written whole by app/nhl/data.py.
+NHL_SCHEMA = SCHEMA.replace("""CREATE TABLE IF NOT EXISTS game_logs (
+    player_id INTEGER, game_id TEXT, game_date TEXT,
+    team_id INTEGER, team_abbr TEXT, opp_abbr TEXT, home INTEGER,
+    min REAL, pts REAL, reb REAL, ast REAL, fg3m REAL, fg3a REAL,
+    fga REAL, fta REAL, stl REAL, blk REAL, tov REAL,
+    PRIMARY KEY (player_id, game_id)
+);""", "").replace("CREATE INDEX IF NOT EXISTS ix_logs_player_date ON game_logs(player_id, game_date);", "")
+NHL_TABLES = {"game_logs", "players", "nhl_team_today", "nhl_goalies", "nhl_mates_out", "nhl_hist"}
+
 # Raw nba_api result sets, stored with pandas.to_sql(if_exists="replace").
 STAT_TABLES = {
     "synergy",              # all 8 SynergyPlayTypes calls concatenated; cols PLAY_TYPE, TYPE_GROUPING, LEVEL ('P'|'T')
@@ -116,8 +126,8 @@ def now_iso() -> str:
 
 
 def db_path():
-    """Each sport keeps its own file: NBA data/cache.db, NFL data/nfl.db."""
-    return NFL_DB_PATH if sport.is_nfl() else DB_PATH
+    """Each sport keeps its own file: NBA data/cache.db, NFL data/nfl.db, NHL data/nhl.db."""
+    return NFL_DB_PATH if sport.is_nfl() else NHL_DB_PATH if sport.is_nhl() else DB_PATH
 
 
 def connect() -> sqlite3.Connection:
@@ -144,7 +154,7 @@ MIGRATIONS = [("props", "is_alt", "INTEGER DEFAULT 0"),
 
 def init_db() -> None:
     with db() as con:
-        con.executescript(NFL_SCHEMA if sport.is_nfl() else SCHEMA)
+        con.executescript(NFL_SCHEMA if sport.is_nfl() else NHL_SCHEMA if sport.is_nhl() else SCHEMA)
         for table, col, decl in MIGRATIONS:
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
             if cols and col not in cols:          # (a table made later gets the column from its own schema)
@@ -165,7 +175,7 @@ def replace_rows(table: str, rows: list[dict], where: str | None = None, params:
 
 
 def write_df(name: str, df: pd.DataFrame) -> None:
-    allowed = NFL_TABLES if sport.is_nfl() else STAT_TABLES | {"game_logs"}
+    allowed = NFL_TABLES if sport.is_nfl() else NHL_TABLES if sport.is_nhl() else STAT_TABLES | {"game_logs"}
     assert name in allowed or name.removeprefix("prev_") in allowed, name
     with db() as con:
         df.to_sql(name, con, if_exists="replace", index=False)

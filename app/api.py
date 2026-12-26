@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import sport, store
-from app.config import NFL_DB_PATH, ROOT
+from app.config import NFL_DB_PATH, NHL_DB_PATH, ROOT
 from app.mismatches import Context, context, markets, order, registry
 
 log = logging.getLogger("parlay")
@@ -20,6 +20,7 @@ app = FastAPI(title="NBA Parlay Builder")
 WEB = ROOT / "web"
 SOURCES = ("nba", "injuries", "lineups", "odds")
 NFL_SOURCES = ("nfl", "injuries", "weather", "odds")
+NHL_SOURCES = ("nhl", "injuries", "odds")
 
 
 class SportMiddleware:
@@ -49,8 +50,8 @@ app.add_middleware(SportMiddleware)
 
 
 def _sports_on() -> list[str]:
-    """Background jobs run for the NBA always, and for the NFL once its data has been built."""
-    return ["nba"] + (["nfl"] if NFL_DB_PATH.exists() else [])
+    """Background jobs run for the NBA always, and for the NFL / NHL once their data has been built."""
+    return ["nba"] + (["nfl"] if NFL_DB_PATH.exists() else []) + (["nhl"] if NHL_DB_PATH.exists() else [])
 
 
 @app.on_event("startup")
@@ -131,7 +132,7 @@ async def _any_error(_req, exc: Exception):
 def _freshness(date: str | None = None) -> dict:
     st = store.refresh_status()
     out = {s: st.get(s, {"source": s, "last_ok": None, "status": "never", "message": "not pulled yet"})
-           for s in (NFL_SOURCES if sport.is_nfl() else SOURCES)}
+           for s in (NFL_SOURCES if sport.is_nfl() else NHL_SOURCES if sport.is_nhl() else SOURCES)}
     if date and f"odds@{date}" in st:           # DK lines are per date: show the chosen slate's pull
         out["odds"] = {**st[f"odds@{date}"], "source": "odds"}
     return out
@@ -159,6 +160,15 @@ def dates() -> dict:
         later = [r["game_date"] for r in store.query(
             "SELECT DISTINCT game_date FROM games WHERE game_date>? ORDER BY game_date LIMIT 1", (today,))]
         days, labels = [today, *later], ["This week", "Next week"]
+    elif sport.is_nhl():
+        # hockey has off nights (the holiday break, the All-Star week): the second slate is the next night with games
+        nxt = [r["game_date"] for r in store.query(
+            "SELECT DISTINCT game_date FROM games WHERE game_date>? ORDER BY game_date LIMIT 1", (today,))]
+        tomorrow = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+        d2 = nxt[0] if nxt else tomorrow
+        days = [today, d2]
+        labels = ["Today", "Tomorrow" if d2 == tomorrow else dt.date.fromisoformat(d2).strftime("%a %b ") +
+                  str(dt.date.fromisoformat(d2).day)]
     else:
         days, labels = [today, (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()], ["Today", "Tomorrow"]
     out = []
@@ -182,7 +192,7 @@ def sport_info() -> dict:
     out = {"sport": sport.get(), "markets": markets(), "recent_n": t.recent_n, "recent_label": t.recent_label,
            "baseline_games": t.baseline_games, "min_role": t.min_role,
            "role_unit": "snap %" if nfl else "min", "slate_word": "week" if nfl else "night",
-           "sources": list(NFL_SOURCES if nfl else SOURCES)}
+           "sources": list(NFL_SOURCES if nfl else NHL_SOURCES if sport.is_nhl() else SOURCES)}
     if nfl:
         from app.data import lines
         out["lines_setting"] = lines.source_setting()

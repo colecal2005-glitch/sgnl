@@ -124,7 +124,8 @@ STAT_SQL = {"pts": "pts", "reb": "reb", "ast": "ast", "3pm": "fg3m", "pra": "pts
             "stl": "stl", "blk": "blk",
             "dd2": "(((pts>=10)+(reb>=10)+(ast>=10)+(stl>=10)+(blk>=10))>=2)",
             "td3": "(((pts>=10)+(reb>=10)+(ast>=10)+(stl>=10)+(blk>=10))>=3)",
-            **{m: m for m in ("pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td")}}
+            **{m: m for m in ("pass_yds", "pass_td", "rush_yds", "rec_yds", "rec", "rr_yds", "td")},
+            **{m: m for m in ("goals", "sog", "ppp", "saves")}}
 
 
 def today() -> str:
@@ -137,6 +138,9 @@ def pull_box_scores() -> None:
     if sport.is_nfl():
         from app.nfl.data import refresh_stats_for_grading
         refresh_stats_for_grading()
+    elif sport.is_nhl():
+        from app.nhl.data import refresh_stats_for_grading as nhl_grading
+        nhl_grading()
     else:
         from app.data import nba
         nba._pull_game_logs()
