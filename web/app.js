@@ -783,7 +783,7 @@
         function (err) { fr.msg = { kind: "bad", text: err.message }; })
       .then(function () { delete fr.busy[k]; if (state.step === 3) renderStep(); });
   }
-  // his leg in the shape the parlay builder uses, at the price and chance he locked in
+  // a position leg (his or yours) in the shape the parlay builder uses, at the price and chance locked in
   function friendSlipLeg(l) {
     var est = !!l.estimated;
     return { player_id: l.player_id, player_name: l.player_name, market: l.market, line: l.line, side: l.side || "over",
@@ -987,15 +987,23 @@
     }
     return { win: win, zero: zero, avg: ev - budget, max: max - budget };
   }
+  function planShut() { try { return localStorage.getItem("plan-shut") === "1"; } catch (e) { return false; } }
   function betPlanner() {
     var pool = planPool();
     if (pool.length < 2) return null;
     if (!plan.pick) plan.pick = pool.slice(0, Math.min(6, pool.length)).map(function (e) { return e.id; });
     var chosen = pool.filter(function (e) { return plan.pick.indexOf(e.id) >= 0; }).slice(0, 12);
     var budget = Math.max(1, Number(plan.budget) || 60);
-    var box = h("section", { class: "planner", "aria-label": "Bet planner" },
+    var shut = planShut();
+    var toggle = h("button", { type: "button", class: "pl-toggle", "aria-expanded": String(!shut), "aria-controls": "pl-body",
+      title: shut ? "Show the bet planner" : "Hide the bet planner",
+      onclick: function () { try { localStorage.setItem("plan-shut", shut ? "0" : "1"); } catch (e) { /* private mode */ } renderStep(); } },
+      h("span", { class: "pl-chev", "aria-hidden": "true" }, shut ? "▸" : "▾"), h("h3", { class: "section-title" }, "Bet planner"),
+      shut ? h("span", { class: "muted small" }, " " + chosen.length + " picked · $" + budget) : null);
+    if (shut) return h("section", { class: "planner shut", "aria-label": "Bet planner" }, h("div", { class: "pl-head" }, toggle));
+    var box = h("section", { class: "planner", id: "pl-body", "aria-label": "Bet planner" },
       h("div", { class: "pl-head" },
-        h("div", null, h("h3", { class: "section-title" }, "Bet planner"),
+        h("div", null, toggle,
           h("p", { class: "muted small" }, "Pick today's positions and a budget; see how each way of betting them plays out. Your ranked positions come first.")),
         h("label", { class: "pl-budget" }, h("span", null, "Budget $"),
           h("input", { type: "number", min: "1", step: "1", value: String(budget), "aria-label": "Budget in dollars",
@@ -2450,6 +2458,8 @@
           e.result === "hit" ? h("span", { class: "pos" }, "+" + (dec(e.american_odds) - 1).toFixed(2) + "u")
             : e.result === "miss" ? h("span", { class: "neg" }, "−1.00u") : null,
           h("span", { class: "spacer" }),
+          e.kind === "parlay" && e.result == null && e.slate_date === todayISO() ? h("button", { type: "button", class: "link-btn", title: "Put all these legs in the parlay you're building",
+            onclick: function (ev) { ev.stopPropagation(); addLegsToSlip(e.legs.filter(function (l) { return l.result == null; }).map(friendSlipLeg)); } }, "Copy into a parlay") : null,
           e.kind === "parlay" && e.result == null && !NFL ? h("button", { type: "button", class: "kx-btn kx-btn-parlay", title: "Get Kalshi quotes on this parlay and buy it",
             onclick: function (ev) { ev.stopPropagation(); openKalshiParlay(e); } }, "Kalshi parlay") : null,
           !e.locked && e.result == null ? h("button", { type: "button", class: "link-btn danger", disabled: !!board.busy["rm" + e.id],
@@ -2464,6 +2474,8 @@
               h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " See analysis ›")),
             l.market && l.result == null ? h("button", { type: "button", class: "kx-btn", title: "Kalshi order book and order ticket",
               onclick: function (ev) { ev.stopPropagation(); openKalshi(e, l); } }, "Kalshi") : null,
+            l.market && l.result == null && e.slate_date === todayISO() ? h("button", { type: "button", class: "link-btn bd-slip", title: "Add this leg to the parlay you're building",
+              onclick: function (ev) { ev.stopPropagation(); addToSlip(friendSlipLeg(l)); } }, "+ Parlay") : null,
             liveCell(e, l),
             holdFor(e, l, i) ? holdingStrip(holdFor(e, l, i)) : null);
         })),
@@ -3479,16 +3491,16 @@
     var i = findInSlip(sl, leg);
     if (i >= 0) sl.legs[i] = slimLeg(leg); else sl.legs.push(slimLeg(leg));
   }
-  function addToSlip(leg, slipId) {
-    var sl = slipById(slipId) || createSlip();
+  function addToSlip(leg, slipId) {   // no slipId: the parlay you have open; null: a new one
+    var sl = slipById(slipId === undefined ? state.activeSlip : slipId) || createSlip();
     putLeg(sl, leg);
     state.activeSlip = sl.id;
     saveSlips();
     flashSlip();
     render();
   }
-  function addLegsToSlip(legs, slipId) {
-    var sl = slipById(slipId) || createSlip();
+  function addLegsToSlip(legs, slipId) {   // no slipId: the parlay you have open; null: a new one
+    var sl = slipById(slipId === undefined ? state.activeSlip : slipId) || createSlip();
     (legs || []).forEach(function (l) { putLeg(sl, l); });
     state.activeSlip = sl.id;
     saveSlips();
