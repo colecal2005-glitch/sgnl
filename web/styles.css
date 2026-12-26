@@ -1333,3 +1333,14 @@ html:not(#_):not(#__) .pl-table td:first-child { min-width: 150px; }
 .kx-dollar-in { display: inline-flex; align-items: center; gap: 4px; font-size: 18px; font-weight: 700; color: var(--ink); }
 .kx-dollar-in input { width: 96px; font: inherit; font-size: 18px; padding: 4px 8px; border: 1px solid var(--rule); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); }
 .kp-count-v { font-size: 14px; padding: 0 6px; }
+.pnl-port { display: grid; grid-template-columns: 1fr auto 1fr 1.3fr; gap: 14px; margin-top: 16px; align-items: end; }
+.pnl-port .pnl-num.big b { font-size: 52px; }
+.pnl-arrow { font-size: 26px; color: var(--muted); padding-bottom: 4px; }
+.pnl-main.pnl-wager { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.pnl-wager .pnl-num span { font-size: 10px; }
+.pnl-wager .pnl-num b { font-size: 22px; }
+.pnl-wager .pnl-num.big b { font-size: 24px; }
+.pnl-wager .pnl-num.big em { font-size: 12px; }
+@media (max-width: 640px) { .pnl-port { grid-template-columns: 1fr auto 1fr; } .pnl-port .pnl-num.big { grid-column: 1 / -1; text-align: left; } }
+.fr-open { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.fr-open:hover > b, .fr-open:focus-visible > b { text-decoration: underline; text-underline-offset: 3px; }

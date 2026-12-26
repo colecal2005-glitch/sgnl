@@ -812,7 +812,8 @@
         h("span", { class: "muted", title: "The market's no-vig chance when he added it" }, "market " + fmtPct(e.book_fair))),
       h("div", { class: "bd-legs" }, e.legs.map(function (l) {
         return h("div", { class: "bd-leg" },
-          h("span", null, l.player_name + " ", h("b", null, (isUnder(l) ? "U " : "O ") + l.line + " " + marketShort(l.market)),
+          h("button", { type: "button", class: "bd-open fr-open", title: "Open the analysis", onclick: function () { openPosition(e, l); } },
+            l.player_name + " ", h("b", null, (isUnder(l) ? "U " : "O ") + l.line + " " + marketShort(l.market)),
             h("span", { class: "muted small" }, " " + (l.team_abbr || "") + " v " + (l.opp_abbr || "") + " · " + fmtOdds(l.over_odds) + (l.edge_tier && l.edge_tier !== "None" ? " · " + l.edge_tier : ""))),
           h("span", { class: "fr-leg-r" }, friendLegResult(l),
             today && !l.result ? h("button", { type: "button", class: "link-btn", title: "Add this leg to a parlay you're building",
@@ -1101,11 +1102,12 @@
         h("div", { class: "pnl-seg", role: "group", "aria-label": "Period" }, P.map(function (p) {
           return h("button", { type: "button", "aria-pressed": String(pnl.period === p[0]), onclick: function () { pnl.period = p[0]; renderStep(); } }, p[1]);
         }))),
-      h("div", { class: "pnl-main" },
-        h("div", { class: "pnl-num" }, h("span", null, "Cost"), h("b", null, "$" + (w.cost + w.fees).toFixed(2))),
-        h("div", { class: "pnl-num pay" }, h("span", null, "Payout"), h("b", null, "$" + w.payout.toFixed(2))),
-        h("div", { class: "pnl-num big " + (up ? "up" : dn ? "dn" : "") }, h("span", null, "Profit"), h("b", null, pnlMoney(w.pnl)),
-          w.roi != null ? h("em", null, (w.roi > 0 ? "+" : "") + (w.roi * 100).toFixed(1) + "%") : null)),
+      pnlPortfolio(w, pnl.period),
+      h("div", { class: "pnl-main pnl-wager" },
+        h("div", { class: "pnl-num" }, h("span", null, "Wagered"), h("b", null, "$" + (w.cost + w.fees).toFixed(2))),
+        h("div", { class: "pnl-num pay" }, h("span", null, "Paid back"), h("b", null, "$" + w.payout.toFixed(2))),
+        h("div", { class: "pnl-num big " + (up ? "up" : dn ? "dn" : "") }, h("span", null, "Settled profit"), h("b", null, pnlMoney(w.pnl)),
+          w.roi != null ? h("em", null, (w.roi > 0 ? "+" : "") + (w.roi * 100).toFixed(1) + "% on wagered") : null)),
       h("div", { class: "pnl-status" }, (w.wins + w.losses) ? w.wins + "W  " + w.losses + "L  SETTLED" : "NOTHING SETTLED"),
       h("div", { class: "pnl-strip", "aria-hidden": "true" }, h("div", { class: "pnl-strip-run" },
         [0, 1, 2, 3, 4, 5].map(function () { return h("span", null, h("b", null, "SGNL"), " " + code); }))),
@@ -1122,6 +1124,20 @@
             h("span", { class: "muted" }, "$" + (x.cost + x.fees).toFixed(2) + " → $" + x.payout.toFixed(2)),
             h("b", { class: x.pnl > 0 ? "up" : "dn" }, pnlMoney(x.pnl)));
         })) : null);
+  }
+
+  // Headline: what the account was worth at the start of the period vs now (cash + open positions), and the % change
+  function pnlPortfolio(w, period) {
+    if (w.value_now == null) return null;
+    var g = w.growth, c = w.value_change || 0, cls = c > 0 ? "up" : c < 0 ? "dn" : "";
+    var then = { today: "This morning", week: "7 days ago", month: "30 days ago", all: "Put in" }[period] || "Then";
+    return h("div", { class: "pnl-port" },
+      h("div", { class: "pnl-num" }, h("span", null, then), h("b", null, "$" + w.value_start.toFixed(2))),
+      h("div", { class: "pnl-arrow", "aria-hidden": "true" }, "→"),
+      h("div", { class: "pnl-num" }, h("span", null, "Portfolio now"), h("b", null, "$" + w.value_now.toFixed(2))),
+      h("div", { class: "pnl-num big " + cls }, h("span", null, "Portfolio"),
+        h("b", null, g != null ? (g > 0 ? "+" : g < 0 ? "−" : "") + Math.abs(g * 100).toFixed(1) + "%" : "—"),
+        h("em", null, pnlMoney(c))));
   }
 
   // Portfolio line: settled profit running total, one step at every settlement, for the chosen window

@@ -374,16 +374,24 @@ def pnl(tz: str = "America/New_York") -> dict:
                       "combo": str(r.get("ticker", "")).startswith("KXMVE"), "_net": net})
     today = datetime.now(zone).date()
 
+    acct = account()                                   # cached ~15s: cash, Kalshi's value of open positions, positions
+    cash, pv = acct.get("balance") or 0.0, acct.get("portfolio_value") or 0.0
+    open_cost = sum(float(p.get("market_exposure_dollars") or 0) for p in acct.get("positions", []))
+    value_now = cash + pv                              # what the account is worth right now
+
     def window(n: int | None) -> dict:
         keep = [b for b in days.values() if n is None or (today - datetime.fromisoformat(b["date"]).date()).days < n]
         out = {k: round(sum(b[k] for b in keep), 2) for k in ("pnl", "cost", "payout", "fees")}
         out.update(wins=sum(b["wins"] for b in keep), losses=sum(b["losses"] for b in keep))
-        out["roi"] = round(out["pnl"] / out["cost"], 4) if out["cost"] else None
+        out["roi"] = round(out["pnl"] / out["cost"], 4) if out["cost"] else None      # profit on money wagered
+        # Portfolio growth: where the account stood at the start of the window vs now. Kalshi's API has no deposit
+        # history, so the start is backed out: now - profit settled since - what open positions are up or down.
+        # (All time: that's what you put in. A deposit or withdrawal inside a window shifts that window's %.)
+        change = out["pnl"] + (pv - open_cost)
+        start = value_now - change
+        out.update(value_start=round(start, 2), value_now=round(value_now, 2), value_change=round(change, 2),
+                   growth=round(change / start, 4) if start > 0.5 else None)
         return out
-
-    acct = account()                                   # cached ~15s: cash, Kalshi's value of open positions, positions
-    cash, pv = acct.get("balance") or 0.0, acct.get("portfolio_value") or 0.0
-    open_cost = sum(float(p.get("market_exposure_dollars") or 0) for p in acct.get("positions", []))
     series = []
     for i in range(29, -1, -1):
         d = (today - timedelta(days=i)).isoformat()
@@ -394,7 +402,7 @@ def pnl(tz: str = "America/New_York") -> dict:
         run += x.pop("_net")
         curve.append({"time": x["time"], "date": x["date"], "pnl": x["pnl"], "cum": round(run, 2), "combo": x["combo"],
                       "cost": round(x["cost"] + x["fees"], 2), "payout": x["payout"]})
-    out = {"env": env(), "cash": round(cash, 2), "open_value": round(pv, 2), "open_cost": round(open_cost, 2),
+    out = {"env": env(), "cash": round(cash, 2), "value_now": round(value_now, 2), "open_value": round(pv, 2), "open_cost": round(open_cost, 2),
            "open_pnl": round(pv - open_cost, 2), "open_count": len(acct.get("positions", [])),
            "today": window(1), "week": window(7), "month": window(30), "all": window(None),
            "series": series, "curve": curve, "recent": items[:12], "best": max(items, key=lambda x: x["pnl"]) if items else None}
