@@ -39,8 +39,14 @@ def refresh_all(force: bool = False, date: str | None = None) -> dict[str, dict]
     day = dt.date.fromisoformat(date) if date else today
     steps = [("nba", lambda: nba.refresh_nba(force=force)),
              ("nba_prev", lambda: nba.refresh_prev_season())]
-    if day != today:
-        steps.append(("games", lambda: nba.refresh_games(day)))
+    def games_step():
+        # Today's schedule is pulled inside the stats step, which is skipped for 24h after it runs: an app
+        # last refreshed yesterday would have no games tonight (and so no lines). Pull it whenever it's missing.
+        have = store.query("SELECT COUNT(*) n FROM games WHERE game_date=?", (day.isoformat(),))[0]["n"]
+        if day == today and have:
+            return {"ok": True, "message": f"{day}: {have} games"}
+        return nba.refresh_games(day)
+    steps.append(("games", games_step))
     steps += [("injuries", lambda: injuries.refresh_injuries(day)),
               ("lineups", lambda: injuries.refresh_lineups(day)),
               ("odds", lambda: lines.refresh_lines(force=force, date_et=day.isoformat()))]
