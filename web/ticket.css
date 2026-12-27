@@ -364,3 +364,107 @@ html[data-skin="ticket"][data-tone="light"]:not(#_) {
 .tone-track i { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); transition: transform .18s; }
 .tone-sw[aria-checked="true"] .tone-track i { transform: translateX(14px); }
 .tone-sw[aria-checked="true"] .tone-ico:last-child, .tone-sw[aria-checked="false"] .tone-ico:first-child { color: var(--accent); }
+
+/* ------------------------------------------------------------ Live tab as winning tickets (dark, then light) */
+html[data-skin="ticket"]:not(#_) .lv-hero {
+  color: var(--ink); border: 1px solid #1C3328; border-radius: 18px; overflow: visible;
+  background:
+    radial-gradient(520px 220px at 100% 0%, rgba(0, 221, 148, .20), transparent 70%),
+    radial-gradient(420px 200px at 0% 100%, rgba(34, 199, 232, .10), transparent 70%),
+    linear-gradient(165deg, var(--stub-a), var(--stub-b));
+  box-shadow: 0 22px 50px -26px rgba(0, 221, 148, .45);
+}
+html[data-skin="ticket"]:not(#_) .lv-hero::after { display: none; }
+html[data-skin="ticket"]:not(#_) .lv-court { color: rgba(0, 221, 148, .10); }
+html[data-skin="ticket"]:not(#_) .lv-hero-k { font-family: var(--mono); font-weight: 700; letter-spacing: .16em; color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-hero-t { font-family: var(--display); font-style: normal; font-weight: 600; font-size: 56px; letter-spacing: .04em; text-shadow: none; }
+html[data-skin="ticket"]:not(#_) .lv-hero-s { font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; color: var(--muted); opacity: 1; }
+html[data-skin="ticket"]:not(#_) .lv-big { background: transparent; backdrop-filter: none; padding: 0; }
+html[data-skin="ticket"]:not(#_) .lv-big b { font-family: var(--display); font-weight: 300; font-size: 64px; letter-spacing: -.01em; color: var(--ink); }
+html[data-skin="ticket"]:not(#_) .lv-big.pos b { color: var(--mint); text-shadow: 0 0 28px rgba(0, 221, 148, .35); }
+html[data-skin="ticket"]:not(#_) .lv-big.neg b { color: var(--dn); }
+html[data-skin="ticket"]:not(#_) .lv-big span { font-family: var(--mono); color: var(--muted); letter-spacing: .14em; }
+html[data-skin="ticket"]:not(#_) .lv-mini { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+html[data-skin="ticket"]:not(#_) .lv-mini b { color: var(--ink); }
+html[data-skin="ticket"]:not(#_) .lv-mini .pos b, html[data-skin="ticket"]:not(#_) .lv-mini b.pos { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-mini .neg b, html[data-skin="ticket"]:not(#_) .lv-mini b.neg, html[data-skin="ticket"]:not(#_) .lv-mini span.neg { color: var(--dn); }
+html[data-skin="ticket"]:not(#_) .lv-hero .muted { color: var(--muted); }
+
+/* game tiles: ticket stubs with the teams' colors as the ink */
+html[data-skin="ticket"]:not(#_) .lv-tile {
+  border-radius: 18px; border: 1px solid #1C3328; overflow: visible;
+  background: radial-gradient(360px 140px at 100% 0%, color-mix(in srgb, var(--th) 16%, transparent), transparent 70%),
+    radial-gradient(360px 140px at 0% 0%, color-mix(in srgb, var(--ta) 14%, transparent), transparent 70%),
+    linear-gradient(165deg, var(--stub-a), var(--stub-b));
+}
+html[data-skin="ticket"]:not(#_) .lv-tile::before { display: none; }
+html[data-skin="ticket"]:not(#_) .lv-tile-band { border-radius: 18px 18px 0 0; height: 4px; }
+html[data-skin="ticket"]:not(#_) .lv-tile:hover { border-color: rgba(0, 221, 148, .55); box-shadow: 0 22px 50px -24px rgba(0, 221, 148, .45); }
+html[data-skin="ticket"]:not(#_) .lv-tile.live { border-color: rgba(0, 221, 148, .45); }
+html[data-skin="ticket"]:not(#_) .lv-st { font-family: var(--mono); font-weight: 700; letter-spacing: .08em; }
+html[data-skin="ticket"]:not(#_) .lv-st.on { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-imp { font-family: var(--display); font-weight: 600; font-size: 18px; letter-spacing: .03em; padding: 1px 12px; background: var(--rule-soft); color: var(--ink-2); }
+html[data-skin="ticket"]:not(#_) .lv-imp.pos { background: var(--mint); color: #04110C; box-shadow: 0 6px 20px -6px rgba(0, 221, 148, .7); }
+html[data-skin="ticket"]:not(#_) .lv-imp.neg { background: var(--dn-bg); color: var(--dn); }
+html[data-skin="ticket"]:not(#_) .lv-tm-n b { font-family: var(--display); font-weight: 600; font-size: 22px; letter-spacing: .04em; }
+html[data-skin="ticket"]:not(#_) .lv-tm-n small { font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; }
+html[data-skin="ticket"]:not(#_) .lv-tm-s { font-family: var(--display); font-weight: 300; font-size: 40px; }
+/* tear line with notches above your players */
+html[data-skin="ticket"]:not(#_) .lv-tile .lv-ppl { position: relative; border-top: 2px dashed var(--perf); padding-top: 12px; margin-top: 4px; }
+html[data-skin="ticket"]:not(#_) .lv-tile .lv-ppl::before, html[data-skin="ticket"]:not(#_) .lv-tile .lv-ppl::after {
+  content: ""; position: absolute; top: -12px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--bg); border: 1px solid #1C3328; pointer-events: none;
+}
+html[data-skin="ticket"]:not(#_) .lv-tile .lv-ppl::before { left: -26px; clip-path: inset(0 0 0 50%); }
+html[data-skin="ticket"]:not(#_) .lv-tile .lv-ppl::after { right: -26px; clip-path: inset(0 50% 0 0); }
+html[data-skin="ticket"]:not(#_) .lv-pp { background: color-mix(in srgb, var(--ink) 6%, transparent); border: 1px solid var(--rule); }
+html[data-skin="ticket"]:not(#_) .lv-pp-t b { font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .02em; }
+html[data-skin="ticket"]:not(#_) .lv-pp-v { font-family: var(--mono); font-size: 11px; }
+html[data-skin="ticket"]:not(#_) .lv-pp-v.good { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-on.in { background: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-tile-go { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; }
+html[data-skin="ticket"]:not(#_) .lv-tile:hover .lv-tile-go { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-tk { border-radius: 999px; }
+
+/* one game */
+html[data-skin="ticket"]:not(#_) .lv-gv { border-radius: 18px; border: 1px solid #1C3328; background: linear-gradient(165deg, var(--stub-a), var(--stub-b)); }
+html[data-skin="ticket"]:not(#_) .lv-sb-t b { font-family: var(--display); font-weight: 600; font-size: 26px; letter-spacing: .05em; }
+html[data-skin="ticket"]:not(#_) .lv-sb-t small { font-family: var(--mono); }
+html[data-skin="ticket"]:not(#_) .lv-sb-s { font-family: var(--display); font-weight: 300; font-size: 64px; text-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
+html[data-skin="ticket"]:not(#_) .lv-sb .lv-st.on { color: #7DFFC9; }
+html[data-skin="ticket"]:not(#_) .lv-ppl-row { border-bottom: 2px dashed var(--perf); }
+html[data-skin="ticket"]:not(#_) .lv-tabs { gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+html[data-skin="ticket"]:not(#_) .lv-tab { border: 0; border-radius: 999px; padding: 6px 14px; margin: 0; font-weight: 600; }
+html[data-skin="ticket"]:not(#_) .lv-tab:hover { color: var(--ink); background: var(--hover); }
+html[data-skin="ticket"]:not(#_) .lv-tab.on { color: #04110C; background: linear-gradient(90deg, #00DD94, #22C7E8); }
+html[data-skin="ticket"]:not(#_) .lv-fr-c, html[data-skin="ticket"]:not(#_) .lv-fr-s { font-family: var(--mono); }
+html[data-skin="ticket"]:not(#_) .lv-chip { font-family: var(--mono); font-size: 11px; }
+html[data-skin="ticket"]:not(#_) .lv-chip-d { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-chip.mine { background: var(--mint); color: #04110C; }
+html[data-skin="ticket"]:not(#_) .lv-chip.mine b, html[data-skin="ticket"]:not(#_) .lv-chip.mine .lv-chip-d { color: #04110C; }
+html[data-skin="ticket"]:not(#_) .lv-fr.mine { background: rgba(0, 221, 148, .10); border-left-color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-fr.his { background: rgba(0, 221, 148, .04); }
+html[data-skin="ticket"]:not(#_) .lv-bx-h { font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: .04em; }
+html[data-skin="ticket"]:not(#_) .lv-bt { font-family: var(--mono); font-size: 12px; }
+html[data-skin="ticket"]:not(#_) .lv-bt th { font-family: var(--mono); }
+html[data-skin="ticket"]:not(#_) .lv-bt-n span { font-family: var(--sans); }
+html[data-skin="ticket"]:not(#_) .lv-bt tr.mine { background: rgba(0, 221, 148, .09); }
+html[data-skin="ticket"]:not(#_) .lv-bt td.hot { color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-dot-on { background: var(--mint); box-shadow: 0 0 6px rgba(0, 221, 148, .7); }
+
+/* light ticket */
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-hero,
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tile,
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-gv { border-color: var(--rule); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-hero { box-shadow: var(--shadow);
+  background: radial-gradient(520px 220px at 100% 0%, rgba(0, 221, 148, .18), transparent 70%),
+    radial-gradient(420px 200px at 0% 100%, rgba(34, 199, 232, .10), transparent 70%), linear-gradient(165deg, #FFFFFF, #F3F9F5); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-court { color: rgba(0, 150, 95, .12); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-big.pos b { text-shadow: none; }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tile .lv-ppl::before,
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tile .lv-ppl::after { border-color: var(--rule); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tile:hover { border-color: var(--mint); box-shadow: var(--shadow); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-imp.pos { background: #00DD94; }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tab.on { color: #04110C; }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-fr.mine { background: rgba(0, 150, 95, .09); }
+html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-bt tr.mine { background: rgba(0, 150, 95, .08); }
