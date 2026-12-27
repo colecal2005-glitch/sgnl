@@ -1923,6 +1923,46 @@
     }
     return box;
   }
+  // ---- watching: NBA.com won't play inside another page (it forbids framing, and League Pass is copy-protected),
+  // so a game opens in its own window docked to the right of the screen, reused game to game. You sign in to
+  // NBA.com in that window yourself, once; your browser remembers it. SGNL never sees the login.
+  var WATCH_KEY = "watch-nba";
+  function watchLinked() { try { return localStorage.getItem(WATCH_KEY) === "1"; } catch (e) { return false; } }
+  function watchUrl(g) {
+    var gl = g.live || {};
+    if (NFL || NHL || !gl.away || !gl.home || !/^\d{10}$/.test(String(g.gid))) return null;
+    return "https://www.nba.com/game/" + gl.away.toLowerCase() + "-vs-" + gl.home.toLowerCase() + "-" + g.gid;
+  }
+  function openWatch(url) {
+    var sw = window.screen.availWidth || 1600, sh = window.screen.availHeight || 900;
+    var w = Math.round(Math.min(1280, Math.max(720, sw * 0.5))), hh = Math.round(Math.min(sh, w * 9 / 16 + 140));
+    var win = window.open(url, "sgnl-watch", "popup=yes,width=" + w + ",height=" + hh + ",left=" + (sw - w) + ",top=0");
+    if (win) win.focus();
+    return win;
+  }
+  function linkWatch() {
+    openWatch("https://www.nba.com/watch/league-pass-stream");
+    try { localStorage.setItem(WATCH_KEY, "1"); } catch (e) {}
+    renderStep();
+  }
+  function unlinkWatch() { try { localStorage.removeItem(WATCH_KEY); } catch (e) {} renderStep(); }
+  function tvLine(gl) {
+    var tv = gl && gl.tv; if (!tv) return null;
+    var lp = /league pass/i, all = [].concat(tv.national || [], tv.away || [], tv.home || []);
+    function local(xs) { return (xs || []).filter(function (x) { return !lp.test(x); })[0]; }
+    var n = (tv.national || []).filter(function (x) { return !lp.test(x); }).concat([local(tv.away), local(tv.home)].filter(Boolean));
+    if (all.some(function (x) { return lp.test(x); })) n.push("League Pass");
+    n = n.filter(function (x, i) { return n.indexOf(x) === i; });
+    return n.length ? n.join(" · ") : null;
+  }
+  function watchBtn(g, big) {
+    var url = watchUrl(g); if (!url) return null;
+    var st = g.live ? g.live.status : 1;
+    return h("button", { type: "button", class: "lv-watch" + (big ? " big" : "") + (st === 2 ? " on" : ""),
+      title: watchLinked() ? "Watch on NBA.com in a window beside SGNL" : "Open the game on NBA.com in a window beside SGNL (sign in there with your League Pass / NBA TV account)",
+      onclick: function (ev) { ev.stopPropagation(); openWatch(url); lv.game = g.gid; renderStep(); } },
+      h("span", { class: "lv-watch-i", "aria-hidden": "true" }, "▶"), st === 3 ? "Replay" : "Watch");
+  }
   function lastName(n) { return (n || "").split(" ").slice(1).join(" ") || n || ""; }
 
   function livePage() {
@@ -1961,7 +2001,11 @@
         h("div", { class: "lv-mini" },
           h("span", null, "Pregame ", h("b", null, fmtU(tot.pre))),
           h("span", { class: uCls(chg) }, "Since tip ", h("b", null, fmtU(chg))),
-          h("span", null, "Settled ", h("b", { class: uCls(tot.won) }, fmtU(tot.won)), h("span", { class: "muted" }, " · " + tot.settled + " done, " + tot.open + " open"))))));
+          h("span", null, "Settled ", h("b", { class: uCls(tot.won) }, fmtU(tot.won)), h("span", { class: "muted" }, " · " + tot.settled + " done, " + tot.open + " open"))),
+        NFL || NHL ? null : watchLinked()
+          ? h("span", { class: "lv-link on" }, "▶ NBA League Pass linked", h("button", { type: "button", class: "link-btn", title: "Forget it on this computer (sign out on NBA.com itself)", onclick: unlinkWatch }, "unlink"))
+          : h("button", { type: "button", class: "lv-link", title: "Opens NBA.com in a window beside SGNL. Sign in there with your League Pass / NBA TV account; your browser remembers it. SGNL never sees your login.",
+              onclick: linkWatch }, "▶ Link NBA League Pass / NBA TV"))));
     if (L && L.error) wrap.appendChild(h("p", { class: "muted small" }, L.error));
     if (L && L.note) wrap.appendChild(h("p", { class: "muted small" }, L.note));
     if (!G.games.length) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions tonight"), "Take a position on the Signal sheet and it shows up here once the game starts.")); return wrap; }
@@ -2028,9 +2072,11 @@
         h("span", { class: "lv-tm-s" }, st >= 2 && score != null ? String(score) : ""));
     }
     var players = gamePlayers(g);
-    return h("button", { type: "button", class: "lv-tile" + (st === 2 ? " live" : st === 3 ? " final" : " pre"),
+    function go() { lv.game = g.gid; lv.gtab = lv.gtab || "pbp"; window.scrollTo({ top: 0 }); renderStep(); }
+    return h("div", { role: "button", tabindex: "0", class: "lv-tile" + (st === 2 ? " live" : st === 3 ? " final" : " pre"),
+        "aria-label": S.away + " at " + S.home + ": open play-by-play and box score",
         style: { "--ta": teamCol(gl, "away"), "--th": teamCol(gl, "home") },
-        onclick: function () { lv.game = g.gid; lv.gtab = lv.gtab || "pbp"; window.scrollTo({ top: 0 }); renderStep(); } },
+        onclick: go, onkeydown: function (ev) { if ((ev.key === "Enter" || ev.key === " ") && ev.target === ev.currentTarget) { ev.preventDefault(); go(); } } },
       h("span", { class: "lv-tile-band", "aria-hidden": "true" }),
       h("div", { class: "lv-tile-top" },
         h("span", { class: "lv-st" + (st === 2 ? " on" : "") }, st === 2 ? h("i", { class: "live-dot" }) : null, gameClock(g)),
@@ -2045,7 +2091,10 @@
           h("span", { class: "lv-pp-t" }, h("b", null, lastName(x.name)),
             x.picks.map(function (p) { var t = pickTally(p); return h("span", { class: "lv-pp-v " + t.cls }, t.txt); })));
       })),
-      h("span", { class: "lv-tile-go", "aria-hidden": "true" }, "Play-by-play & box score ›"));
+      h("div", { class: "lv-tile-foot" },
+        watchBtn(g),
+        tvLine(gl) ? h("span", { class: "lv-tv", title: "Where it's on TV" }, tvLine(gl)) : null,
+        h("span", { class: "lv-tile-go", "aria-hidden": "true" }, "Play-by-play & box score ›")));
   }
   function liveGameView(g, entries) {
     var S = gameSides(g), gl = S.gl, st = S.st, imp = gameImpact(g.gid, entries);
@@ -2060,6 +2109,8 @@
     var box = h("div", { class: "lv-gv" + (st === 2 ? " live" : ""), style: { "--ta": teamCol(gl, "away"), "--th": teamCol(gl, "home") } },
       h("div", { class: "lv-gv-nav" },
         h("button", { type: "button", class: "btn btn-sm", onclick: function () { lv.game = null; renderStep(); } }, "‹ All games"),
+        watchBtn(g, true),
+        tvLine(gl) ? h("span", { class: "lv-tv" }, "TV: " + tvLine(gl)) : null,
         h("span", { class: "spacer" }),
         h("span", { class: "lv-imp big " + uCls(imp.u), title: "What this game has done to your expected units since tip-off" },
           st === 1 ? "Not started" : fmtU(imp.u) + " from this game"),

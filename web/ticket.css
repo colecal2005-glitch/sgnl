@@ -468,3 +468,10 @@ html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-imp.pos { background: #0
 html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-tab.on { color: #04110C; }
 html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-fr.mine { background: rgba(0, 150, 95, .09); }
 html[data-skin="ticket"][data-tone="light"]:not(#_) .lv-bt tr.mine { background: rgba(0, 150, 95, .08); }
+html[data-skin="ticket"]:not(#_) .lv-watch { font-family: var(--mono); letter-spacing: .08em; }
+html[data-skin="ticket"]:not(#_) .lv-watch:hover { border-color: var(--mint); color: var(--mint); }
+html[data-skin="ticket"]:not(#_) .lv-watch.on { background: var(--mint); border-color: var(--mint); color: #04110C; box-shadow: 0 6px 20px -6px rgba(0, 221, 148, .7); }
+html[data-skin="ticket"]:not(#_) .lv-tv { font-family: var(--mono); letter-spacing: .04em; }
+html[data-skin="ticket"]:not(#_) .lv-link { border-color: var(--mint); background: transparent; color: var(--mint); font-family: var(--mono); letter-spacing: .04em; }
+html[data-skin="ticket"]:not(#_) .lv-link:hover { background: var(--accent-bg); }
+html[data-skin="ticket"]:not(#_) .lv-link.on { border-color: transparent; }

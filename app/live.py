@@ -176,7 +176,11 @@ def _espn_header(ev: dict) -> dict:
                              "logo": t["team"].get("logo"), "color": t["team"].get("color"), "alt": t["team"].get("alternateColor"),
                              "record": ((t.get("records") or [{}])[0] or {}).get("summary")}
              for t in c["competitors"]}
-    return {"espnId": ev["id"], "gameStatus": status, "gameStatusText": text, "period": period,
+    tv = {"national": [], "away": [], "home": []}
+    for b in c.get("broadcasts") or []:
+        k = b.get("market") if b.get("market") in ("away", "home") else "national"
+        tv[k] += [n for n in b.get("names") or [] if n not in tv[k]]
+    return {"espnId": ev["id"], "tv": tv, "gameStatus": status, "gameStatusText": text, "period": period,
             "gameClock": f"PT{int(_num(m)):02d}M{_num(s):05.2f}S", "homeTeam": teams.get("home", {}),
             "awayTeam": teams.get("away", {})}
 
@@ -489,6 +493,7 @@ def board_live(today: str) -> dict:
                       "away": (g.get("awayTeam") or {}).get("teamTricode"), "home": (g.get("homeTeam") or {}).get("teamTricode"),
                       "away_score": (g.get("awayTeam") or {}).get("score"), "home_score": (g.get("homeTeam") or {}).get("score"),
                       "plays": (g.get("plays") or [])[-40:],   # the Live tab shows a game's recent play-by-play
+                      "tv": g.get("tv"),
                       "teams": {side: {k: (g.get(key) or {}).get(k) for k in ("name", "logo", "color", "alt", "record")}
                                 for side, key in (("away", "awayTeam"), ("home", "homeTeam"))},
                       "box": {side: (g.get("box") or {}).get((g.get(key) or {}).get("teamTricode"), [])
