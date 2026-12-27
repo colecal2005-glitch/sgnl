@@ -8,6 +8,7 @@ box score, so the board settles without waiting for the next morning's game logs
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -170,7 +171,10 @@ def _espn_header(ev: dict) -> dict:
         text = "Half"
     else:
         text = (f"Q{period}" if period <= 4 else f"OT{period - 4}") + (" End" if "end" in detail.lower() else f" {clock}")
-    teams = {t["homeAway"]: {"teamTricode": _tri(t["team"]["abbreviation"]), "score": int(_num(t.get("score")))}
+    teams = {t["homeAway"]: {"teamTricode": _tri(t["team"]["abbreviation"]), "score": int(_num(t.get("score"))),
+                             "name": t["team"].get("shortDisplayName") or t["team"].get("name"),
+                             "logo": t["team"].get("logo"), "color": t["team"].get("color"), "alt": t["team"].get("alternateColor"),
+                             "record": ((t.get("records") or [{}])[0] or {}).get("summary")}
              for t in c["competitors"]}
     return {"espnId": ev["id"], "gameStatus": status, "gameStatusText": text, "period": period,
             "gameClock": f"PT{int(_num(m)):02d}M{_num(s):05.2f}S", "homeTeam": teams.get("home", {}),
@@ -183,7 +187,7 @@ def _espn_scoreboard(raw: dict) -> list[dict]:
 
 def _espn_box(raw: dict, head: dict) -> dict:
     out = dict(head)
-    teams = {}
+    teams, box, names = {}, {}, {}
     for t in (raw.get("boxscore") or {}).get("players", []):
         st = (t.get("statistics") or [{}])[0]
         keys = st.get("keys") or []
@@ -192,8 +196,18 @@ def _espn_box(raw: dict, head: dict) -> dict:
             vals = dict(zip(keys, a.get("stats") or []))
             dnp = bool(a.get("didNotPlay")) or not a.get("stats")
             mins = _num(vals.get("minutes"))
+            aid = str(a["athlete"].get("id") or "")
+            names[aid] = a["athlete"].get("shortName") or a["athlete"]["displayName"]
+            box.setdefault(_tri(t["team"]["abbreviation"]), []).append({
+                "id": aid, "name": a["athlete"]["displayName"], "short": names[aid], "pos": (a["athlete"].get("position") or {}).get("abbreviation"),
+                "starter": bool(a.get("starter")), "dnp": dnp, "on": bool(a.get("active")),
+                "min": int(mins), "pts": int(_num(vals.get("points"))), "reb": int(_num(vals.get("rebounds"))),
+                "ast": int(_num(vals.get("assists"))), "stl": int(_num(vals.get("steals"))), "blk": int(_num(vals.get("blocks"))),
+                "to": int(_num(vals.get("turnovers"))), "pf": int(_num(vals.get("fouls"))),
+                "fg": vals.get("fieldGoalsMade-fieldGoalsAttempted"), "tp": vals.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted"),
+                "ft": vals.get("freeThrowsMade-freeThrowsAttempted"), "pm": vals.get("plusMinus")})
             players.append({
-                "personId": -1, "espnId": str(a["athlete"].get("id") or ""), "name": a["athlete"]["displayName"],
+                "personId": -1, "espnId": aid, "name": a["athlete"]["displayName"],
                 "status": "INACTIVE" if dnp and "COACH" not in (a.get("reason") or "").upper() else "ACTIVE",
                 "played": "1" if not dnp and mins > 0 else "0", "oncourt": "1" if a.get("active") else "0",
                 "statistics": {"points": _num(vals.get("points")), "reboundsTotal": _num(vals.get("rebounds")),
@@ -204,7 +218,8 @@ def _espn_box(raw: dict, head: dict) -> dict:
         teams[_tri(t["team"]["abbreviation"])] = players
     for side in ("homeTeam", "awayTeam"):
         out[side] = {**out.get(side, {}), "players": teams.get(out.get(side, {}).get("teamTricode"), [])}
-    out["plays"] = _espn_plays(raw, out)
+    out["box"] = box
+    out["plays"] = _espn_plays(raw, out, names)
     # The summary's own header is fresher than the scoreboard's: use its clock/score when present.
     try:
         hdr = _espn_header({"id": head["espnId"], "competitions": raw["header"]["competitions"]})
@@ -217,19 +232,56 @@ def _espn_box(raw: dict, head: dict) -> dict:
     return out
 
 
-def _espn_plays(raw: dict, head: dict, keep: int = 40) -> list[dict]:
-    """The game's latest plays, oldest first: what happened, game clock, score, and who was in it (ESPN athlete ids)."""
+def play_changes(p: dict) -> list[tuple[str, str, int]]:
+    """What one ESPN play adds to the box score: (athlete id, stat, amount). Shooter gets the points (and a 3PM),
+    the second name an assist / steal / block when the text says so, a rebound goes to its rebounder."""
+    ath = [str((x.get("athlete") or {}).get("id")) for x in p.get("participants") or [] if (x.get("athlete") or {}).get("id")]
+    if not ath:
+        return []
+    txt = (p.get("text") or "").lower()
+    kind = ((p.get("type") or {}).get("text") or "").lower()
+    out = []
+    if p.get("scoringPlay") and p.get("scoreValue"):
+        out.append((ath[0], "pts", int(p["scoreValue"])))
+        if int(p["scoreValue"]) == 3:
+            out.append((ath[0], "3pm", 1))
+        if len(ath) > 1 and "assist" in txt:
+            out.append((ath[1], "ast", 1))
+    elif "rebound" in kind:
+        out.append((ath[0], "reb", 1))
+    if len(ath) > 1 and "steal" in txt:
+        out.append((ath[1], "stl", 1))
+    if len(ath) > 1 and "block" in txt:
+        out.append((ath[1], "blk", 1))
+    return out
+
+
+def _espn_plays(raw: dict, head: dict, names: dict | None = None, keep: int = 40) -> list[dict]:
+    """The game's latest plays, oldest first: what happened, game clock, score, who was in it (ESPN athlete ids), and
+    what it added to whose line, with his running total after the play (counted from the whole game's plays)."""
     away = (head.get("awayTeam") or {}).get("teamTricode") or ""
     home = (head.get("homeTeam") or {}).get("teamTricode") or ""
+    names = names or {}
+    plays = raw.get("plays") or []
+    tally: dict[tuple[str, str], int] = {}
+    chg = []
+    for p in plays:
+        row = []
+        for a, st, n in play_changes(p):
+            tally[(a, st)] = tally.get((a, st), 0) + n
+            row.append({"a": a, "n": names.get(a, ""), "s": st, "d": n, "t": tally[(a, st)]})
+        chg.append(row)
     out = []
-    for p in (raw.get("plays") or [])[-keep:]:
+    for i in range(max(0, len(plays) - keep), len(plays)):
+        p = plays[i]
         per = (p.get("period") or {}).get("number")
         clock = (p.get("clock") or {}).get("displayValue")
         out.append({"id": str(p.get("id") or p.get("sequenceNumber") or ""), "text": p.get("text") or (p.get("type") or {}).get("text") or "",
                     "clock": (f"Q{per}" if per and per <= 4 else f"OT{per - 4}" if per else "") + (f" {clock}" if clock else ""),
                     "score": f"{away} {p.get('awayScore', '')} - {home} {p.get('homeScore', '')}" if p.get("awayScore") is not None else None,
                     "scoring": bool(p.get("scoringPlay")), "wall": p.get("wallclock"),
-                    "ath": [str((x.get("athlete") or {}).get("id")) for x in p.get("participants") or [] if (x.get("athlete") or {}).get("id")]})
+                    "ath": [str((x.get("athlete") or {}).get("id")) for x in p.get("participants") or [] if (x.get("athlete") or {}).get("id")],
+                    "chg": chg[i], "team": ((p.get("team") or {}).get("id"))})
     return out
 
 
@@ -359,6 +411,44 @@ def _since(today: str) -> str:
     return (date.fromisoformat(today) - timedelta(days=7 if sport.is_nfl() else 1)).isoformat()
 
 
+def _poisson_cdf(k: int, mu: float) -> float:
+    """P(X <= k) for X ~ Poisson(mu)."""
+    if k < 0:
+        return 0.0
+    if mu <= 0:
+        return 1.0
+    term = total = math.exp(-mu)
+    for i in range(1, k + 1):
+        term *= mu / i
+        total += term
+    return min(1.0, total)
+
+
+def live_chance(l: dict, v: float, elapsed: float, full: float, state: str) -> float | None:
+    """Rough live chance this leg wins, from where he is and his pace. The rest of the game is modeled as Poisson with a
+    mean that blends tonight's pace with the line's pace (pace counts for more as the game goes), and the result is
+    blended with the pregame chance the same way. Double/triple-doubles keep the pregame chance until decided."""
+    if state == "cleared":
+        return 1.0
+    if state == "dead":
+        return 0.0
+    pre = l.get("our_chance")
+    if elapsed <= 0 or l["market"] not in STAT:
+        return pre
+    w = min(1.0, elapsed / full)
+    left = max(0.0, full - elapsed)
+    rate = w * (v / elapsed) + (1 - w) * (float(l["line"]) / full)
+    mu = rate * left
+    if l.get("side") == "under":
+        p = _poisson_cdf(int(math.floor(float(l["line"]) - v)), mu)       # stays at or under the line
+    else:
+        need = int(math.floor(float(l["line"]) - v)) + 1                    # more to clear it
+        p = 1.0 - _poisson_cdf(need - 1, mu)
+    if pre is None:
+        return round(p, 4)
+    return round(w * p + (1 - w) * pre, 4)
+
+
 def board_live(today: str) -> dict:
     from app import board
     board.init()
@@ -398,7 +488,11 @@ def board_live(today: str) -> dict:
                       if g.get("awayTeam") and g.get("homeTeam") else None,
                       "away": (g.get("awayTeam") or {}).get("teamTricode"), "home": (g.get("homeTeam") or {}).get("teamTricode"),
                       "away_score": (g.get("awayTeam") or {}).get("score"), "home_score": (g.get("homeTeam") or {}).get("score"),
-                      "plays": (g.get("plays") or [])[-30:]}   # the Live tab shows a game's recent play-by-play
+                      "plays": (g.get("plays") or [])[-40:],   # the Live tab shows a game's recent play-by-play
+                      "teams": {side: {k: (g.get(key) or {}).get(k) for k in ("name", "logo", "color", "alt", "record")}
+                                for side, key in (("away", "awayTeam"), ("home", "homeTeam"))},
+                      "box": {side: (g.get("box") or {}).get((g.get(key) or {}).get("teamTricode"), [])
+                              for side, key in (("away", "awayTeam"), ("home", "homeTeam"))}}
     out, to_grade, early = {}, [], []
     for l in legs:
         gid, g = l["game_id"], games.get(l["game_id"])
@@ -433,6 +527,8 @@ def board_live(today: str) -> dict:
                     row["state"] = "dead" if v > l["line"] else ("cleared" if final else "alive")
                 else:
                     row["state"] = "cleared" if v > l["line"] else ("dead" if final else "alive")
+                if not final:
+                    row["p_live"] = live_chance(l, v, g["elapsed"], full, row["state"])
                 if final:
                     to_grade.append((l, v))
                 elif row["state"] in ("cleared", "dead"):

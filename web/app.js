@@ -205,7 +205,7 @@
       if (k === "class") el.setAttribute("class", v);
       else if (k === "text") el.textContent = words(String(v));
       else if (k.slice(0, 2) === "on" && typeof v === "function") el.addEventListener(k.slice(2), v);
-      else if (k === "style" && typeof v === "object") Object.keys(v).forEach(function (p) { el.style[p] = v[p]; });
+      else if (k === "style" && typeof v === "object") Object.keys(v).forEach(function (p) { if (p.slice(0, 2) === "--") el.style.setProperty(p, v[p]); else el.style[p] = v[p]; });
       else el.setAttribute(k, v === true ? "" : (k === "title" || k === "aria-label") ? words(String(v)) : String(v));
     });
   }
@@ -1293,6 +1293,57 @@
       }));
   }
 
+  // Tonight's parlays: how many the model and the market expected to hit (each parlay's chance = its legs'
+  // chances multiplied; voided legs drop out), against how many have hit and how many are still alive.
+  function parlayStats() {
+    var ps = [];
+    (board.today || []).forEach(function (e) {
+      if ((e.legs || []).length < 2) return;
+      var m = 1, b = 1, dead = false, done = true, ok = true;
+      e.legs.forEach(function (l) {
+        var r = liveLeg(e, l) || {};
+        if (l.result === "void" || r.state === "out" || r.state === "dnp") return;
+        if (l.our_chance == null || l.book_fair == null) { ok = false; return; }
+        m *= l.our_chance; b *= l.book_fair;
+        if (l.result === "miss" || r.state === "dead") dead = true;
+        if (!(l.result === "hit" || r.state === "cleared")) done = false;
+      });
+      if (!ok || e.result === "void") return;
+      if (e.result === "miss") dead = true;
+      if (e.result === "hit") done = true;
+      ps.push({ model: m, book: b, hit: done && !dead, dead: dead });
+    });
+    if (!ps.length) return null;
+    function sum(f) { return ps.reduce(function (t, x) { return t + f(x); }, 0); }
+    return { n: ps.length, model: sum(function (x) { return x.model; }), book: sum(function (x) { return x.book; }),
+      hits: sum(function (x) { return x.hit ? 1 : 0; }), alive: sum(function (x) { return !x.hit && !x.dead ? 1 : 0; }) };
+  }
+  function parlayBar() {
+    var ps = parlayStats();
+    if (!ps) return null;
+    var pos = function (v) { return Math.max(0, Math.min(100, v / ps.n * 100)) + "%"; };
+    var up = ps.model >= ps.book;
+    return h("div", { class: "es-pl" },
+      h("div", { class: "es-pl-top" },
+        h("span", { class: "es-k" }, "Parlays · " + ps.n + " tonight"),
+        h("span", { class: "es-pl-nums" },
+          h("b", { class: "es-pl-m" }, fmtNum(ps.model, 1)), " model · ",
+          h("b", null, fmtNum(ps.book, 1)), " market · ",
+          h("b", { class: up ? "pos" : "neg" }, (up ? "+" : "−") + fmtNum(Math.abs(ps.model - ps.book), 1)), " expected hits")),
+      h("div", { class: "es-track es-track-sm", role: "img", "aria-label": ps.hits + " parlays hit, " + ps.alive + " still alive; model expects " +
+          fmtNum(ps.model, 1) + ", market " + fmtNum(ps.book, 1) + " of " + ps.n },
+        h("div", { class: "es-fill pace", style: { width: pos(ps.hits + ps.alive) } }),
+        h("div", { class: "es-fill done", style: { width: pos(ps.hits) } }),
+        h("div", { class: "es-mark m-book", style: { left: pos(ps.book) } }),
+        h("div", { class: "es-mark m-model", style: { left: pos(ps.model) } })),
+      h("div", { class: "es-legend" },
+        h("span", null, h("i", { class: "sw done" }), ps.hits + " hit"),
+        h("span", null, h("i", { class: "sw pace" }), ps.alive + " still alive"),
+        h("span", null, h("i", { class: "sw mk-model" }), "model"),
+        h("span", null, h("i", { class: "sw mk-book" }), "market"),
+        h("span", { class: "muted" }, "of " + ps.n)));
+  }
+
   function edgeScoreboard() {
     var st = edgeStats();
     if (!st) return null;
@@ -1327,6 +1378,7 @@
         " Pace is a rough guess until the 4th quarter.") :
         h("p", { class: "es-read" }, "Nothing has tipped yet. If the model is right you'd expect about " + fmtNum(st.model, 1) +
           " of these to hit; the market says " + fmtNum(st.book, 1) + "."),
+      parlayBar(),
       st.fn ? h("div", { class: "es-final" },
         h("div", { class: "es-k" }, "Finished games · " + st.fn + " pick" + (st.fn > 1 ? "s" : "")),
         h("div", { class: "es-frow" },
@@ -1748,7 +1800,7 @@
   // ------------------------------------------------------------------ Live tab
   // Every leg on tonight's positions, grouped by game: the picks with their live bars on one side and the game's
   // play-by-play on the other. Click a pick for what you have riding on it and the analysis.
-  var lv = { data: null, at: 0, loading: false, err: null, open: null, focus: null };
+  var lv = { data: null, at: 0, loading: false, err: null, open: null, focus: null, game: null, gtab: "pbp" };
   function loadLive(force) {
     if (lv.loading || (!force && lv.data && Date.now() - lv.at < 60000)) return;
     lv.loading = true;
@@ -1757,7 +1809,14 @@
       .then(function () { lv.loading = false; if (state.step === ST.live) { safeRender(); focusLive(); } });
   }
   function pickKey(l) { return l.player_id + "|" + l.market + "|" + (isUnder(l) ? "u" : "o"); }
-  function openLive(key) { if (key) { lv.open = key; lv.focus = key; } setStep(ST.live); focusLive(); }
+  function openLive(key) {
+    if (key) {
+      lv.open = key; lv.focus = key;
+      var hit = liveGroups().games.filter(function (g) { return g.picks[key]; })[0];
+      if (hit) { lv.game = hit.gid; lv.gtab = "picks"; }
+    } else lv.game = null;
+    setStep(ST.live); focusLive();
+  }
   function focusLive(tries) {
     if (!lv.focus) return;
     var el = document.querySelector('[data-pick="' + lv.focus + '"]');
@@ -1802,64 +1861,281 @@
     order.sort(function (a, b) { var sa = a.live ? rankSt[a.live.status] : 1, sb = b.live ? rankSt[b.live.status] : 1; return (sa == null ? 1 : sa) - (sb == null ? 1 : sb); });
     return { games: order, entries: entries };
   }
+  // ---- live units: every position's expected units now (pace-based leg chances), and what each game has moved
+  var MK_STATS = { pts: ["pts"], reb: ["reb"], ast: ["ast"], "3pm": ["3pm"], pra: ["pts", "reb", "ast"], stl: ["stl"], blk: ["blk"],
+    dd2: ["pts", "reb", "ast", "stl", "blk"], td3: ["pts", "reb", "ast", "stl", "blk"] };
+  var STAT_LBL = { pts: "PTS", reb: "REB", ast: "AST", "3pm": "3PM", stl: "STL", blk: "BLK" };
+  // A leg's chance: settled 1/0, live from pace, pregame the model. pre = this leg counts at its pregame chance.
+  function legChance(e, l, pre) {
+    var r = liveLeg(e, l) || {};
+    if (l.result === "void" || r.state === "out" || r.state === "dnp") return null;      // drops out of the ticket
+    if (pre) return l.our_chance;
+    if (l.result === "hit" || r.state === "cleared") return 1;
+    if (l.result === "miss" || r.state === "dead") return 0;
+    return r.p_live != null ? r.p_live : l.our_chance;
+  }
+  // Expected units at 1u: chance x decimal odds - 1. gid: that game's legs at their pregame chances ("*" = all of them).
+  function entryEV(e, gid) {
+    if (e.american_odds == null) return null;
+    var d = dec(e.american_odds);
+    if (gid == null && e.result) return e.result === "hit" ? d - 1 : e.result === "miss" ? -1 : 0;
+    var p = 1, ok = true;
+    e.legs.forEach(function (l) {
+      var c = legChance(e, l, gid === "*" || (gid != null && l.game_id === gid));
+      if (c === null) return;
+      if (c === undefined) { ok = false; return; }
+      p *= c;
+    });
+    return ok ? p * d - 1 : null;
+  }
+  // What a game has done to your units so far: expected units now minus with that game's legs back at pregame.
+  function gameImpact(gid, entries) {
+    var t = 0, n = 0;
+    entries.forEach(function (e) {
+      if (!e.legs.some(function (l) { return l.game_id === gid; })) return;
+      var now = entryEV(e), was = entryEV(e, gid);
+      n++;
+      if (now != null && was != null) t += now - was;
+    });
+    return { u: t, n: n };
+  }
+  function fmtU(v, d) { return (v >= 0.005 ? "+" : v <= -0.005 ? "−" : "±") + Math.abs(v).toFixed(d == null ? 2 : d) + "u"; }
+  function uCls(v) { return v >= 0.005 ? "pos" : v <= -0.005 ? "neg" : ""; }
+  function teamCol(gl, side) {
+    var t = gl && gl.teams && gl.teams[side];
+    return t && t.color ? "#" + t.color : side === "away" ? "#3a4250" : "#59606c";
+  }
+  function teamLogo(gl, side, abbr, cls) {
+    var t = gl && gl.teams && gl.teams[side];
+    if (t && t.logo) return h("img", { class: cls || "lv-logo", src: t.logo, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    return h("span", { class: (cls || "lv-logo") + " lv-logo-txt", style: { background: teamCol(gl, side) } }, (abbr || "").slice(0, 3));
+  }
+  function headshot(person, name, cls, nbaId) {
+    var lg = NFL ? "nfl" : NHL ? null : "nba";
+    var ini = (name || "").split(" ").map(function (w) { return w[0]; }).slice(0, 2).join("");
+    var box = h("span", { class: cls || "lv-hs" }, h("span", { class: "lv-hs-i" }, ini));
+    var src = lg && person && person !== "-1" ? "https://a.espncdn.com/i/headshots/" + lg + "/players/full/" + person + ".png"
+      : lg === "nba" && nbaId ? "https://cdn.nba.com/headshots/nba/latest/260x190/" + nbaId + ".png" : null;   // before tip-off we only have his NBA id
+    if (src) {
+      var img = h("img", { src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+      img.onerror = function () { img.remove(); };
+      box.appendChild(img);
+    }
+    return box;
+  }
+  function lastName(n) { return (n || "").split(" ").slice(1).join(" ") || n || ""; }
+
   function livePage() {
     loadLive(false);
     if (!board.liveTimer) pollLive();
     if (!board.hold && !board.holdBusy) loadHoldings();
     var wrap = h("div", { class: "page live-page" });
     var L = board.live;
-    wrap.appendChild(pageHead("Live", "Every pick on tonight's positions · play-by-play · updates every 15 seconds"));
-    if (L && L.error) wrap.appendChild(h("p", { class: "muted small" }, L.error));
-    if (L && L.note) wrap.appendChild(h("p", { class: "muted small" }, L.note));
     if (lv.err && !lv.data) { wrap.appendChild(h("div", { class: "empty" }, lv.err)); return wrap; }
     if (!lv.data && !board.today) { wrap.appendChild(h("div", { class: "empty" }, "Loading your positions…")); return wrap; }
     var G = liveGroups();
-    if (!G.games.length) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions tonight"), "Take a position on the Signal sheet and it shows up here once the game starts.")); return wrap; }
-    // tickets strip: every position with its status, units and a jump to it
-    var tot = { won: 0, risk: 0, live: 0 };
+    var g0 = lv.game && G.games.filter(function (g) { return g.gid === lv.game; })[0];
+    if (lv.game && !g0) lv.game = null;
+    // units: expected now vs pregame, and what's already settled
+    var tot = { now: 0, pre: 0, won: 0, open: 0, settled: 0 };
     G.entries.forEach(function (e) {
-      var u = entryUnits(e); if (!u) return;
-      if (e.result === "hit") tot.won += dec(e.american_odds) - 1; else if (e.result === "miss") tot.won -= 1;
-      else if (e.result == null) { tot.risk += 1; tot.live += dec(e.american_odds) - 1; }
+      var now = entryEV(e), pre = entryEV(e, "*");
+      if (now != null) tot.now += now;
+      if (pre != null) tot.pre += pre;
+      if (e.result === "hit" || e.result === "miss") { tot.won += e.result === "hit" ? dec(e.american_odds) - 1 : -1; tot.settled++; }
+      else if (e.result == null) tot.open++;
     });
-    wrap.appendChild(h("div", { class: "lv-sum" },
-      h("span", { class: "lv-sum-k" }, "Settled tonight"), h("b", { class: tot.won > 0.004 ? "pos" : tot.won < -0.004 ? "neg" : "" }, (tot.won >= 0 ? "+" : "−") + Math.abs(tot.won).toFixed(2) + "u"),
-      h("span", { class: "lv-sum-k" }, "Still open"), h("b", null, tot.risk + "u risked · up to +" + tot.live.toFixed(2) + "u")));
+    var nLive = G.games.filter(function (g) { return g.live && g.live.status === 2; }).length;
+    var nFinal = G.games.filter(function (g) { return g.live && g.live.status === 3; }).length;
+    var chg = tot.now - tot.pre;
+    wrap.appendChild(h("section", { class: "lv-hero" },
+      courtArt(),
+      h("div", { class: "lv-hero-l" },
+        h("div", { class: "lv-hero-k" }, h("i", { class: "live-dot" + (nLive ? "" : " off") }), nLive ? nLive + " live" : "Game night", " · ", (NFL ? "NFL" : NHL ? "NHL" : "NBA")),
+        h("h1", { class: "lv-hero-t" }, "Live"),
+        h("div", { class: "lv-hero-s" }, G.games.length + " game" + (G.games.length > 1 ? "s" : "") + " with your picks" +
+          (nFinal ? " · " + nFinal + " final" : "") + " · updates every 15 s")),
+      h("div", { class: "lv-hero-r" },
+        h("div", { class: "lv-big " + uCls(tot.now), title: "Expected units across tonight's positions at 1u each: settled ones at what they paid, open ones from each leg's live chance (its pace so far blended with the model)" },
+          h("b", null, fmtU(tot.now)), h("span", null, "live estimate")),
+        h("div", { class: "lv-mini" },
+          h("span", null, "Pregame ", h("b", null, fmtU(tot.pre))),
+          h("span", { class: uCls(chg) }, "Since tip ", h("b", null, fmtU(chg))),
+          h("span", null, "Settled ", h("b", { class: uCls(tot.won) }, fmtU(tot.won)), h("span", { class: "muted" }, " · " + tot.settled + " done, " + tot.open + " open"))))));
+    if (L && L.error) wrap.appendChild(h("p", { class: "muted small" }, L.error));
+    if (L && L.note) wrap.appendChild(h("p", { class: "muted small" }, L.note));
+    if (!G.games.length) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions tonight"), "Take a position on the Signal sheet and it shows up here once the game starts.")); return wrap; }
+    if (g0) { wrap.appendChild(liveGameView(g0, G.entries)); return wrap; }
+    var grid = h("div", { class: "lv-tiles" });
+    G.games.forEach(function (g) { grid.appendChild(liveTile(g, G.entries)); });
+    wrap.appendChild(grid);
     wrap.appendChild(h("div", { class: "lv-tix" }, G.entries.map(function (e) {
-      var u = entryUnits(e);
+      var u = entryUnits(e), ev = entryEV(e);
       return h("button", { type: "button", class: "lv-tk", title: "Go to this position", onclick: function () { goToEntry(e.id); } },
         h("span", { class: "lv-tk-n" }, e.kind === "parlay" ? (e.name || e.n_legs + "-leg parlay") : (e.legs[0].player_name + " " + bet(e.legs[0], "O ", marketShort))),
-        entryStatus(e), u ? h("span", { class: "lv-tk-u " + u.cls }, u.big) : null);
+        entryStatus(e),
+        e.result == null && ev != null ? h("span", { class: "lv-tk-u " + uCls(ev), title: "Live estimate at 1u" }, "est " + fmtU(ev)) : u ? h("span", { class: "lv-tk-u " + u.cls }, u.big) : null);
     })));
-    var grid = h("div", { class: "lv-grid" });
-    G.games.forEach(function (g) { grid.appendChild(liveGameCard(g)); });
-    wrap.appendChild(grid);
     return wrap;
   }
-  function liveGameCard(g) {
-    var gl = g.live, st = gl ? gl.status : 1;
-    var mine = {};
-    g.list.forEach(function (p) { if (p.r && p.r.person && p.r.person !== "-1") mine[p.r.person] = (p.l.player_name || "").split(" ").slice(1).join(" ") || p.l.player_name; });
+  function courtArt() {
+    return s("svg", { class: "lv-court", viewBox: "0 0 600 200", preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" },
+      s("g", { fill: "none", stroke: "currentColor", "stroke-width": "2" },
+        s("line", { x1: 300, y1: 0, x2: 300, y2: 200 }),
+        s("circle", { cx: 300, cy: 100, r: 44 }), s("circle", { cx: 300, cy: 100, r: 14 }),
+        s("rect", { x: 0, y: 62, width: 112, height: 76 }), s("rect", { x: 488, y: 62, width: 112, height: 76 }),
+        s("path", { d: "M112 62 A38 38 0 0 1 112 138" }), s("path", { d: "M488 62 A38 38 0 0 0 488 138" }),
+        s("path", { d: "M0 12 L64 12 A150 150 0 0 1 64 188 L0 188" }), s("path", { d: "M600 12 L536 12 A150 150 0 0 0 536 188 L600 188" })));
+  }
+  function gameClock(g) {
+    if (!g.live) return "Not started";
+    return g.live.status === 1 ? String(g.live.text || "").replace(/^\d+\/\d+\s*-\s*/, "").replace(/\s*E[SD]T$/, " ET") : g.live.text;
+  }
+  function gameSides(g) {
+    var gl = g.live || {};
+    return { gl: gl, st: g.live ? gl.status : 1, away: gl.away || g.teams[1] || "", home: gl.home || g.teams[0] || "" };
+  }
+  // Players on your picks in this game: one chip each, with how he's doing on his pick(s) and whether he's on the floor
+  function gamePlayers(g) {
+    var by = {}, out = [];
+    g.list.forEach(function (p) {
+      var pid = p.l.player_id, x = by[pid];
+      if (!x) { x = by[pid] = { pid: pid, name: p.l.player_name, person: p.r && p.r.person, picks: [], r: p.r }; out.push(x); }
+      x.picks.push(p);
+      if (!x.person && p.r && p.r.person) x.person = p.r.person;
+    });
+    return out;
+  }
+  function pickTally(p) {
+    var l = p.l, r = p.r || {}, u = isUnder(l);
+    var v = r.value != null ? r.value : l.actual;
+    var lines = p.lines.slice().sort(function (a, b) { return a - b; });
+    var st = l.result === "hit" || r.state === "cleared" ? "good" : l.result === "miss" || r.state === "dead" ? "bad" :
+      r.status === "live" ? (paceCls(r.state, r.proj, u ? l.line : lines[lines.length - 1], u) || "pace") : "";
+    var txt = YES_NO[l.market] ? (u ? "No " : "") + marketShort(l.market) + (r.parts ? " " + dblInfo(r.parts, l.market, u).tens + "/" + (l.market === "td3" ? 3 : 2) : "")
+      : (v != null ? fmtNum(v) + "/" : "") + (u ? "U" : "") + lines.join("·") + " " + marketShort(l.market);
+    return { cls: st, txt: txt };
+  }
+  function liveTile(g, entries) {
+    var S = gameSides(g), gl = S.gl, st = S.st, imp = gameImpact(g.gid, entries);
+    var aw = gl.away_score, hm = gl.home_score;
+    var lead = st >= 2 && aw != null && hm != null ? (aw > hm ? "away" : hm > aw ? "home" : null) : null;
+    function team(side, abbr, score) {
+      var t = gl.teams && gl.teams[side];
+      return h("div", { class: "lv-tm" + (lead === side ? " lead" : "") },
+        teamLogo(gl, side, abbr),
+        h("span", { class: "lv-tm-n" }, h("b", null, abbr), t && t.record ? h("small", null, t.record) : null),
+        h("span", { class: "lv-tm-s" }, st >= 2 && score != null ? String(score) : ""));
+    }
+    var players = gamePlayers(g);
+    return h("button", { type: "button", class: "lv-tile" + (st === 2 ? " live" : st === 3 ? " final" : " pre"),
+        style: { "--ta": teamCol(gl, "away"), "--th": teamCol(gl, "home") },
+        onclick: function () { lv.game = g.gid; lv.gtab = lv.gtab || "pbp"; window.scrollTo({ top: 0 }); renderStep(); } },
+      h("span", { class: "lv-tile-band", "aria-hidden": "true" }),
+      h("div", { class: "lv-tile-top" },
+        h("span", { class: "lv-st" + (st === 2 ? " on" : "") }, st === 2 ? h("i", { class: "live-dot" }) : null, gameClock(g)),
+        h("span", { class: "lv-imp " + uCls(imp.u), title: "What this game has done to your expected units since tip-off, across the " + imp.n + " ticket" + (imp.n > 1 ? "s" : "") + " it's on" },
+          st === 1 ? h("span", { class: "muted" }, imp.n + " ticket" + (imp.n > 1 ? "s" : "")) : fmtU(imp.u))),
+      team("away", S.away, aw), team("home", S.home, hm),
+      h("div", { class: "lv-ppl" }, players.map(function (x) {
+        var on = x.r && x.r.status === "live" ? x.r.on_court : null;
+        return h("span", { class: "lv-pp" },
+          headshot(x.person, x.name, null, x.pid),
+          on != null ? h("i", { class: "lv-on " + (on ? "in" : "out"), title: on ? "On the floor" : "On the bench" }, on ? "IN" : "BENCH") : null,
+          h("span", { class: "lv-pp-t" }, h("b", null, lastName(x.name)),
+            x.picks.map(function (p) { var t = pickTally(p); return h("span", { class: "lv-pp-v " + t.cls }, t.txt); })));
+      })),
+      h("span", { class: "lv-tile-go", "aria-hidden": "true" }, "Play-by-play & box score ›"));
+  }
+  function liveGameView(g, entries) {
+    var S = gameSides(g), gl = S.gl, st = S.st, imp = gameImpact(g.gid, entries);
+    var players = gamePlayers(g), mine = {};
+    players.forEach(function (x) {
+      if (!x.person) return;
+      var stats = {};
+      x.picks.forEach(function (p) { (MK_STATS[p.l.market] || []).forEach(function (k) { stats[k] = 1; }); });
+      mine[x.person] = { name: lastName(x.name), stats: stats };
+    });
+    var tab = lv.gtab || "pbp";
+    var box = h("div", { class: "lv-gv" + (st === 2 ? " live" : ""), style: { "--ta": teamCol(gl, "away"), "--th": teamCol(gl, "home") } },
+      h("div", { class: "lv-gv-nav" },
+        h("button", { type: "button", class: "btn btn-sm", onclick: function () { lv.game = null; renderStep(); } }, "‹ All games"),
+        h("span", { class: "spacer" }),
+        h("span", { class: "lv-imp big " + uCls(imp.u), title: "What this game has done to your expected units since tip-off" },
+          st === 1 ? "Not started" : fmtU(imp.u) + " from this game"),
+        h("span", { class: "muted small" }, " · on " + imp.n + " ticket" + (imp.n > 1 ? "s" : ""))),
+      h("div", { class: "lv-sb" },
+        h("div", { class: "lv-sb-t away" }, teamLogo(gl, "away", S.away, "lv-logo-xl"),
+          h("div", null, h("b", null, (gl.teams && gl.teams.away && gl.teams.away.name) || S.away), h("small", null, (gl.teams && gl.teams.away && gl.teams.away.record) || ""))),
+        h("div", { class: "lv-sb-m" },
+          h("div", { class: "lv-sb-s" }, st >= 2 ? String(gl.away_score != null ? gl.away_score : "") : "", h("span", null, st >= 2 ? "–" : "vs"), st >= 2 ? String(gl.home_score != null ? gl.home_score : "") : ""),
+          h("div", { class: "lv-st" + (st === 2 ? " on" : "") }, st === 2 ? h("i", { class: "live-dot" }) : null, gameClock(g))),
+        h("div", { class: "lv-sb-t home" },
+          h("div", null, h("b", null, (gl.teams && gl.teams.home && gl.teams.home.name) || S.home), h("small", null, (gl.teams && gl.teams.home && gl.teams.home.record) || "")),
+          teamLogo(gl, "home", S.home, "lv-logo-xl"))),
+      h("div", { class: "lv-ppl lv-ppl-row" }, players.map(function (x) {
+        var on = x.r && x.r.status === "live" ? x.r.on_court : null;
+        return h("span", { class: "lv-pp" }, headshot(x.person, x.name, null, x.pid),
+          on != null ? h("i", { class: "lv-on " + (on ? "in" : "out") }, on ? "IN" : "BENCH") : null,
+          h("span", { class: "lv-pp-t" }, h("b", null, lastName(x.name)),
+            x.picks.map(function (p) { var t = pickTally(p); return h("span", { class: "lv-pp-v " + t.cls }, t.txt); })));
+      })),
+      h("div", { class: "lv-tabs", role: "tablist" }, [["pbp", "Play-by-play"], ["box", "Box score"], ["picks", "My picks"]].map(function (t) {
+        return h("button", { type: "button", role: "tab", class: "lv-tab" + (tab === t[0] ? " on" : ""), "aria-selected": String(tab === t[0]),
+          onclick: function () { lv.gtab = t[0]; renderStep(); } }, t[1]);
+      })));
+    if (tab === "box") box.appendChild(liveBox(gl, S, mine));
+    else if (tab === "picks") box.appendChild(h("div", { class: "lv-picks" }, g.list.map(function (p) { return livePickRow(p, gl); })));
+    else box.appendChild(livePbp(gl, st, mine));
+    return box;
+  }
+  function livePbp(gl, st, mine) {
     var plays = gl && gl.plays ? gl.plays.slice().reverse() : [];
-    var head = h("div", { class: "lv-gh" },
-      h("i", { class: "live-dot" + (st === 2 ? "" : " off") }),
-      gl && gl.away ? h("span", { class: "lv-score" }, h("span", null, gl.away + " "), h("b", null, String(gl.away_score != null ? gl.away_score : "")),
-        h("span", { class: "muted" }, "  –  "), h("b", null, String(gl.home_score != null ? gl.home_score : "")), h("span", null, " " + gl.home))
-        : h("span", { class: "lv-score" }, gl && gl.score ? gl.score : g.teams.filter(Boolean).join(" v ")),
-      h("span", { class: "lv-clock" + (st === 2 ? " on" : "") }, gl ? gl.text : "Not started"),
-      h("span", { class: "spacer" }),
-      h("span", { class: "muted small" }, g.list.length + " pick" + (g.list.length > 1 ? "s" : "")));
-    var picks = h("div", { class: "lv-picks" }, g.list.map(function (p) { return livePickRow(p, gl); }));
-    var pbp = h("div", { class: "lv-pbp" },
-      h("div", { class: "lv-pbp-h" }, "Play-by-play"),
-      plays.length ? h("div", { class: "lv-pbp-list" }, plays.map(function (pl) {
-        var who = (pl.ath || []).filter(function (a) { return mine[a]; }).map(function (a) { return mine[a]; });
-        return h("div", { class: "lv-pl" + (who.length ? " his" : "") + (pl.scoring ? " score" : "") },
-          h("span", { class: "lv-pl-c" }, pl.clock || ""),
-          h("span", { class: "lv-pl-t" }, who.length ? h("span", { class: "lv-pl-who" }, who.join(", ")) : null, pl.text),
-          pl.scoring && pl.score ? h("span", { class: "lv-pl-s" }, pl.score) : null);
-      })) : h("p", { class: "muted small" }, st === 2 ? "Play-by-play is loading…" : st === 3 ? "Final." : "Starts when the game tips."));
-    return h("section", { class: "lv-game" + (st === 2 ? " live" : st === 3 ? " final" : "") }, head, h("div", { class: "lv-gb" }, picks, pbp));
+    if (!plays.length) return h("p", { class: "muted lv-pad" }, st === 2 ? "Play-by-play is loading…" : st === 3 ? "Final." : "Starts when the game tips.");
+    var side = {};
+    ["away", "home"].forEach(function (k) { ((gl.box || {})[k] || []).forEach(function (p) { side[p.id] = k; }); });
+    return h("div", { class: "lv-feed" }, plays.map(function (pl) {
+      var chg = pl.chg || [];
+      var hit = chg.some(function (c) { return mine[c.a] && mine[c.a].stats[c.s]; });
+      var his = !hit && (pl.ath || []).some(function (a) { return mine[a]; });
+      var sd = (pl.ath && side[pl.ath[0]]) || null;
+      return h("div", { class: "lv-fr" + (hit ? " mine" : his ? " his" : "") + (pl.scoring ? " score" : ""), style: sd ? { "--tc": "var(--t" + (sd === "away" ? "a" : "h") + ")" } : null },
+        h("span", { class: "lv-fr-c" }, pl.clock || ""),
+        h("span", { class: "lv-fr-t" }, pl.text),
+        chg.length ? h("span", { class: "lv-fr-x" }, chg.map(function (c) {
+          var m = mine[c.a] && mine[c.a].stats[c.s];
+          return h("span", { class: "lv-chip" + (m ? " mine" : "") }, (c.n || "") + " ", h("b", null, c.t + " " + (STAT_LBL[c.s] || c.s)),
+            h("span", { class: "lv-chip-d" }, " +" + c.d));
+        })) : null,
+        pl.scoring && pl.score ? h("span", { class: "lv-fr-s" }, pl.score) : null);
+    }));
+  }
+  function liveBox(gl, S, mine) {
+    var bx = gl && gl.box;
+    if (!bx || (!(bx.away || []).length && !(bx.home || []).length)) return h("p", { class: "muted lv-pad" }, S.st === 1 ? "The box score shows once the game tips." : "Box score is loading…");
+    var cols = [["min", "MIN"], ["pts", "PTS"], ["reb", "REB"], ["ast", "AST"], ["tp", "3PT"], ["fg", "FG"], ["ft", "FT"], ["stl", "STL"], ["blk", "BLK"], ["to", "TO"], ["pf", "PF"], ["pm", "+/-"]];
+    var tpk = { tp: "3pm" };
+    function table(side, abbr) {
+      var rows = bx[side] || [];
+      var t = gl.teams && gl.teams[side];
+      return h("div", { class: "lv-bx", style: { "--tc": teamCol(gl, side) } },
+        h("div", { class: "lv-bx-h" }, teamLogo(gl, side, abbr, "lv-logo-sm"), h("b", null, (t && t.name) || abbr),
+          h("span", { class: "muted" }, " " + (side === "away" ? gl.away_score : gl.home_score))),
+        h("div", { class: "lv-bx-w" }, h("table", { class: "lv-bt" },
+          h("thead", null, h("tr", null, h("th", null, "Player"), cols.map(function (c) { return h("th", null, c[1]); }))),
+          h("tbody", null, rows.map(function (p, i) {
+            var m = mine[p.id];
+            return h("tr", { class: (m ? "mine" : "") + (p.dnp ? " dnp" : "") + (i === 5 ? " bench1" : "") },
+              h("td", { class: "lv-bt-n" }, p.on && S.st === 2 ? h("i", { class: "lv-dot-on", title: "On the floor" }) : null,
+                h("span", null, p.short || p.name), p.pos ? h("small", null, " " + p.pos) : null),
+              p.dnp ? h("td", { class: "muted", colspan: cols.length }, "DNP") :
+                cols.map(function (c) {
+                  var k = tpk[c[0]] || c[0];
+                  return h("td", { class: m && m.stats[k] ? "hot" : "" }, p[c[0]] == null ? "" : String(p[c[0]]));
+                }));
+          })))));
+    }
+    return h("div", { class: "lv-bxs" }, table("away", S.away), table("home", S.home));
   }
   function livePickRow(p, gl) {
     var l = p.l, e0 = p.tix[0].e, open = lv.open === p.key;
