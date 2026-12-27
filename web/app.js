@@ -1924,8 +1924,8 @@
     return box;
   }
   // ---- watching: NBA.com won't play inside another page (it forbids framing, and League Pass is copy-protected),
-  // so a game opens in its own window docked to the right of the screen, reused game to game. You sign in to
-  // NBA.com in that window yourself, once; your browser remembers it. SGNL never sees the login.
+  // so a game opens in its own Chrome window docked to the right of the screen. You sign in to NBA.com in
+  // Chrome yourself, once; Chrome remembers it. SGNL never sees the login.
   var WATCH_KEY = "watch-nba";
   function watchLinked() { try { return localStorage.getItem(WATCH_KEY) === "1"; } catch (e) { return false; } }
   function watchUrl(g) {
@@ -1933,12 +1933,19 @@
     if (NFL || NHL || !gl.away || !gl.home || !/^\d{10}$/.test(String(g.gid))) return null;
     return "https://www.nba.com/game/" + gl.away.toLowerCase() + "-vs-" + gl.home.toLowerCase() + "-" + g.gid;
   }
+  // Opens in Google Chrome (where NBA TV is signed in) through the app on this computer; falls back to a window
+  // in this browser when Chrome isn't installed or SGNL is open through a share link.
   function openWatch(url) {
     var sw = window.screen.availWidth || 1600, sh = window.screen.availHeight || 900;
     var w = Math.round(Math.min(1280, Math.max(720, sw * 0.5))), hh = Math.round(Math.min(sh, w * 9 / 16 + 140));
-    var win = window.open(url, "sgnl-watch", "popup=yes,width=" + w + ",height=" + hh + ",left=" + (sw - w) + ",top=0");
-    if (win) win.focus();
-    return win;
+    var left = (window.screen.availLeft || 0) + sw - w, top = window.screen.availTop || 0;
+    function here() {
+      var win = window.open(url, "sgnl-watch", "popup=yes,width=" + w + ",height=" + hh + ",left=" + left + ",top=" + top);
+      if (win) win.focus();
+    }
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return here();
+    api("/api/watch", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { url: url, w: w, h: hh, x: left, y: top } })
+      .then(function (r) { if (!r || !r.ok) here(); }, here);
   }
   function linkWatch() {
     openWatch("https://www.nba.com/watch/league-pass-stream");

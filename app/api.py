@@ -462,6 +462,23 @@ def _local_only(request: Request, write: bool = False) -> None:
             raise HTTPException(403, "Order refused: it didn't come from this app's page.")
 
 
+class WatchIn(BaseModel):
+    url: str
+    w: int | None = None
+    h: int | None = None
+    x: int | None = None
+    y: int | None = None
+
+
+@app.post("/api/watch")
+def watch_open(request: Request, body: WatchIn) -> dict:
+    """Opens an NBA.com game in Chrome on this computer (never for the share link, which falls back to a
+    browser window on the friend's own computer)."""
+    from app import watch
+    _local_only(request, write=True)
+    return watch.open_in_chrome(body.url, body.w, body.h, body.x, body.y)
+
+
 # ------------------------------------------------------------------ settings (this computer only)
 class SettingsIn(BaseModel):
     kalshi_key_id: str | None = None
