@@ -479,6 +479,14 @@ def watch_open(request: Request, body: WatchIn) -> dict:
     return watch.open_in_chrome(body.url, body.w, body.h, body.x, body.y)
 
 
+@app.post("/api/watch/extension")
+def watch_extension(request: Request) -> dict:
+    """Shows the SGNL Chrome extension's folder (for Chrome's "Load unpacked")."""
+    from app import watch
+    _local_only(request, write=True)
+    return watch.show_extension()
+
+
 # ------------------------------------------------------------------ settings (this computer only)
 class SettingsIn(BaseModel):
     kalshi_key_id: str | None = None

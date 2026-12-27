@@ -1953,6 +1953,38 @@
     renderStep();
   }
   function unlinkWatch() { try { localStorage.removeItem(WATCH_KEY); } catch (e) {} renderStep(); }
+  // The SGNL Chrome extension makes NBA.com's fullscreen button fill the Chrome window, not the monitor.
+  // It's only for the computer running SGNL (the folder lives there), so not shown on a share link.
+  var EXT_KEY = "watch-ext";
+  function extDone() { try { return localStorage.getItem(EXT_KEY) === "1"; } catch (e) { return false; } }
+  function isLocalPage() { return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname); }
+  function showExtension() {
+    lv.ext = { open: true, msg: null };
+    renderStep();
+    api("/api/watch/extension", { method: "POST", headers: { "X-Signals-Trade": "1" } })
+      .then(function (r) { lv.ext.path = r.path; if (!r.ok) lv.ext.msg = r.message; },
+        function (e) { lv.ext.msg = e.message; })
+      .then(renderStep);
+  }
+  function extPanel() {
+    if (!lv.ext || !lv.ext.open) return null;
+    function copy(text) { return function () { try { navigator.clipboard.writeText(text); } catch (e) {} }; }
+    return h("div", { class: "lv-ext" },
+      h("b", null, "Make NBA.com fullscreen fit the Chrome window"),
+      h("ol", null,
+        h("li", null, "In Chrome, go to ", h("code", null, "chrome://extensions"), " ",
+          h("button", { type: "button", class: "link-btn", onclick: copy("chrome://extensions") }, "copy")),
+        h("li", null, "Turn on ", h("b", null, "Developer mode"), " (top right)."),
+        h("li", null, "Click ", h("b", null, "Load unpacked"), " and pick the folder that just opened",
+          lv.ext.path ? h("span", null, ": ", h("code", null, lv.ext.path), " ",
+            h("button", { type: "button", class: "link-btn", onclick: copy(lv.ext.path) }, "copy")) : null, ".")),
+      h("p", { class: "muted small" }, "Then NBA.com's fullscreen button fills the window; Esc or the button again brings it back. " +
+        "It only runs on NBA.com, and it reads and sends nothing."),
+      lv.ext.msg ? h("p", { class: "muted small" }, lv.ext.msg) : null,
+      h("div", null,
+        h("button", { type: "button", class: "lv-link on", onclick: function () { try { localStorage.setItem(EXT_KEY, "1"); } catch (e) {} lv.ext.open = false; renderStep(); } }, "Done"),
+        " ", h("button", { type: "button", class: "link-btn", onclick: function () { lv.ext.open = false; renderStep(); } }, "close")));
+  }
   function tvLine(gl) {
     var tv = gl && gl.tv; if (!tv) return null;
     var lp = /league pass/i, all = [].concat(tv.national || [], tv.away || [], tv.home || []);
@@ -2012,7 +2044,11 @@
         NFL || NHL ? null : watchLinked()
           ? h("span", { class: "lv-link on" }, "▶ NBA League Pass linked", h("button", { type: "button", class: "link-btn", title: "Forget it on this computer (sign out on NBA.com itself)", onclick: unlinkWatch }, "unlink"))
           : h("button", { type: "button", class: "lv-link", title: "Opens NBA.com in a window beside SGNL. Sign in there with your League Pass / NBA TV account; your browser remembers it. SGNL never sees your login.",
-              onclick: linkWatch }, "▶ Link NBA League Pass / NBA TV"))));
+              onclick: linkWatch }, "▶ Link NBA League Pass / NBA TV"),
+        NFL || NHL || !isLocalPage() ? null : h("button", { type: "button", class: "lv-link" + (extDone() ? " on" : ""),
+          title: "NBA.com's fullscreen button fills the Chrome window instead of the whole screen", onclick: showExtension },
+          extDone() ? "⤢ Windowed fullscreen on · setup" : "⤢ Make fullscreen fit the window"))));
+    wrap.appendChild(extPanel() || document.createTextNode(""));
     if (L && L.error) wrap.appendChild(h("p", { class: "muted small" }, L.error));
     if (L && L.note) wrap.appendChild(h("p", { class: "muted small" }, L.note));
     if (!G.games.length) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions tonight"), "Take a position on the Signal sheet and it shows up here once the game starts.")); return wrap; }

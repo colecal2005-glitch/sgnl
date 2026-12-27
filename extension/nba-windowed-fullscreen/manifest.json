@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "SGNL: NBA windowed fullscreen",
+  "version": "1.0.0",
+  "description": "On NBA.com, the player's fullscreen button fills the Chrome window instead of the whole screen. Press Esc or the button again to leave.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.nba.com/*", "https://*.nba.com/*"],
+      "js": ["windowed.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}

@@ -43,6 +43,25 @@ def find_chrome() -> str | None:
     return shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium")
 
 
+EXTENSION = Path(__file__).resolve().parent.parent / "extension" / "nba-windowed-fullscreen"
+
+
+def show_extension() -> dict:
+    """Opens the windowed-fullscreen extension's folder in Explorer / Finder so it can be loaded in Chrome."""
+    if not (EXTENSION / "manifest.json").is_file():
+        return {"ok": False, "message": "The extension folder is missing from this copy of SGNL."}
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(EXTENSION))  # noqa: S606 - our own folder, fixed path
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(EXTENSION)])
+        else:
+            subprocess.Popen(["xdg-open", str(EXTENSION)])
+    except OSError:
+        pass
+    return {"ok": True, "path": str(EXTENSION)}
+
+
 def _int(v, lo: int, hi: int) -> int | None:
     try:
         return max(lo, min(hi, int(v)))
