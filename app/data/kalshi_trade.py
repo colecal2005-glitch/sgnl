@@ -305,20 +305,15 @@ def holdings(legs: list[dict], parlays: list[dict] | None = None) -> dict:
         matched.add(m["ticker"])
     # parlays: a combo market lists its legs' market tickers, so match on the set of leg tickers
     for pl in parlays or []:
-        try:
-            tick = frozenset(m["ticker"] for m in (find_market(pl["slate_date"], x["market"], float(x["line"]), x["player_name"],
-                                                               x.get("team_abbr"), x.get("opp_abbr")) for x in pl["legs"]) if m)
-        except Exception:
-            continue
-        if len(tick) != len(pl["legs"]):
-            continue
+        want = frozenset(board_leg_id(x) for x in pl["legs"])
         for t, p in by_ticker.items():
             if t in matched or not t.startswith("KXMVE"):
                 continue
             cm = _combo_market(t)
-            if cm and cm["leg_tickers"] == tick:
+            if cm and len(cm["leg_ids"]) == len(want) and frozenset(cm["leg_ids"]) == want:
                 out[pl["key"]] = _combo_holding(p, cm)
                 matched.add(t)
+                break
     other = []
     for t, p in by_ticker.items():
         if t in matched:
@@ -411,6 +406,38 @@ def pnl(tz: str = "America/New_York") -> dict:
 
 
 _cm_cache: dict[str, tuple[float, dict]] = {}
+YES_NO = ("dd2", "td3")
+
+
+def series_market(ticker: str) -> tuple[str | None, str | None]:
+    """KXNBAPRA-26DEC26PORWAS-PORTCAMARA33-25 -> ("nba", "pra")."""
+    head = ticker.split("-")[0]
+    for sp, table in (("nba", kalshi.SERIES), ("nfl", kalshi.NFL_SERIES), ("nhl", kalshi.NHL_SERIES)):
+        if head in table:
+            return sp, table[head]
+    return None, None
+
+
+def leg_id(ticker: str, name: str, side: str | None) -> tuple | None:
+    """One bet, however it's written: (market, player, N, over/under). The ladder rung N is the ticker's last part.
+    Name-and-rung keeps working after a leg's own market settles mid-game, when it drops out of the open list."""
+    sp, mk = series_market(ticker)
+    if not mk:
+        return None
+    n = None
+    if mk not in YES_NO:
+        try:
+            n = int(ticker.rsplit("-", 1)[1])
+        except (IndexError, ValueError):
+            return None
+    name = name.rpartition(": ")[0] if ": " in name else name
+    return (mk, _norm(name), n, "under" if side == "no" else "over")
+
+
+def board_leg_id(l: dict) -> tuple:
+    mk = l["market"]
+    return (mk, _norm(l["player_name"]), None if mk in YES_NO else int(round(float(l["line"]) + 0.5)),
+            "under" if l.get("side") == "under" else "over")
 
 
 def _combo_market(ticker: str) -> dict | None:
@@ -425,7 +452,9 @@ def _combo_market(ticker: str) -> dict | None:
     legs = m.get("mve_selected_legs") or []
     names = [x.strip().removeprefix("yes ").removeprefix("no ") for x in (m.get("title") or "").split(",") if x.strip()]
     out = {"leg_tickers": frozenset(x.get("market_ticker") for x in legs if x.get("market_ticker")),
-           "legs": names, "last": _fnum(m.get("last_price_dollars")), "status": m.get("status"), "result": m.get("result")}
+           "legs": names, "last": _fnum(m.get("last_price_dollars")), "status": m.get("status"), "result": m.get("result"),
+           "leg_ids": [leg_id(x.get("market_ticker") or "", nm, x.get("side")) for x, nm in zip(legs, names)]
+           if len(names) == len(legs) else []}
     _cm_cache[ticker] = (time.time(), out)
     return out
 

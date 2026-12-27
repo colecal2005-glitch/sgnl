@@ -65,9 +65,12 @@ def _combine(legs: list[dict]) -> dict:
 
 
 # ------------------------------------------------------------------ add / remove
-def add(entry: dict) -> dict:
+def add(entry: dict, started_ok: bool = False, paid: float | None = None) -> dict:
     """entry = {kind: single|parlay, name?, slate_date, legs: [{player_id, market, line, over_odds | est_odds,
-    our_chance, game_id, ...}]}. Prices and chances are frozen as sent (they came from this app's own API)."""
+    our_chance, game_id, ...}]}. Prices and chances are frozen as sent (they came from this app's own API).
+
+    started_ok / paid: only for a bet already bought on Kalshi (kalshi_import). Its game may have started, and
+    the entry is priced at what you actually paid a contract (0-1) instead of the legs multiplied together."""
     init()
     legs_in = entry.get("legs") or []
     if not legs_in:
@@ -84,7 +87,7 @@ def add(entry: dict) -> dict:
         gid = str(l.get("game_id"))
         if gid not in tips:
             return {"ok": False, "message": f"{l.get('player_name')}: that game isn't on the {date} slate."}
-        if tips[gid] and tips[gid] <= now:
+        if tips[gid] and tips[gid] <= now and not started_ok:
             return {"ok": False, "message": f"{l.get('player_name')}'s game has already started; only before-tip picks count."}
         odds, est = l.get("over_odds"), 0
         if odds is None:
@@ -114,6 +117,8 @@ def add(entry: dict) -> dict:
         if dupe:
             return {"ok": False, "message": f"{l['player_name']} {_ou(l)} {l['line']} is already on your board.", "id": dupe[0]["id"]}
     c = _combine(legs)
+    if paid and 0 < paid < 1:
+        c.update(american_odds=to_american(1 / paid), book_fair=round(paid, 4))
     name = (entry.get("name") or "").strip()[:60] or (
         f"{legs[0]['player_name']} {_ou(legs[0])} {legs[0]['line']}" if kind == "single" else f"{len(legs)}-leg parlay")
     with store.db() as con:
@@ -173,9 +178,27 @@ def _settle(con, entry_id: int) -> None:
         con.execute("UPDATE board_entry SET result=?, hit=? WHERE id=?", (result, hit, entry_id))
 
 
+def _sync_early(today: str) -> None:
+    """Legs settle mid-game the moment they're decided (an Over past the line, an Under that went over), with the
+    stat as it stood then. Once the game logs are in, put the final stat line on them; the result can't change."""
+    from datetime import date, timedelta
+    since = (date.fromisoformat(today) - timedelta(days=3)).isoformat()
+    legs = store.query("SELECT l.entry_id, l.idx, l.player_id, l.game_id, l.market, l.actual FROM board_leg l JOIN board_entry e "
+                       "ON e.id=l.entry_id WHERE l.result IN ('hit','miss') AND e.slate_date BETWEEN ? AND ?", (since, today))
+    if not legs:
+        return
+    with store.db() as con:
+        for l in legs:
+            r = con.execute(f"SELECT {STAT_SQL[l['market']]} AS v FROM game_logs WHERE player_id=? AND game_id=?",
+                            (l["player_id"], l["game_id"])).fetchone()
+            if r is not None and r["v"] is not None and float(r["v"]) != l["actual"]:
+                con.execute("UPDATE board_leg SET actual=? WHERE entry_id=? AND idx=?", (float(r["v"]), l["entry_id"], l["idx"]))
+
+
 def grade(today: str) -> dict:
     """Mark every waiting leg from finished games, then settle the entries. Box scores must already be pulled."""
     init()
+    _sync_early(today)
     legs = store.query("SELECT entry_id, idx, player_id, game_id, market, line, side FROM board_leg l JOIN board_entry e "
                        "ON e.id=l.entry_id WHERE l.result IS NULL AND e.slate_date<=?", (today,))
     if not legs:

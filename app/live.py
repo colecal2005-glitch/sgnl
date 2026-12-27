@@ -17,7 +17,7 @@ import unicodedata
 
 from app import sport, store
 
-TTL_S = 30                       # refresh live numbers at most this often (shared by every server on this PC)
+TTL_S = 15                       # refresh live numbers at most this often (shared by every server on this PC)
 FAIL_TTL_S = 90                  # a failed fetch (game not started, 404) isn't retried for this long
 STALE_OK_S = 1800                # while blocked, keep showing the last numbers up to 30 min old
 SB_URL = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json"
@@ -34,6 +34,7 @@ STAT = {"pts": ("points",), "reb": ("reboundsTotal",), "ast": ("assists",), "3pm
         "pra": ("points", "reboundsTotal", "assists"), "stl": ("steals",), "blk": ("blocks",)}
 TENS = {"dd2": 2, "td3": 3}   # double-/triple-double: 10+ in that many of these
 TEN_KEYS = ("points", "reboundsTotal", "assists", "steals", "blocks")
+PART_NAMES = ("pts", "reb", "ast", "stl", "blk")
 
 
 def stat_value(s: dict, market: str) -> float:
@@ -108,7 +109,9 @@ def _fetch(key: str, url: str, src: str, is_scoreboard: bool = False, transform=
     remembered briefly; while a source is blocking us nothing is requested from it and the last good copy is served."""
     now = time.time()
     good = _load(key)
-    if good and (now - good["t"] < TTL_S or (done and done(good["v"]))):
+    if good and done and done(good["v"]):
+        return good["v"], 0.0                 # finished (a final box score): not stale, it won't change
+    if good and now - good["t"] < TTL_S:
         return good["v"], now - good["t"]
     bad = _load(key + ".err")
     if bad and now - bad["t"] < FAIL_TTL_S and not good:
@@ -190,7 +193,7 @@ def _espn_box(raw: dict, head: dict) -> dict:
             dnp = bool(a.get("didNotPlay")) or not a.get("stats")
             mins = _num(vals.get("minutes"))
             players.append({
-                "personId": -1, "name": a["athlete"]["displayName"],
+                "personId": -1, "espnId": str(a["athlete"].get("id") or ""), "name": a["athlete"]["displayName"],
                 "status": "INACTIVE" if dnp and "COACH" not in (a.get("reason") or "").upper() else "ACTIVE",
                 "played": "1" if not dnp and mins > 0 else "0", "oncourt": "1" if a.get("active") else "0",
                 "statistics": {"points": _num(vals.get("points")), "reboundsTotal": _num(vals.get("rebounds")),
@@ -201,6 +204,7 @@ def _espn_box(raw: dict, head: dict) -> dict:
         teams[_tri(t["team"]["abbreviation"])] = players
     for side in ("homeTeam", "awayTeam"):
         out[side] = {**out.get(side, {}), "players": teams.get(out.get(side, {}).get("teamTricode"), [])}
+    out["plays"] = _espn_plays(raw, out)
     # The summary's own header is fresher than the scoreboard's: use its clock/score when present.
     try:
         hdr = _espn_header({"id": head["espnId"], "competitions": raw["header"]["competitions"]})
@@ -210,6 +214,22 @@ def _espn_box(raw: dict, head: dict) -> dict:
             out[side]["score"] = hdr[side].get("score", out[side].get("score"))
     except (KeyError, IndexError, TypeError):
         pass
+    return out
+
+
+def _espn_plays(raw: dict, head: dict, keep: int = 40) -> list[dict]:
+    """The game's latest plays, oldest first: what happened, game clock, score, and who was in it (ESPN athlete ids)."""
+    away = (head.get("awayTeam") or {}).get("teamTricode") or ""
+    home = (head.get("homeTeam") or {}).get("teamTricode") or ""
+    out = []
+    for p in (raw.get("plays") or [])[-keep:]:
+        per = (p.get("period") or {}).get("number")
+        clock = (p.get("clock") or {}).get("displayValue")
+        out.append({"id": str(p.get("id") or p.get("sequenceNumber") or ""), "text": p.get("text") or (p.get("type") or {}).get("text") or "",
+                    "clock": (f"Q{per}" if per and per <= 4 else f"OT{per - 4}" if per else "") + (f" {clock}" if clock else ""),
+                    "score": f"{away} {p.get('awayScore', '')} - {home} {p.get('homeScore', '')}" if p.get("awayScore") is not None else None,
+                    "scoring": bool(p.get("scoringPlay")), "wall": p.get("wallclock"),
+                    "ath": [str((x.get("athlete") or {}).get("id")) for x in p.get("participants") or [] if (x.get("athlete") or {}).get("id")]})
     return out
 
 
@@ -347,7 +367,8 @@ def board_live(today: str) -> dict:
     since = _since(today)
     legs = store.query(
         "SELECT l.*, e.slate_date FROM board_leg l JOIN board_entry e ON e.id=l.entry_id "
-        "WHERE e.slate_date>=? AND (e.result IS NULL OR l.result IS NULL) ORDER BY l.entry_id, l.idx", (since,))
+        "WHERE e.slate_date>=? AND (e.result IS NULL OR l.result IS NULL OR e.slate_date>=?) ORDER BY l.entry_id, l.idx",
+        (since, today))   # tonight's legs stay tracked after they settle early, so their numbers keep moving
     if not legs:
         return {"legs": {}, "games": {}, "settled": 0, "any_live": False}
     src, errs = None, []
@@ -374,11 +395,16 @@ def board_live(today: str) -> dict:
                       "elapsed": round(_game_elapsed(g), 1),
                       "score": f"{g['awayTeam']['teamTricode']} {g['awayTeam'].get('score', 0)} - "
                                f"{g['homeTeam']['teamTricode']} {g['homeTeam'].get('score', 0)}"
-                      if g.get("awayTeam") and g.get("homeTeam") else None}
-    out, to_grade = {}, []
+                      if g.get("awayTeam") and g.get("homeTeam") else None,
+                      "away": (g.get("awayTeam") or {}).get("teamTricode"), "home": (g.get("homeTeam") or {}).get("teamTricode"),
+                      "away_score": (g.get("awayTeam") or {}).get("score"), "home_score": (g.get("homeTeam") or {}).get("score"),
+                      "plays": (g.get("plays") or [])[-30:]}   # the Live tab shows a game's recent play-by-play
+    out, to_grade, early = {}, [], []
     for l in legs:
         gid, g = l["game_id"], games.get(l["game_id"])
-        row = {"status": "pre", "value": None, "minutes": None, "on_court": None, "proj": None, "state": "waiting"}
+        row = {"status": "pre", "value": None, "minutes": None, "on_court": None, "proj": None, "state": "waiting",
+               "leg": {k: l.get(k) for k in ("entry_id", "idx", "player_id", "player_name", "game_id", "team_abbr", "opp_abbr",
+                                             "market", "line", "side", "slate_date")}}
         if g and g["status"] >= 2 and gid in boxes:
             b = boxes[gid]
             by_name = src == "ESPN"
@@ -398,7 +424,9 @@ def board_live(today: str) -> dict:
                 s = p["statistics"]
                 v = stat_value(s, l["market"])
                 row.update(value=v, minutes=None if nfl else round(_minutes(s.get("minutes")), 1),
-                           on_court=None if nfl else p.get("oncourt") == "1")
+                           on_court=None if nfl else p.get("oncourt") == "1", person=str(p.get("espnId") or p.get("personId") or ""))
+                if l["market"] in TENS:           # double/triple-double: the five counting stats behind it
+                    row["parts"] = {k: float(s.get(src_k) or 0) for k, src_k in zip(PART_NAMES, TEN_KEYS)}
                 if g["elapsed"] >= (8 if nfl else 6) and not final and l["market"] not in ("td", "pass_td", "dd2", "td3", "goals", "ppp"):
                     row["proj"] = round(v * max(full, g["elapsed"]) / g["elapsed"], 1)
                 if l.get("side") == "under":      # No: alive while he's under, dead the moment he passes it
@@ -407,8 +435,10 @@ def board_live(today: str) -> dict:
                     row["state"] = "cleared" if v > l["line"] else ("dead" if final else "alive")
                 if final:
                     to_grade.append((l, v))
+                elif row["state"] in ("cleared", "dead"):
+                    early.append((l, v))      # decided already: an Over past the line, or an Under that went over it
         out[f"{l['entry_id']}|{l['idx']}"] = row
-    settled = _grade_finals(to_grade)
+    settled = _grade_finals(to_grade) + _grade_finals(early)
     stale = max(ages) if ages else 0
     return {"legs": out, "games": games, "settled": settled, "source": src, "stale_s": round(stale),
             "note": f"Live numbers are {round(stale / 60)} min old ({src} is slowing us down)." if stale > 90 else None,
@@ -461,7 +491,13 @@ def grade_picks(today: str) -> int:
 def _grade_finals(rows: list[tuple[dict, float | None]]) -> int:
     """Final box score in hand: grade those legs now (void if he didn't play), then settle their entries."""
     from app import board
+    # legs that settled early: once the final is in, keep their stat line current (the result can't change)
+    fix = [(l, v) for l, v in rows if l["result"] in ("hit", "miss") and v is not None and l.get("actual") != v]
     rows = [(l, v) for l, v in rows if l["result"] is None]
+    if fix:
+        with store.db() as con:
+            for l, v in fix:
+                con.execute("UPDATE board_leg SET actual=? WHERE entry_id=? AND idx=?", (v, l["entry_id"], l["idx"]))
     if not rows:
         return 0
     with store.db() as con:

@@ -75,7 +75,8 @@
     { key: "lineups", name: "Lineups" },
     { key: "odds", name: "DK lines" }
   ];
-  var STEPS = ["Signal sheet", "Positions", "Track record", "Friends"];
+  var STEPS = ["Signal sheet", "Positions", "Live", "Track record", "Friends"];
+  var ST = { sheet: 0, pos: 1, live: 2, track: 3, friends: 4 };
   var ODDS_PICKS = [200, 300, 500, 800, 1000];
   var SVGNS = "http://www.w3.org/2000/svg";
   var TIERS = ["Strong", "Solid", "Lean", "None"];
@@ -131,6 +132,7 @@
     l20: 60,               // percent in the UI; sent as fraction
     minEdge: "lean",       // any | lean | solid | strong
     positionsOnly: false,  // Hit my targets: build only from today's positions
+    ignoreTargets: false,  // Hit my targets: skip odds/hit targets, just the best-value parlays
     draft: null,           // Hit my targets: edits waiting for the Build button
     date: null,            // slate date YYYY-MM-DD; null = today (server decides)
     dates: [],             // [{date, label: Today|Tomorrow, games, props}]
@@ -373,6 +375,7 @@
       min_edge: state.minEdge,
       target_mode: state.mode,
       positions_only: state.mode === "targets" && state.positionsOnly,
+      ignore_targets: state.mode === "targets" && state.ignoreTargets,
       date: state.date || state.slateDate
     };
   }
@@ -714,7 +717,7 @@
 
   function renderStep() {
     var body = clear($("step-body"));
-    var fns = [stepBrowse, positionsPage, trackPage, friendsPage];
+    var fns = [stepBrowse, positionsPage, livePage, trackPage, friendsPage];
     body.appendChild(fns[state.step]());
   }
 
@@ -743,7 +746,7 @@
       if (results.period === "day" && !results.date) results.date = d.start;
       results.key = results.period + "|" + (results.date || "");
     }, function (e) { results.error = e.message; })
-      .then(function () { results.loading = false; if (state.step === 2) renderStep(); });
+      .then(function () { results.loading = false; if (state.step === ST.track) renderStep(); });
   }
 
   function refreshScores() {
@@ -767,21 +770,21 @@
     fr.loading = true; fr.error = null;
     api("/api/friends" + (force ? "?force=true" : "")).then(function (d) { fr.data = d; fr.at = Date.now(); },
       function (e) { fr.error = e.message; })
-      .then(function () { fr.loading = false; if (state.step === 3) renderStep(); });
+      .then(function () { fr.loading = false; if (state.step === ST.friends) renderStep(); });
   }
   function syncFriends() {
     fr.syncing = true; fr.msg = null; renderStep();
     api("/api/friends/sync", { method: "POST", headers: { "X-Signals-Trade": "1" } })
       .then(function (d) { fr.data = d; fr.at = Date.now(); fr.msg = d.push && !d.push.ok ? { kind: "bad", text: d.push.message } : null; },
         function (e) { fr.msg = { kind: "bad", text: e.message }; })
-      .then(function () { fr.syncing = false; if (state.step === 3) renderStep(); });
+      .then(function () { fr.syncing = false; if (state.step === ST.friends) renderStep(); });
   }
   function copyFriendEntry(e, k) {
     fr.busy[k] = true; fr.msg = null; renderStep();
     api("/api/friends/copy", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { entry: e } })
       .then(function (r) { fr.msg = { kind: r.ok ? "good" : "bad", text: r.message }; if (r.ok) boardChanged(); },
         function (err) { fr.msg = { kind: "bad", text: err.message }; })
-      .then(function () { delete fr.busy[k]; if (state.step === 3) renderStep(); });
+      .then(function () { delete fr.busy[k]; if (state.step === ST.friends) renderStep(); });
   }
   // a position leg (his or yours) in the shape the parlay builder uses, at the price and chance locked in
   function friendSlipLeg(l) {
@@ -837,11 +840,11 @@
     if (fr.error && !d) { wrap.appendChild(h("div", { class: "empty error" }, h("strong", null, "Friends isn't available here"), fr.error)); return wrap; }
     if (!d) { wrap.appendChild(h("div", { class: "drawer-loading" }, h("span", { class: "spinner" }), "Loading…")); return wrap; }
     if (!d.configured || !fr.share) {
-      if (!fr.share) api("/api/settings").then(function (sd) { fr.share = sd.share; stg.data = sd; if (state.step === 3) renderStep(); }, function () {});
+      if (!fr.share) api("/api/settings").then(function (sd) { fr.share = sd.share; stg.data = sd; if (state.step === ST.friends) renderStep(); }, function () {});
       if (!d.configured) {
         wrap.appendChild(h("section", { class: "section share-setup" }, h("h3", { class: "section-title" }, "See each other's positions"),
           h("p", { class: "section-sub" }, "You both add positions as usual. His show up here, and you can add any of them to yours."),
-          fr.share ? shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === 3) renderStep(); if (fr.share && fr.share.configured) loadFriends(true); }) : null));
+          fr.share ? shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === ST.friends) renderStep(); if (fr.share && fr.share.configured) loadFriends(true); }) : null));
         return wrap;
       }
     }
@@ -849,7 +852,7 @@
     if (!d.friends.length) {
       wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "Waiting for your friend"),
         "Send him your share code. His positions show up here once he joins and his app is open."));
-      if (fr.share) wrap.appendChild(shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === 3) renderStep(); }));
+      if (fr.share) wrap.appendChild(shareBox(fr.share, function () { fr.share = stg.data ? stg.data.share : fr.share; if (state.step === ST.friends) renderStep(); }));
       return wrap;
     }
     d.friends.forEach(function (f) {
@@ -1093,7 +1096,7 @@
     if (pnl.busy || (!force && Date.now() - pnl.at < 30000)) return;
     pnl.busy = true;
     api("/api/kalshi/pnl").then(function (r) { pnl.data = r; pnl.err = null; }, function (e) { pnl.err = e.message; })
-      .then(function () { pnl.busy = false; pnl.at = Date.now(); if (state.step === 2) safeRender(); });
+      .then(function () { pnl.busy = false; pnl.at = Date.now(); if (state.step === ST.track) safeRender(); });
   }
   function pnlMoney(v) { return (v > 0 ? "+$" : v < 0 ? "−$" : "$") + Math.abs(v).toFixed(2); }
   function pnlPanel() {
@@ -1360,7 +1363,7 @@
     today: null, todayKey: null, busy: {}, live: null, liveAt: null, liveTimer: null };
 
   // Live: while My Board is on screen, pull in-game numbers every 30s. Finals get graded server-side.
-  function boardVisible() { return (state.step === 1 || state.step === 2) && !document.hidden; }
+  function boardVisible() { return (state.step === ST.pos || state.step === ST.live || state.step === ST.track) && !document.hidden; }
   // Re-render for live updates, but not while you're typing in a box or have a dropdown open on the page
   function safeRender() {
     var a = document.activeElement;
@@ -1369,37 +1372,57 @@
   }
   function pollLive() {
     clearTimeout(board.liveTimer);
-    if (document.hidden && !notif.on) { board.liveTimer = setTimeout(pollLive, 5000); return; }   // alerts on: keep polling in the background
-    var fast = false;
+    var fast = false;   // keeps polling in the background too: anything on your positions should land right away
     api("/api/board/live").then(function (r) {
       detectFlashes(r);
       board.live = r; board.liveAt = new Date(); fast = !!r.any_live;
       renderTicker(false);
       if (r.settled) { boardChanged(); }
-      if (boardVisible()) { if (state.step === 1) loadHoldings(); safeRender(); focusEntry(); }
+      if (boardVisible()) { if (state.step === ST.pos || state.step === ST.live) loadHoldings(); if (state.step === ST.live) loadLive(false); safeRender(); focusEntry(); focusLive(); }
     }, function () { /* keep the last numbers */ })
-      .then(function () { board.liveTimer = setTimeout(pollLive, fast ? 20000 : 30000); });
+      .then(function () { board.liveTimer = setTimeout(pollLive, fast ? 15000 : 30000); });
   }
 
   // ------------------------------------------------------------------ score flashes
   // Each poll, compare every live leg's number with the last poll. When it goes up, flash a banner
   // with his bar, clock and pace, and a link straight to the position.
-  var flash = { prev: null, seen: {} };
+  // His plays in this game we haven't shown yet (ESPN play-by-play), newest last, at most 3.
+  function newPlays(g, person) {
+    if (!g || !g.plays || !person || person === "-1") return [];
+    var mine = g.plays.filter(function (p) { return p.ath && p.ath.indexOf(person) >= 0 && !flash.used[p.id]; });
+    mine.forEach(function (p) { flash.used[p.id] = 1; });
+    return mine.slice(-3).map(function (p) { return { id: p.id, text: p.text, clock: p.clock, score: p.score }; });
+  }
+  function clockTime(t) { return new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
+  // The last numbers are kept in localStorage, so what happened while SGNL was closed still lands when it opens.
+  var flash = { prev: null, seen: {}, used: {} };
+  function prevKey() { return "live-prev-" + SPORT; }
+  function loadPrev() { try { var o = JSON.parse(localStorage.getItem(prevKey()) || "null"); return o && Date.now() - o.t < 12 * 3600e3 ? o.v : null; } catch (e) { return null; } }
+  function savePrev(v) { try { localStorage.setItem(prevKey(), JSON.stringify({ t: Date.now(), v: v })); } catch (e) { /* private mode */ } }
   function detectFlashes(r) {
     var legs = (r && r.legs) || {}, now = {}, hits = {};
     var byId = {};
     (board.today || []).forEach(function (e) { byId[e.id] = e; });
+    if (!flash.prev) flash.prev = loadPrev() || {};
+    var first = !Object.keys(flash.prev).length;
     Object.keys(legs).forEach(function (k) {
       var x = legs[k];
       if (x.value == null) return;
-      now[k] = { v: x.value, st: x.state };
-      if (!flash.prev || !flash.prev[k]) return;
-      var before = flash.prev[k], d = x.value - before.v;
+      now[k] = { v: x.value, st: x.state, p: x.parts || null };
+      if (first) return;              // nothing to compare with yet (first time ever on this computer)
+      // no number last time = the game just started for him: count from 0, so his first basket shows too
+      var before = flash.prev[k] || { v: 0, st: "alive", p: x.parts ? {} : null }, d = x.value - before.v, ups = null;
+      if (x.parts && before.p) {          // double props: any of his five stats going up counts
+        ups = DBL_STATS.map(function (s) { return { k: s, d: (Number(x.parts[s]) || 0) - (Number(before.p[s]) || 0) }; })
+          .filter(function (u) { return u.d > 0; });
+        d = ups.reduce(function (t, u) { return t + u.d; }, 0);
+      }
       var clearedNow = x.state === "cleared" && before.st !== "cleared";
       if (d <= 0 && !clearedNow) return;
       var parts = k.split("|"), e = byId[parts[0]];
-      var l = e && e.legs.filter(function (g) { return String(g.idx) === parts[1]; })[0];
+      var l = (e && e.legs.filter(function (g) { return String(g.idx) === parts[1]; })[0]) || x.leg;   // any slate, not just the one on screen
       if (!l) return;
+      if (!e) e = { id: Number(parts[0]) };
       var key = l.player_id + "|" + l.market + "|" + (isUnder(l) ? "u" : "o");
       if (hits[key]) {
         var hk = hits[key]; hk.count++;
@@ -1408,9 +1431,11 @@
         return;
       }
       var g = r.games ? r.games[l.game_id] : null;
-      hits[key] = { eid: e.id, leg: l, live: x, game: g, delta: d, cleared: clearedNow, count: 1, lines: [l.line] };
+      hits[key] = { eid: e.id, leg: l, live: x, game: g, delta: d, cleared: clearedNow, count: 1, lines: [l.line], ups: ups,
+        plays: newPlays(g, x.person) };
     });
     flash.prev = now;
+    savePrev(now);
     Object.keys(hits).forEach(function (k) { showFlash(hits[k]); });
   }
   // ------------------------------------------------------------------ live feed box
@@ -1430,7 +1455,8 @@
     feedItems().unshift({ id: Date.now() + "-" + Math.random().toString(36).slice(2, 6), t: Date.now(), eid: f.eid,
       pid: l.player_id, gid: l.game_id, name: l.player_name, team: l.team_abbr, opp: l.opp_abbr, market: l.market,
       line: l.line, lines: (f.lines || [l.line]).slice().sort(function (a, b) { return a - b; }), delta: f.delta, cleared: !!f.cleared, value: x.value || 0, proj: x.proj, state: x.state,
-      clock: g ? g.text : null, side: l.side || "over" });
+      clock: g ? g.text : null, side: l.side || "over", parts: x.parts || null, ups: f.ups || null,
+      person: x.person || null, plays: f.plays || [], score: g ? g.score : null });
     feed.items = feed.items.slice(0, 60);
     try { localStorage.setItem(feedKey(), JSON.stringify(feed.items)); } catch (e) { /* private mode: keep it in memory */ }
     renderTicker(true);
@@ -1444,6 +1470,24 @@
     for (var i = 0; i < ls.length; i++) if (ls[i] > v) return ls[i];
     return ls[ls.length - 1];
   }
+  // Double-/triple-double: his five counting stats, how many are in double digits, and what's still missing.
+  var DBL_NEED = { dd2: 2, td3: 3 }, DBL_STATS = ["pts", "reb", "ast", "stl", "blk"];
+  function isDbl(m) { return !!DBL_NEED[m]; }
+  function dblInfo(parts, market, under) {
+    var need = DBL_NEED[market], p = parts || {};
+    var vals = DBL_STATS.map(function (k) { return { k: k, v: Number(p[k]) || 0 }; }).sort(function (a, b) { return b.v - a.v; });
+    var tens = vals.filter(function (x) { return x.v >= 10; }).length, got = tens >= need;
+    var top = vals.slice(0, need), short = top.filter(function (x) { return x.v < 10; });
+    var pct = Math.round(top.reduce(function (s, x) { return s + Math.min(x.v, 10); }, 0) / (need * 10) * 100);
+    var name = market === "td3" ? "triple-double" : "double-double";
+    var words = got ? (under ? "Got the " + name + ", the No is dead" : "Has the " + name)
+      : tens + " of " + need + " in double digits · " + short.map(function (x) { return marketShort(x.k) + " " + (10 - x.v) + " to go"; }).join(", ");
+    return { need: need, tens: tens, got: got, pct: got ? 100 : pct, words: words, vals: vals,
+      line: DBL_STATS.filter(function (k) { return (Number(p[k]) || 0) > 0 || k === "pts" || k === "reb" || k === "ast"; })
+        .map(function (k) { var v = Number(p[k]) || 0; return marketShort(k) + " " + fmtNum(v) + (v >= 10 ? "✓" : ""); }).join(" · ") };
+  }
+  function dblParts(d) { return d && d.length ? d.map(function (x) { return "+" + fmtNum(x.d) + " " + marketShort(x.k); }).join(" ") : ""; }
+
   // pace = on track to cash: Over projected past the line, Under projected to stay below it
   function onPace(proj, line, under) { return proj == null ? null : under ? proj < line : proj > line; }
   function paceCls(st, proj, line, under) {
@@ -1467,6 +1511,7 @@
   }
   function feedDetail(it) {
     var t = feedTickets(it), r = (t[0] && t[0].r) || null, g = board.live && board.live.games ? board.live.games[it.gid] : null;
+    if (isDbl(it.market)) return dblDetail(it, t, r, g);
     var v = r && r.value != null ? r.value : it.value, proj = r ? r.proj : it.proj;
     var line = feedLine(it, v), st = r && r.state === "dead" ? "dead" : v > line ? "cleared" : (r ? r.state : it.state);
     if (st === "cleared" && v <= line) st = "alive";
@@ -1496,6 +1541,29 @@
       }));
   }
 
+  function dblDetail(it, t, r, g) {
+    var u = isUnder(it), info = dblInfo((r && r.parts) || it.parts, it.market, u);
+    var cls = info.got ? (u ? "bad" : "good") : "pace";
+    return h("div", { class: "fd-detail " + cls + (u ? " under" : "") },
+      h("div", { class: "fdd-row" }, h("b", { class: "fdd-num" }, info.tens + " of " + info.need + " in double digits"),
+        h("span", { class: "fdd-need" }, info.got ? (u ? "✗ dead" : "✓ hit") : u ? "No: alive" : "not yet")),
+      h("div", { class: "fdd-bar" }, h("span", { style: { width: info.pct + "%" } })),
+      h("div", { class: "dbl-stats" }, info.vals.map(function (x) {
+        return h("span", { class: "dbl-st" + (x.v >= 10 ? " on" : "") }, h("b", null, fmtNum(x.v)), " " + marketShort(x.k));
+      })),
+      h("div", { class: "fdd-meta" }, [info.got ? null : info.words.split(" · ")[1], g ? g.text : it.clock,
+        r && r.minutes != null ? Math.round(r.minutes) + " min" : null,
+        r && r.status === "live" ? (r.on_court ? "on the floor" : "on the bench") : null, g && g.score ? g.score : null].filter(Boolean).join(" · ")),
+      h("div", { class: "fdd-tk-h" }, t.length ? "On " + t.length + " ticket" + (t.length > 1 ? "s" : "") : "Not on any ticket today"),
+      t.map(function (x) {
+        var e = x.e;
+        return h("button", { type: "button", class: "fdd-tk", onclick: function (ev) { ev.stopPropagation(); goToEntry(e.id); } },
+          h("span", { class: "fdd-tk-name" }, (e.kind === "parlay" ? (e.name || e.n_legs + "-leg parlay") : "Single") + " · " + (u ? "No " : "Yes ") + marketShort(it.market),
+            h("span", { class: "muted" }, " " + (e.american_odds != null ? fmtOdds(e.american_odds) : ""))),
+          entryStatus(e), h("span", { class: "fdd-go", "aria-hidden": "true" }, "→"));
+      }));
+  }
+
   function renderTicker(fresh) {
     var items = feedItems();
     var el = $("ticker");
@@ -1520,6 +1588,10 @@
       h("i", { class: "live-dot" + (live ? "" : " off") }), h("span", { class: "tk-title" }, feed.collapsed ? "Live" : "Live feed"),
       h("span", { class: "tk-count" }, items.length ? String(items.length) : ""),
       h("span", { class: "tk-caret", "aria-hidden": "true" }, feed.collapsed ? "▴" : "▾")));
+    hw.appendChild(h("button", { type: "button", class: "tk-full", title: "Open the Live tab: every pick and the play-by-play",
+      "aria-label": "Open the Live tab", onclick: function () { openLive(); } },
+      s("svg", { viewBox: "0 0 24 24", width: "14", height: "14", "aria-hidden": "true" },
+        s("path", { d: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7", fill: "none", stroke: "currentColor", "stroke-width": "1.9", "stroke-linecap": "round", "stroke-linejoin": "round" }))));
     hw.appendChild(bell);
     if (!feed.collapsed) {
       var list = h("div", { class: "tk-list" });
@@ -1530,14 +1602,20 @@
         var u = isUnder(it), cls = paceCls(it.cleared ? "cleared" : it.state, it.proj, it.line, u), open = feed.open != null && feed.open === it.id;
         var last = it.name.split(" ").slice(1).join(" ") || it.name;
         var ln = u ? it.line : feedLine(it, it.value), pct = Math.min(100, (it.value / Math.max(ln, 0.5)) * 100);
+        var dbl = isDbl(it.market) && it.parts ? dblInfo(it.parts, it.market, u) : null;
+        if (dbl) { pct = dbl.pct; cls = dbl.got ? (u ? "bad" : "good") : u ? "pace" : ""; }
         list.appendChild(h("div", { class: "tk-item" + (open ? " open" : "") + (fresh && i === 0 ? " new" : "") },
           h("button", { type: "button", class: "tk-row " + cls + (u ? " under" : ""), "aria-expanded": String(open),
+            title: dbl ? dbl.line + "\n" + dbl.words : null,
             onclick: function () { feed.open = open ? null : it.id; renderTicker(false); } },
-            h("b", { class: "tk-d" }, it.cleared ? "✓" : "+" + fmtNum(it.delta)),
-            h("span", { class: "tk-n" }, h("span", { class: "tk-name" }, last), h("span", { class: "tk-m" }, " " + (u ? "U " : "") + marketShort(it.market)),
+            h("b", { class: "tk-d" }, it.cleared || (dbl && dbl.got && !u) ? "✓" : dbl && dbl.got ? "✗" : "+" + fmtNum(it.delta)),
+            h("span", { class: "tk-n" }, h("span", { class: "tk-name" }, last),
+              h("span", { class: "tk-m" }, " " + (u ? (dbl ? "No " : "U ") : "") + marketShort(it.market) + (dbl && it.ups && it.ups.length ? " · " + dblParts(it.ups) : "")),
               h("span", { class: "tk-bar" }, h("span", { style: { width: pct + "%" } }))),
-            h("span", { class: "tk-v" }, fmtNum(it.value) + "/" + (u ? "U" : "") + ln),
+            h("span", { class: "tk-v" }, dbl ? dbl.tens + "/" + dbl.need : fmtNum(it.value) + "/" + (u ? "U" : "") + ln),
             h("span", { class: "tk-ago" }, feedAgo(it.t))),
+          h("div", { class: "tk-sub" },
+            h("span", { class: "tk-ts" }, [clockTime(it.t), it.clock, it.score].filter(Boolean).join(" · "))),
           open ? feedDetail(it) : null));
       });
       el.appendChild(list);
@@ -1578,6 +1656,17 @@
       : dead ? "Went over the line, the Under is dead"
       : u ? fmtNum(line - v) + " to spare" + (x.proj != null ? " · " + paceWords(x.proj, line, u) : "")
       : Math.max(0, Math.ceil(line - v + 1e-9)) + " to go" + (x.proj != null ? " · " + paceWords(x.proj, line, u) : "");
+    if (isDbl(l.market) && x.parts) {
+      var di = dblInfo(x.parts, l.market, u);
+      return { eid: f.eid, tone: di.got ? (u ? "bad" : "good") : "pace", cleared: di.got && !u, dead: di.got && u,
+        delta: dblParts(f.ups) || "+" + fmtNum(f.delta), name: l.player_name, last: last,
+        bet: (u ? "No " : "Yes ") + marketName(l.market) + " · " + (l.team_abbr || "") + (l.opp_abbr ? " vs " + l.opp_abbr : ""),
+        what: marketShort(l.market), num: String(di.tens), line: String(di.need), bar: di.pct, clock: g ? g.text : null,
+        foot: di.line + " · " + di.words + (tk ? " · on " + tk + " ticket" + (tk > 1 ? "s" : "") : ""),
+        key: l.player_id + "|" + l.market + "|" + (u ? "u" : "o") };
+    }
+    var playTxt = (f.plays || []).map(function (p) { return p.text; }).join(" · ");
+    if (playTxt) foot = playTxt + " · " + foot;
     return { eid: f.eid, tone: tone, cleared: cleared, dead: dead, delta: "+" + fmtNum(f.delta),
       name: l.player_name, last: last, bet: (u ? "U " : "O ") + line + " " + marketShort(l.market) + " · " + (l.team_abbr || "") + (l.opp_abbr ? " vs " + l.opp_abbr : ""),
       num: fmtNum(v), line: (u ? "U " : "") + line, bar: Math.min(100, (v / Math.max(line, 0.5)) * 100),
@@ -1598,10 +1687,11 @@
     if (old) old.remove();
     var mark = a.cleared ? "✓" : a.dead ? "✗" : a.delta;
     var card = h("div", { class: "nt " + a.tone, "data-key": a.key || "demo", role: "status", title: a.demo ? a.foot : [a.name, a.bet, a.foot, a.clock].filter(Boolean).join("\n"),
-        onclick: function () { if (a.eid != null) goToEntry(a.eid); close(); } },
+        onclick: function () { if (a.eid != null) openLive(a.key); close(); } },
       h("b", { class: "nt-d" }, mark),
-      h("span", { class: "nt-t" }, a.demo ? a.name : h("span", null, h("b", null, a.last || a.name), " " + a.num + "/" + a.line + " " + (a.bet.split(" · ")[0].split(" ").slice(2).join(" "))),
-        h("span", { class: "nt-s" }, a.demo ? "You'll get a note here each time your players move" : a.cleared ? "cleared" : a.dead ? "went over" : a.foot.split(" · ").slice(0, 2).join(" · "))));
+      h("span", { class: "nt-t" }, a.demo ? a.name : h("span", null, h("b", null, a.last || a.name), " " + a.num + "/" + a.line + " " + (a.what != null ? a.what : a.bet.split(" · ")[0].split(" ").slice(2).join(" "))),
+        h("span", { class: "nt-s" }, a.demo ? "You'll get a note here each time your players move" : a.what != null ? a.delta + " · " + a.foot.split(" · ").slice(-2, -1)[0]
+          : a.cleared ? "cleared" : a.dead ? "went over" : a.foot.split(" · ").slice(0, 2).join(" · "))));
     notif.stack.appendChild(card);
     while (notif.stack.children.length > 3) notif.stack.firstChild.remove();
     var timer = setTimeout(close, 5000);
@@ -1615,7 +1705,7 @@
       var n = new Notification((a.cleared ? "✓ " : a.dead ? "✗ " : a.delta + "  ") + a.name + "  " + a.num + " / " + a.line, {
         body: a.bet + "\n" + a.foot + (a.clock ? "\n" + a.clock : ""), tag: a.key, renotify: true,
         icon: alertArt(a, 192, 192), silent: true });
-      n.onclick = function () { window.focus(); if (a.eid != null) goToEntry(a.eid); n.close(); };
+      n.onclick = function () { window.focus(); if (a.eid != null) openLive(a.key); n.close(); };
     } catch (e) { /* some browsers only allow notifications from a service worker */ }
   }
   function alertArt(a, w, hgt) {
@@ -1655,11 +1745,166 @@
   window.__signalsAlert = function (f, art) { var a = f.leg ? flashInfo(f) : f; return art ? alertArt(a, 720, 360) : showAlert(a); };   // for testing from the console
   window.__signalsFlash = showFlash;   // for testing from the console
 
+  // ------------------------------------------------------------------ Live tab
+  // Every leg on tonight's positions, grouped by game: the picks with their live bars on one side and the game's
+  // play-by-play on the other. Click a pick for what you have riding on it and the analysis.
+  var lv = { data: null, at: 0, loading: false, err: null, open: null, focus: null };
+  function loadLive(force) {
+    if (lv.loading || (!force && lv.data && Date.now() - lv.at < 60000)) return;
+    lv.loading = true;
+    api("/api/board?period=today").then(function (d) { lv.data = d; lv.err = null; lv.at = Date.now(); },
+      function (e) { lv.err = e.message; })
+      .then(function () { lv.loading = false; if (state.step === ST.live) { safeRender(); focusLive(); } });
+  }
+  function pickKey(l) { return l.player_id + "|" + l.market + "|" + (isUnder(l) ? "u" : "o"); }
+  function openLive(key) { if (key) { lv.open = key; lv.focus = key; } setStep(ST.live); focusLive(); }
+  function focusLive(tries) {
+    if (!lv.focus) return;
+    var el = document.querySelector('[data-pick="' + lv.focus + '"]');
+    if (!el) { if ((tries || 0) < 30) setTimeout(function () { focusLive((tries || 0) + 1); }, 150); return; }
+    lv.focus = null;
+    setTimeout(function () {
+      var cur = document.querySelector('[data-pick="' + el.getAttribute("data-pick") + '"]'); if (!cur) return;
+      var r = cur.getBoundingClientRect();
+      window.scrollTo({ top: window.scrollY + r.top - Math.max(80, window.innerHeight / 3), behavior: "smooth" });
+      cur.classList.remove("hl"); void cur.offsetWidth; cur.classList.add("hl");
+    }, 250);
+  }
+  // A position's units: settled = what it won or lost at 1u, open = what it would win.
+  function entryUnits(e) {
+    if (e.american_odds == null) return null;
+    var win = dec(e.american_odds) - 1;
+    if (e.result === "hit") return { cls: "pos", big: "+" + win.toFixed(2) + "u", sub: "won" };
+    if (e.result === "miss") return { cls: "neg", big: "−1.00u", sub: "lost" };
+    if (e.result === "void") return { cls: "", big: "0.00u", sub: "void" };
+    return { cls: "open", big: "+" + win.toFixed(2) + "u", sub: "to win · risk 1u" };
+  }
+  function liveGroups() {
+    var entries = (lv.data && lv.data.entries) || board.today || [];
+    var games = {}, order = [];
+    entries.forEach(function (e) {
+      e.legs.forEach(function (l) {
+        if (!l.game_id) return;
+        var g = games[l.game_id];
+        if (!g) { g = games[l.game_id] = { gid: l.game_id, picks: {}, list: [], teams: [l.team_abbr, l.opp_abbr] }; order.push(g); }
+        var k = pickKey(l), p = g.picks[k];
+        if (!p) { p = g.picks[k] = { key: k, l: l, tix: [], lines: [] }; g.list.push(p); }
+        p.tix.push({ e: e, l: l });
+        if (p.lines.indexOf(l.line) < 0) p.lines.push(l.line);
+      });
+    });
+    order.forEach(function (g) {
+      g.live = liveGame({ game_id: g.gid });
+      g.list.forEach(function (p) { p.r = liveLeg(p.tix[0].e, p.tix[0].l); });
+      g.list.sort(function (a, b) { return (a.l.player_name || "").localeCompare(b.l.player_name || ""); });
+    });
+    var rankSt = { 2: 0, 1: 1, 3: 2 };
+    order.sort(function (a, b) { var sa = a.live ? rankSt[a.live.status] : 1, sb = b.live ? rankSt[b.live.status] : 1; return (sa == null ? 1 : sa) - (sb == null ? 1 : sb); });
+    return { games: order, entries: entries };
+  }
+  function livePage() {
+    loadLive(false);
+    if (!board.liveTimer) pollLive();
+    if (!board.hold && !board.holdBusy) loadHoldings();
+    var wrap = h("div", { class: "page live-page" });
+    var L = board.live;
+    wrap.appendChild(pageHead("Live", "Every pick on tonight's positions · play-by-play · updates every 15 seconds"));
+    if (L && L.error) wrap.appendChild(h("p", { class: "muted small" }, L.error));
+    if (L && L.note) wrap.appendChild(h("p", { class: "muted small" }, L.note));
+    if (lv.err && !lv.data) { wrap.appendChild(h("div", { class: "empty" }, lv.err)); return wrap; }
+    if (!lv.data && !board.today) { wrap.appendChild(h("div", { class: "empty" }, "Loading your positions…")); return wrap; }
+    var G = liveGroups();
+    if (!G.games.length) { wrap.appendChild(h("div", { class: "empty" }, h("strong", null, "No positions tonight"), "Take a position on the Signal sheet and it shows up here once the game starts.")); return wrap; }
+    // tickets strip: every position with its status, units and a jump to it
+    var tot = { won: 0, risk: 0, live: 0 };
+    G.entries.forEach(function (e) {
+      var u = entryUnits(e); if (!u) return;
+      if (e.result === "hit") tot.won += dec(e.american_odds) - 1; else if (e.result === "miss") tot.won -= 1;
+      else if (e.result == null) { tot.risk += 1; tot.live += dec(e.american_odds) - 1; }
+    });
+    wrap.appendChild(h("div", { class: "lv-sum" },
+      h("span", { class: "lv-sum-k" }, "Settled tonight"), h("b", { class: tot.won > 0.004 ? "pos" : tot.won < -0.004 ? "neg" : "" }, (tot.won >= 0 ? "+" : "−") + Math.abs(tot.won).toFixed(2) + "u"),
+      h("span", { class: "lv-sum-k" }, "Still open"), h("b", null, tot.risk + "u risked · up to +" + tot.live.toFixed(2) + "u")));
+    wrap.appendChild(h("div", { class: "lv-tix" }, G.entries.map(function (e) {
+      var u = entryUnits(e);
+      return h("button", { type: "button", class: "lv-tk", title: "Go to this position", onclick: function () { goToEntry(e.id); } },
+        h("span", { class: "lv-tk-n" }, e.kind === "parlay" ? (e.name || e.n_legs + "-leg parlay") : (e.legs[0].player_name + " " + bet(e.legs[0], "O ", marketShort))),
+        entryStatus(e), u ? h("span", { class: "lv-tk-u " + u.cls }, u.big) : null);
+    })));
+    var grid = h("div", { class: "lv-grid" });
+    G.games.forEach(function (g) { grid.appendChild(liveGameCard(g)); });
+    wrap.appendChild(grid);
+    return wrap;
+  }
+  function liveGameCard(g) {
+    var gl = g.live, st = gl ? gl.status : 1;
+    var mine = {};
+    g.list.forEach(function (p) { if (p.r && p.r.person && p.r.person !== "-1") mine[p.r.person] = (p.l.player_name || "").split(" ").slice(1).join(" ") || p.l.player_name; });
+    var plays = gl && gl.plays ? gl.plays.slice().reverse() : [];
+    var head = h("div", { class: "lv-gh" },
+      h("i", { class: "live-dot" + (st === 2 ? "" : " off") }),
+      gl && gl.away ? h("span", { class: "lv-score" }, h("span", null, gl.away + " "), h("b", null, String(gl.away_score != null ? gl.away_score : "")),
+        h("span", { class: "muted" }, "  –  "), h("b", null, String(gl.home_score != null ? gl.home_score : "")), h("span", null, " " + gl.home))
+        : h("span", { class: "lv-score" }, gl && gl.score ? gl.score : g.teams.filter(Boolean).join(" v ")),
+      h("span", { class: "lv-clock" + (st === 2 ? " on" : "") }, gl ? gl.text : "Not started"),
+      h("span", { class: "spacer" }),
+      h("span", { class: "muted small" }, g.list.length + " pick" + (g.list.length > 1 ? "s" : "")));
+    var picks = h("div", { class: "lv-picks" }, g.list.map(function (p) { return livePickRow(p, gl); }));
+    var pbp = h("div", { class: "lv-pbp" },
+      h("div", { class: "lv-pbp-h" }, "Play-by-play"),
+      plays.length ? h("div", { class: "lv-pbp-list" }, plays.map(function (pl) {
+        var who = (pl.ath || []).filter(function (a) { return mine[a]; }).map(function (a) { return mine[a]; });
+        return h("div", { class: "lv-pl" + (who.length ? " his" : "") + (pl.scoring ? " score" : "") },
+          h("span", { class: "lv-pl-c" }, pl.clock || ""),
+          h("span", { class: "lv-pl-t" }, who.length ? h("span", { class: "lv-pl-who" }, who.join(", ")) : null, pl.text),
+          pl.scoring && pl.score ? h("span", { class: "lv-pl-s" }, pl.score) : null);
+      })) : h("p", { class: "muted small" }, st === 2 ? "Play-by-play is loading…" : st === 3 ? "Final." : "Starts when the game tips."));
+    return h("section", { class: "lv-game" + (st === 2 ? " live" : st === 3 ? " final" : "") }, head, h("div", { class: "lv-gb" }, picks, pbp));
+  }
+  function livePickRow(p, gl) {
+    var l = p.l, e0 = p.tix[0].e, open = lv.open === p.key;
+    var row = h("div", { class: "lv-pick" + (open ? " open" : ""), "data-pick": p.key },
+      h("button", { type: "button", class: "lv-pick-b", "aria-expanded": String(open), onclick: function () { lv.open = open ? null : p.key; renderStep(); } },
+        h("span", { class: "lv-pick-n" }, h("strong", null, l.player_name), " ",
+          h("span", { class: "muted" }, YES_NO[l.market] ? bet(l, "O ", marketShort) : (isUnder(l) ? "U " : "O ") + p.lines.slice().sort(function (a, b) { return a - b; }).join(" / ") + " " + marketShort(l.market))),
+        h("span", { class: "lv-pick-t muted small" }, p.tix.length + " ticket" + (p.tix.length > 1 ? "s" : "") + " ▾")),
+      liveCell(e0, l),
+      open ? livePickDetail(p, gl) : null);
+    return row;
+  }
+  function livePickDetail(p, gl) {
+    var l = p.l, r = p.r || {};
+    var single = p.tix.filter(function (t) { return t.e.kind !== "parlay"; })[0];
+    var mkt = single && single.e.book_fair != null ? single.e.book_fair : l.over_odds != null ? 1 / dec(l.over_odds) : null;
+    var edge = l.our_chance != null && mkt != null ? l.our_chance - mkt : null;
+    var his = gl && gl.plays && r.person ? gl.plays.filter(function (pl) { return pl.ath && pl.ath.indexOf(r.person) >= 0; }).slice(-5).reverse() : [];
+    return h("div", { class: "lv-det" },
+      h("div", { class: "lv-det-a" },
+        h("span", null, "Model ", h("b", null, fmtPct(l.our_chance))), h("span", null, "Market ", h("b", null, fmtPct(mkt))),
+        edge != null ? h("span", { class: edge > 0 ? "pos" : "neg" }, (edge > 0 ? "+" : "−") + Math.abs(edge * 100).toFixed(1) + " pts edge") : null,
+        l.over_odds != null ? h("span", { class: "muted" }, (l.estimated ? "est. " : "") + fmtOdds(l.over_odds)) : null,
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "btn btn-sm", onclick: function (ev) { ev.stopPropagation(); openPosition(p.tix[0].e, l); } }, "Full analysis ›")),
+      h("div", { class: "lv-det-h" }, "What you have on it"),
+      p.tix.map(function (t) {
+        var e = t.e, u = entryUnits(e), hd = e.kind === "parlay" ? parlayHold(e) : holdFor(e, t.l, t.l.idx);
+        return h("div", { class: "lv-tkd" },
+          h("button", { type: "button", class: "link-btn lv-tkd-n", title: "Go to this position", onclick: function () { goToEntry(e.id); } },
+            e.kind === "parlay" ? (e.name || e.n_legs + "-leg parlay") + " · " + e.n_legs + " legs" : "Single",
+            h("span", { class: "muted" }, " " + (e.american_odds != null ? fmtOdds(e.american_odds) : "") + " · model " + fmtPct(e.our_chance))),
+          entryStatus(e),
+          u ? h("span", { class: "lv-tk-u " + u.cls, title: u.sub }, u.big, h("span", { class: "muted small" }, " " + u.sub)) : null,
+          hd ? holdingStrip(hd) : null);
+      }),
+      his.length ? h("div", { class: "lv-det-h" }, "His last plays") : null,
+      his.map(function (pl) { return h("div", { class: "lv-pl his" }, h("span", { class: "lv-pl-c" }, pl.clock || ""), h("span", { class: "lv-pl-t" }, pl.text)); }));
+  }
+
   // Jump to one position on the Positions page and highlight it.
   function goToEntry(eid) {
     board.target = eid;
     if (board.period !== "today") { board.period = "today"; board.data = null; board.key = null; }
-    setStep(1);
+    setStep(ST.pos);
     focusEntry();
   }
   function focusEntry(tries) {
@@ -1699,7 +1944,7 @@
     var q = "period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "");
     api("/api/kalshi/holdings?" + q).then(function (r) { board.hold = r; board.holdErr = null; },
       function (e) { board.holdErr = e.message; })
-      .then(function () { board.holdBusy = false; if (state.step === 1 && !document.hidden) { safeRender(); focusEntry(); } });
+      .then(function () { board.holdBusy = false; if ((state.step === ST.pos || state.step === ST.live) && !document.hidden) { safeRender(); focusEntry(); } });
   }
   function holdFor(e, l, i) {
     var hs = board.hold && board.hold.holdings;
@@ -1733,9 +1978,9 @@
       board.data = d;
       loadHoldings();
     }, function (e) { board.error = e.message; })
-      .then(function () { board.loading = false; if (state.step === 1 || state.step === 2) { renderStep(); focusEntry(); } });
+      .then(function () { board.loading = false; if (state.step === ST.pos || state.step === ST.track) { renderStep(); focusEntry(); } });
   }
-  function boardChanged() { board.key = null; loadBoardToday(true); if (state.step === 1 || state.step === 2) loadBoard(true); }
+  function boardChanged() { board.key = null; lv.at = 0; loadBoardToday(true); if (state.step === ST.pos || state.step === ST.track) loadBoard(true); }
 
   function boardLeg(l) {
     var e = l.edge || {};
@@ -1805,11 +2050,19 @@
   // One leg's live line: current number vs the line, a progress bar, clock and pace.
   function liveCell(e, l) {
     var r = liveLeg(e, l), g = liveGame(l);
-    if (l.result || !r) return legResult(l);
+    if (!r || (l.result && r.status !== "live")) return legResult(l);   // settled early: keep the live bar until the final
     if (r.state === "out" || r.state === "dnp") return h("span", { class: "muted" }, r.state === "out" ? "Out" : "DNP");
     if (r.status === "pre") return h("span", { class: "muted small" }, g ? g.text : "waiting");
     var u = isUnder(l), v = r.value || 0, pct = Math.min(100, (v / Math.max(l.line, 0.5)) * 100);
     var cls = paceCls(r.state, r.proj, l.line, u);
+    if (isDbl(l.market) && r.parts) {
+      var di = dblInfo(r.parts, l.market, u);
+      return h("span", { class: "lv " + (di.got ? (u ? "bad" : "good") : "pace") + (u ? " under" : ""), title: di.words + (g && g.score ? "\n" + g.score : "") },
+        h("span", { class: "lv-num" }, (di.got ? (u ? "✗ " : "✓ ") : "") + di.tens + " / " + di.need + " in double digits"),
+        h("span", { class: "lv-bar" }, h("span", { style: { width: di.pct + "%" } })),
+        h("span", { class: "lv-meta muted small" }, di.line + (di.got ? "" : " · " + di.words.split(" · ")[1]) +
+          " · " + (r.status === "live" && r.on_court ? "● " : "") + (g ? g.text : "")));
+    }
     return h("span", { class: "lv " + cls + (u ? " under" : ""), title: (u ? "Under " + l.line + ": the bar is how much of the line he's used up. " : "") + (g && g.score ? g.score : "") },
       h("span", { class: "lv-num" }, (r.state === "cleared" ? "✓ " : r.state === "dead" ? "✗ " : "") + fmtNum(v) + " / " + (u ? "U " : "") + l.line),
       h("span", { class: "lv-bar" }, h("span", { style: { width: pct + "%" } })),
@@ -2451,12 +2704,11 @@
                   h("strong", null, e.legs[0].player_name), h("span", { class: "bd-open-ico", "aria-hidden": "true" }, " ›"))
               : h("strong", null, e.name),
             h("span", { class: "muted small" }, " " + fmtGameDate(e.slate_date) + (e.kind === "parlay" ? " · " + e.n_legs + " legs" : ""))),
+          entryUnits(e) ? h("span", { class: "bd-u " + entryUnits(e).cls, title: "At 1 unit per position" }, h("b", null, entryUnits(e).big), h("span", null, entryUnits(e).sub)) : null,
           entryStatus(e)),
         h("div", { class: "bd-nums small" },
           h("span", null, (e.estimated ? "≈" : "") + (e.american_odds != null ? fmtOdds(e.american_odds) : "—")),
           h("span", null, "Model " + fmtPct(e.our_chance)), h("span", { class: "muted" }, "Market " + fmtPct(e.book_fair)),
-          e.result === "hit" ? h("span", { class: "pos" }, "+" + (dec(e.american_odds) - 1).toFixed(2) + "u")
-            : e.result === "miss" ? h("span", { class: "neg" }, "−1.00u") : null,
           h("span", { class: "spacer" }),
           e.kind === "parlay" && e.result == null && e.slate_date === todayISO() ? h("button", { type: "button", class: "link-btn", title: "Put all these legs in the parlay you're building",
             onclick: function (ev) { ev.stopPropagation(); addLegsToSlip(e.legs.filter(function (l) { return l.result == null; }).map(friendSlipLeg)); } }, "Copy into a parlay") : null,
@@ -2486,11 +2738,25 @@
     var others = (board.hold && board.hold.other) || [];
     if (others.length) wrap.appendChild(h("section", { class: "kh-others" },
       h("div", { class: "sec-head" }, h("h3", null, "Also on your Kalshi account"), h("span", { class: "muted small" }, " · held, but not one of the positions above")),
+      board.importMsg ? h("div", { class: "kx-msg " + board.importMsg.kind }, board.importMsg.text) : null,
       others.map(function (o) {
-        return h("div", { class: "kh-other" }, h("div", { class: "kh-ot" }, o.parlay ? h("span", { class: "badge" }, "Parlay") : null, " " + (o.title || o.ticker)),
+        var busy = board.importing === o.ticker;
+        return h("div", { class: "kh-other" }, h("div", { class: "kh-ot" }, o.parlay ? h("span", { class: "badge" }, "Parlay") : null, " " + (o.title || o.ticker),
+            h("span", { class: "spacer" }),
+            h("button", { type: "button", class: "btn btn-sm", disabled: !!board.importing,
+              title: "Track this on Positions at the price you paid. Reads Kalshi only; nothing is bought or sold.",
+              onclick: function () { importKalshi(o.ticker); } }, busy ? "Adding…" : "Add to Positions")),
           holdingStrip(o));
       })));
     return wrap;
+  }
+
+  function importKalshi(ticker) {
+    board.importing = ticker; board.importMsg = null; renderStep();
+    api("/api/kalshi/import", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { ticker: ticker } })
+      .then(function (r) { board.importMsg = { kind: r.ok ? "good" : "bad", text: r.ok ? "Added to Positions at the price you paid." : r.message }; if (r.ok) boardChanged(); },
+        function (err) { board.importMsg = { kind: "bad", text: err.message }; })
+      .then(function () { board.importing = null; renderStep(); });
   }
 
   // Track record: tonight's unique picks, then Unique / Singles / Parlays / Every leg for the period, then day by day
@@ -2644,7 +2910,8 @@
     return h("article", { class: "parlay" },
       h("div", { class: "parlay-head" },
         h("span", { class: "parlay-rank" }, "#" + (idx + 1)),
-        h("h3", null, p.n_legs + " legs · " + fmtOdds(p.american_odds)),
+        h("h3", null, p.n_legs + " legs · " + fmtOdds(p.american_odds),
+          p.decimal_odds ? h("span", { class: "parlay-u", title: "Profit if it hits, at 1 unit" }, " +" + (p.decimal_odds - 1).toFixed(2) + "u") : null),
         h("div", { class: "parlay-edge" },
           p.avg_edge_pts != null ? h("span", { class: "avg-edge", title: "Average of each leg's edge: our chance minus the price's chance" },
             "avg edge " + signedPts(p.avg_edge_pts) + " pts") : null)),
@@ -3334,16 +3601,17 @@
     var box = h("div");
     var goal = GOALS.filter(function (g) { return g.key === state.mode; })[0] || GOALS[0];
     var tgt = state.mode === "targets";
+    var ignV = tgt && tv("ignoreTargets");
     box.appendChild(h("div", { class: "chips", role: "group", "aria-label": "Parlay style" },
       GOALS.map(function (g) { return chip(g.name, state.mode === g.key, function () { state.mode = g.key; state.draft = null; render(); }); })));
     box.appendChild(h("p", { class: "muted small goal-help" }, goal.help));
     var legsV = tv("legs"), oddsV = tv("targetOdds"), l10V = tv("l10"), sameV = tv("sameGame");
     var grid = h("div", { class: "stepper-grid" },
-      stepper("Legs", [String(legsV), h("small", null, " legs")],
+      ignV ? null : stepper("Legs", [String(legsV), h("small", null, " legs")],
         function () { setT("legs", Math.max(2, legsV - 1)); },
         function () { setT("legs", Math.min(6, legsV + 1)); },
         legsV > 2, legsV < 6, "legs"));
-    if (tgt) {
+    if (tgt && !ignV) {
       grid.appendChild(stepper("Target odds", fmtOdds(oddsV),
         function () { setT("targetOdds", Math.max(100, oddsV - 50)); },
         function () { setT("targetOdds", Math.min(10000, oddsV + 50)); },
@@ -3359,7 +3627,7 @@
         chip("Same game", sameV, function () { setT("sameGame", true); }))));
     box.appendChild(grid);
     if (tgt) {
-      box.appendChild(h("div", { class: "chips chips-sm" }, ODDS_PICKS.map(function (o) {
+      if (!ignV) box.appendChild(h("div", { class: "chips chips-sm" }, ODDS_PICKS.map(function (o) {
         return chip(fmtOdds(o), oddsV === o, function () { setT("targetOdds", o); });
       })));
       var posV = tv("positionsOnly"), dirty = draftDirty();
@@ -3367,6 +3635,9 @@
         h("label", { class: "tgt-pos" }, h("input", { type: "checkbox", checked: posV ? "" : null,
             onchange: function (ev) { setT("positionsOnly", ev.target.checked); } }),
           h("span", null, h("b", null, "Use only today's positions"), h("small", { class: "muted" }, " · parlays built from picks already on your Positions tab"))),
+        h("label", { class: "tgt-pos" }, h("input", { type: "checkbox", checked: ignV ? "" : null,
+            onchange: function (ev) { setT("ignoreTargets", ev.target.checked); } }),
+          h("span", null, h("b", null, "Ignore my targets"), h("small", { class: "muted" }, " · 10 parlays (2, 3 and 4 legs) aimed at +500, so a hit ≈ +5u · each pick in at most 2"))),
         h("span", { class: "spacer" }),
         dirty ? h("span", { class: "small tgt-note" }, "Targets changed") : null,
         dirty ? h("button", { type: "button", class: "link-btn", onclick: function () { state.draft = null; render(); } }, "Undo") : null,
@@ -3381,9 +3652,25 @@
       if (tgt && (r.leftover || []).length) r.leftover.forEach(function (l, i) { box.appendChild(browseRow(l, i)); });
       return box;
     }
-    if (tgt) box.appendChild(h("p", { class: "muted small tgt-sum" }, ps.length + " parlay" + (ps.length === 1 ? "" : "s") +
+    if (tgt && state.ignoreTargets && r.ignore_targets) {
+      // Sections by size, each aimed at +500; the average payout across all of them is the headline.
+      var avgDec = ps.reduce(function (a, p) { return a + p.decimal_odds; }, 0) / ps.length;
+      box.appendChild(h("p", { class: "muted small tgt-sum" }, ps.length + " parlay" + (ps.length === 1 ? "" : "s") +
+        " · average " + fmtOdds(decToAmerican(avgDec)) + " (a hit ≈ +" + (avgDec - 1).toFixed(1) + "u on 1u) · aimed at " + fmtOdds(r.aim_odds || 500) +
+        " · each pick in at most " + (r.max_uses || 2) + " parlays"));
+      var n = 0;
+      [2, 3, 4, 5, 6].forEach(function (k) {
+        var grp = ps.filter(function (p) { return p.n_legs === k; });
+        if (!grp.length) return;
+        var gd = grp.reduce(function (a, p) { return a + p.decimal_odds; }, 0) / grp.length;
+        box.appendChild(h("h3", { class: "section-title tgt-sec" }, k + "-leg parlays",
+          h("small", { class: "muted" }, " · " + grp.length + " · average " + fmtOdds(decToAmerican(gd)))));
+        grp.forEach(function (p) { box.appendChild(parlayCard(p, n++)); });
+      });
+    }
+    else if (tgt) box.appendChild(h("p", { class: "muted small tgt-sum" }, ps.length + " parlay" + (ps.length === 1 ? "" : "s") +
       " with value near " + fmtOdds(oddsV) + ", best first · each pick in at most " + (r.max_uses || 2) + " parlays · no two share more than " + (r.max_shared || 1) + " pick"));
-    ps.forEach(function (p, i) { box.appendChild(parlayCard(p, i)); });
+    if (!(tgt && state.ignoreTargets && r.ignore_targets)) ps.forEach(function (p, i) { box.appendChild(parlayCard(p, i)); });
     if (tgt && (r.leftover || []).length) {
       box.appendChild(h("h3", { class: "section-title tgt-left" }, "Singles for the rest"));
       box.appendChild(h("p", { class: "muted small" }, "Picks with an edge that didn't make a parlay. Best value first."));

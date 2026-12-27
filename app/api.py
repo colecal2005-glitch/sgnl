@@ -270,6 +270,7 @@ class BuildReq(BaseModel):
     mismatch: MismatchKey | None = None
     mismatches: list[MismatchKey] = Field(default_factory=list)
     positions_only: bool = False      # build only from legs already on My Board for this slate
+    ignore_targets: bool = False      # Hit my targets: skip the odds/hit targets, just the best-value parlays
 
 
 @app.post("/api/build")
@@ -632,11 +633,31 @@ def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "m
     legs = [{"key": f"{e['id']}:{l.get('idx', i)}", "slate_date": e["slate_date"], **{k: l.get(k) for k in
              ("player_name", "market", "line", "team_abbr", "opp_abbr")}}
             for e in d.get("entries", []) if e.get("result") is None for i, l in enumerate(e.get("legs", []))]
-    keep = ("player_name", "market", "line", "team_abbr", "opp_abbr")
+    keep = ("player_name", "market", "line", "team_abbr", "opp_abbr", "side")
     parlays = [{"key": f"{e['id']}:parlay", "slate_date": e["slate_date"], "legs": [{k: l.get(k) for k in keep} for l in e.get("legs", [])]}
                for e in d.get("entries", []) if e.get("result") is None and len(e.get("legs", [])) > 1]
     res = _kalshi_call(kt.holdings, legs, parlays)
     return {"connected": True, **res}
+
+
+class KalshiImportIn(BaseModel):
+    ticker: str = Field(min_length=3, max_length=120, pattern=r"^[A-Z0-9._-]+$")
+
+
+@app.post("/api/kalshi/import")
+def kalshi_import(request: Request, body: KalshiImportIn) -> dict:
+    """Add a bet you already hold on Kalshi to Positions, at what you paid. Reads Kalshi only; no order."""
+    from app import kalshi_import as ki
+    from app.data import kalshi_trade as kt
+    _local_only(request, write=True)
+    if not kt.status()["configured"]:
+        raise HTTPException(409, kt.status()["problem"])
+    r = _kalshi_call(ki.import_holding, body.ticker)
+    if r.get("ok"):
+        kt.forget_account()
+        from app import friends
+        friends.push_soon()
+    return r
 
 
 @app.get("/api/kalshi/pnl")

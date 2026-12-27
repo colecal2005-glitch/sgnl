@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from itertools import combinations
+from itertools import combinations, zip_longest
 from math import comb
 
 import numpy as np
@@ -219,15 +219,24 @@ MAX_SHARED = 1          # two parlays share at most this many picks
 ODDS_BAND = math.log(1.35)  # parlays within ~x1.35 of the target payout (e.g. +500 target: about +345 to +710)
 ODDS_BAND_WIDE = math.log(1.8)   # ...widened once when the picks' prices can't land near the target
 VALUE_MAX = 30
+MIX_SIZES = (2, 3, 4)   # ignoring targets: a section of parlays for each size...
+MIX_ODDS = 500          # ...all aimed at about +500 (a hit pays ~+5u on a 1u stake)
+MIX_TOTAL = 10           # parlays to place in all
+MIX_PER_SIZE = 4        # at most this many per size, so the sections stay mixed
+MIX_PULL = 2.0          # how hard the sections pull toward +500 (vs. raw expected profit)
+ODDS_BAND_WIDEST = math.log(3.0)   # last resort for a size whose picks can't price near +500
 
 
 def value_parlays(legs: list[dict], target_odds: float, target_legs: int, target_hit: dict,
                   same_game_only: bool = False, max_uses: int = MAX_USES, max_shared: int = MAX_SHARED,
-                  n_max: int = VALUE_MAX) -> tuple[list[dict], list[dict]]:
+                  n_max: int = VALUE_MAX, ignore_targets: bool = False) -> tuple[list[dict], list[dict]]:
     """As many good-value parlays as the picks allow, near the targets: every combo of the target size (or one
     leg either side) priced near the target odds, ranked by our expected profit per $1, then taken greedily so
     each pick is in at most `max_uses` parlays and no two parlays share more than `max_shared` picks. Only
-    parlays we expect to profit on. Returns (parlays, leftover picks for singles: best line per unused player)."""
+    parlays we expect to profit on. Returns (parlays, leftover picks for singles: best line per unused player).
+    ignore_targets: skip your odds/legs/hit targets. Sections of 2-, 3- and 4-leg parlays, each priced near
+    +500 (MIX_ODDS) and ranked by expected profit per $1 with a pull toward +500, taken round-robin across the
+    sizes so every section gets its best parlays; a pick is still in at most `max_uses` parlays."""
     targets = hit_targets(target_hit)
     if len(legs) < MIN_LEGS:
         return [], _leftover(legs, set())
@@ -243,8 +252,26 @@ def value_parlays(legs: list[dict], target_odds: float, target_legs: int, target
     game = np.array([gids[l["game_id"]] for l in legs])
     order = np.argsort(-(p * np.exp(ln_d) - 1 + edge))          # best single-leg value first (for pruning)
     target_legs = max(MIN_LEGS, min(MAX_LEGS, int(target_legs)))
+    n_players = len(set(player.tolist()))
+    if ignore_targets:
+        ln_target = math.log(american_to_decimal(MIX_ODDS))
+        targets = {}
+        per = []
+        for n in MIX_SIZES:
+            if n > n_players:
+                continue
+            c = []
+            for band in (ODDS_BAND, ODDS_BAND_WIDE, ODDS_BAND_WIDEST):
+                c = _value_cands([n], legs, order, player, game, same_game_only, ln_d, ln_p, np.zeros(len(legs)),
+                                 ln_target, n, band, pull=MIX_PULL)
+                if c:
+                    break
+            per.append(sorted(c, key=lambda x: -x[0]))
+        cands = [c for row in zip_longest(*per[::-1]) for c in row if c]   # round-robin, biggest size first (it needs the most picks)
+        return _pick_value(cands, legs, player, max_uses, 2, MIX_TOTAL, MIX_ODDS, target_legs,
+                           targets, ln_target, per_size=MIX_PER_SIZE)
     sizes = [n for n in sorted({max(MIN_LEGS, min(MAX_LEGS, s)) for s in (target_legs - 1, target_legs, target_legs + 1)})
-             if n <= len(set(player.tolist()))]
+             if n <= n_players]
     cands = []                                                   # (score, roi, idx tuple)
     for band in (ODDS_BAND, ODDS_BAND_WIDE):                     # widen once if nothing fits near the target
         cands = _value_cands(sizes, legs, order, player, game, same_game_only, ln_d, ln_p, short, ln_target,
@@ -255,7 +282,8 @@ def value_parlays(legs: list[dict], target_odds: float, target_legs: int, target
     return _pick_value(cands, legs, player, max_uses, max_shared, n_max, target_odds, target_legs, targets, ln_target)
 
 
-def _value_cands(sizes, legs, order, player, game, same_game_only, ln_d, ln_p, short, ln_target, target_legs, band):
+def _value_cands(sizes, legs, order, player, game, same_game_only, ln_d, ln_p, short, ln_target, target_legs, band,
+                 pull=0.10):
     cands = []
     for n in sizes:
         k = len(legs)
@@ -271,8 +299,8 @@ def _value_cands(sizes, legs, order, player, game, same_game_only, ln_d, ln_p, s
         gap = np.abs(lnd - ln_target)
         roi = np.exp(ln_p[idx].sum(1) + lnd) - 1
         ok = (gap <= band) & (roi > 0)
-        # value first; small nudges toward the target size/odds and your hit-rate targets
-        score = roi - 0.10 * gap - 0.05 * abs(n - target_legs) - 0.5 * short[idx].mean(1)
+        # value first; nudges toward the target odds (`pull`), size and your hit-rate targets
+        score = roi - pull * gap - 0.05 * abs(n - target_legs) - 0.5 * short[idx].mean(1)
         keep = np.nonzero(ok)[0]
         keep = keep[np.argsort(-score[keep])[:5000]]             # the best few thousand per size are plenty
         for t in keep:
@@ -280,19 +308,24 @@ def _value_cands(sizes, legs, order, player, game, same_game_only, ln_d, ln_p, s
     return cands
 
 
-def _pick_value(cands, legs, player, max_uses, max_shared, n_max, target_odds, target_legs, targets, ln_target):
+def _pick_value(cands, legs, player, max_uses, max_shared, n_max, target_odds, target_legs, targets, ln_target,
+                per_size=None):
     uses: dict[int, int] = {}
     chosen_sets: list[set] = []
+    sized: dict[int, int] = {}
     out = []
     for score, roi, idx in cands:
         if len(out) >= n_max:
             break
+        if per_size and sized.get(len(idx), 0) >= per_size:
+            continue
         pl = [int(player[i]) for i in idx]
         if any(uses.get(q, 0) >= max_uses for q in pl):
             continue
         ps = set(pl)
-        if any(len(ps & c) > max_shared for c in chosen_sets):
+        if ps in chosen_sets or any(len(ps & c) > max_shared for c in chosen_sets):
             continue
+        sized[len(idx)] = sized.get(len(idx), 0) + 1
         for q in pl:
             uses[q] = uses.get(q, 0) + 1
         chosen_sets.append(ps)
@@ -570,7 +603,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
     else:
         # targets: as many good-value parlays as the picks allow (each pick in at most 2), the rest as singles
         parlays, leftover = value_parlays(legs, req.get("target_odds", 500), int(req.get("target_legs", 3)),
-                                          req.get("target_hit", {}), bool(req.get("same_game_only")))
+                                          req.get("target_hit", {}), bool(req.get("same_game_only")),
+                                          ignore_targets=bool(req.get("ignore_targets")))
     if mode not in ("best_value", "targets"):
         # Our estimated chance that the whole parlay hits is the headline number: likeliest first.
         parlays.sort(key=lambda p: -(p.get("parlay_our_chance") or 0))
@@ -586,6 +620,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
         message = ("No props found for this mismatch tonight. Try another mismatch or add games."
                    if len(keys) == 1 else
                    "No props found for any of these mismatches tonight. Add mismatches or games.")
+    elif not parlays and mode == "targets" and req.get("ignore_targets") and len({l["player_id"] for l in legs}) >= MIN_LEGS:
+        message = "None of these picks combine into a parlay we expect to profit on. Play the picks below as singles."
     elif not parlays and mode == "targets" and len({l["player_id"] for l in legs}) >= MIN_LEGS:
         message = ("No parlay near those targets has value against tonight's prices. "
                    "Try different target odds or legs, or play the picks below as singles.")
@@ -602,7 +638,8 @@ def build(req: dict, ctx: Context | None = None) -> dict:
                    f"{REC_MIN_ODDS} and +{REC_MAX_ODDS}). Try Best value, or add mismatches or games.")
     return {"parlays": parlays, "candidate_legs": len(legs), "diagnostics": diag, "message": message,
             "mode": mode, "top_picks": picks, "positions_only": positions_only, "n_positions": n_positions, "singles": singles(all_legs), "best_mismatches": best_mismatches(all_legs),
-            "leftover": leftover, "max_uses": MAX_USES, "max_shared": MAX_SHARED}
+            "leftover": leftover, "max_uses": MAX_USES, "max_shared": MAX_SHARED,
+            "ignore_targets": bool(req.get("ignore_targets")), "aim_odds": MIX_ODDS}
 
 
 # ---------------------------------------------------------------- CLI

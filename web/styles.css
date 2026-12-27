@@ -1350,3 +1350,75 @@ html:not(#_):not(#__) .pl-table td:first-child { min-width: 150px; }
 .pl-toggle:hover .section-title, .pl-toggle:focus-visible .section-title { text-decoration: underline; text-underline-offset: 3px; }
 .pl-chev { color: var(--accent); font-size: 14px; width: 12px; }
 .planner.shut { padding-top: 12px; padding-bottom: 12px; }
+.kh-ot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kh-ot .spacer { flex: 1; }
+.dbl-stats { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
+.dbl-st { font-size: 12px; padding: 2px 7px; border: 1px solid var(--rule); border-radius: 999px; color: var(--muted); }
+.dbl-st b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.dbl-st.on { border-color: var(--up); color: var(--up); } .dbl-st.on b { color: var(--up); }
+.tk-sub { display: flex; gap: 8px; padding: 0 10px 6px 34px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.tk-ts { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tk-what { color: var(--ink); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tk-game { margin: 0 10px 8px 34px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: var(--r-sm); background: var(--bg); font-size: 11.5px; }
+.tk-game-h { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.tk-game-h b { font-variant-numeric: tabular-nums; }
+.tk-play { display: flex; gap: 8px; color: var(--muted); line-height: 1.35; padding: 1px 0; }
+.tk-play-c { min-width: 38px; font-variant-numeric: tabular-nums; }
+.tk-play.score { color: var(--ink); }
+.tk-play.his { color: var(--accent); font-weight: 600; }
+
+/* units at the top of each position */
+.bd-u { display: inline-flex; align-items: baseline; gap: 6px; margin-left: auto; margin-right: 10px; }
+.bd-u b { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.bd-u span { font-size: .75rem; color: var(--muted); }
+.bd-u.pos b { color: var(--up); } .bd-u.neg b { color: var(--dn); } .bd-u.open b { color: var(--ink, inherit); opacity: .8; }
+.lv-tk-u { font-weight: 700; font-variant-numeric: tabular-nums; }
+.lv-tk-u.pos { color: var(--up); } .lv-tk-u.neg { color: var(--dn); } .lv-tk-u.open { opacity: .75; }
+
+/* feed: expand to the Live tab */
+.tk-full { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 6px; display: inline-flex; align-items: center; }
+.tk-full:hover { color: var(--accent); }
+
+/* Live tab */
+.live-page .lv-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin: 4px 0 10px; }
+.lv-sum-k { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+.lv-sum b { font-size: 1.1rem; font-variant-numeric: tabular-nums; } .lv-sum b.pos { color: var(--up); } .lv-sum b.neg { color: var(--dn); }
+.lv-tix { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.lv-tk { display: inline-flex; gap: 8px; align-items: center; padding: 5px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 8px; background: var(--panel, transparent); color: inherit; cursor: pointer; font-size: .82rem; }
+.lv-tk:hover { border-color: var(--accent); }
+.lv-grid { display: grid; gap: 14px; }
+.lv-game { border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 12px; background: var(--panel, transparent); overflow: hidden; }
+.lv-game.live { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.lv-game.final { opacity: .85; }
+.lv-gh { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line, rgba(255,255,255,.1)); }
+.lv-score { font-size: 1.1rem; font-variant-numeric: tabular-nums; } .lv-score b { font-size: 1.25rem; }
+.lv-clock { color: var(--muted); font-weight: 600; } .lv-clock.on { color: var(--accent); }
+.lv-gb { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+@media (max-width: 860px) { .lv-gb { grid-template-columns: 1fr; } }
+.lv-picks { padding: 8px 10px; display: grid; gap: 6px; align-content: start; }
+.lv-pick { padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.025); display: grid; gap: 4px; }
+.lv-pick.open { background: rgba(255,255,255,.05); }
+.lv-pick.hl { animation: lvhl 1.6s ease-out; }
+@keyframes lvhl { from { box-shadow: 0 0 0 2px var(--accent); } to { box-shadow: 0 0 0 2px transparent; } }
+.lv-pick-b { display: flex; gap: 8px; align-items: baseline; background: none; border: 0; color: inherit; padding: 0; text-align: left; cursor: pointer; width: 100%; }
+.lv-pick-n { flex: 1; } .lv-pick-b:hover strong { color: var(--accent); }
+.lv-det { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line, rgba(255,255,255,.12)); display: grid; gap: 6px; font-size: .85rem; }
+.lv-det-a { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.lv-det-a .pos { color: var(--up); } .lv-det-a .neg { color: var(--dn); }
+.lv-det-h { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 4px; }
+.lv-tkd { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.lv-tkd .kh { flex-basis: 100%; }
+.lv-tkd-n { text-align: left; }
+.lv-pbp { border-left: 1px solid var(--line, rgba(255,255,255,.1)); padding: 8px 12px; min-width: 0; }
+@media (max-width: 860px) { .lv-pbp { border-left: 0; border-top: 1px solid var(--line, rgba(255,255,255,.1)); } }
+.lv-pbp-h { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 6px; }
+.lv-pbp-list { max-height: 340px; overflow-y: auto; display: grid; gap: 2px; }
+.lv-pl { display: grid; grid-template-columns: 62px 1fr auto; gap: 8px; font-size: .8rem; padding: 3px 4px; border-radius: 4px; color: var(--muted); }
+.lv-pl.score { color: inherit; } .lv-pl.score .lv-pl-t { font-weight: 600; }
+.lv-pl.his { background: color-mix(in srgb, var(--accent) 14%, transparent); color: inherit; }
+.lv-pl-c { font-variant-numeric: tabular-nums; opacity: .75; }
+.lv-pl-who { color: var(--accent); font-weight: 700; margin-right: 6px; }
+.lv-pl-s { font-variant-numeric: tabular-nums; opacity: .8; }
+.tgt-sec { margin: 18px 0 8px; display: flex; align-items: baseline; gap: 6px; }
+.tgt-sec small { font-weight: 400; font-size: 12.5px; }
+.parlay-u { color: var(--up); font-size: .8em; font-weight: 700; margin-left: 6px; }
