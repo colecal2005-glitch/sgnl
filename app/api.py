@@ -6,7 +6,7 @@ import re
 import time
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -413,9 +413,10 @@ class BoardIn(BaseModel):
 
 
 @app.get("/api/board")
-def board_results(period: Literal["today", "day", "week", "month", "all"] = "all", date: str | None = None) -> dict:
+def board_results(period: Literal["today", "day", "week", "month", "all", "last"] = "all", date: str | None = None,
+                  days: int = Query(7, ge=1, le=3650)) -> dict:
     from app import board
-    return board.results(period, _check_date(date))
+    return board.results(period, _check_date(date), days)
 
 
 @app.post("/api/board")
@@ -436,6 +437,29 @@ def board_live() -> dict:
     from app import live
     from app.data import nba
     return live.board_live(nba.today_et().isoformat())   # (sport comes from ?sport=)
+
+
+class CashOutIn(BaseModel):
+    staked: float = Field(gt=0)
+    returned: float = Field(ge=0)
+
+
+@app.post("/api/board/{entry_id}/cashout")
+def board_cash_out(request: Request, entry_id: int, body: CashOutIn) -> dict:
+    from app import board, friends
+    _local_only(request, write=True)
+    r = board.cash_out(entry_id, body.staked, body.returned)
+    friends.push_soon()
+    return r
+
+
+@app.delete("/api/board/{entry_id}/cashout")
+def board_undo_cash_out(request: Request, entry_id: int) -> dict:
+    from app import board, friends
+    _local_only(request, write=True)
+    r = board.undo_cash_out(entry_id)
+    friends.push_soon()
+    return r
 
 
 @app.delete("/api/board/{entry_id}")
@@ -644,7 +668,8 @@ def kalshi_order(request: Request, body: KalshiOrderIn) -> dict:
 
 
 @app.get("/api/kalshi/holdings")
-def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "month", "all"] = "today", date: str | None = None) -> dict:
+def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "month", "all", "last"] = "today", date: str | None = None,
+                    days: int = Query(7, ge=1, le=3650)) -> dict:
     """What you hold on Kalshi behind each position on the board (this computer only; empty through a share link)."""
     from app import board
     from app.data import kalshi_trade as kt
@@ -654,7 +679,7 @@ def kalshi_holdings(request: Request, period: Literal["today", "day", "week", "m
         return {"connected": False, "holdings": {}}
     if not kt.status()["configured"]:
         return {"connected": False, "holdings": {}}
-    d = board.results(period, _check_date(date))
+    d = board.results(period, _check_date(date), days)
     legs = [{"key": f"{e['id']}:{l.get('idx', i)}", "slate_date": e["slate_date"], **{k: l.get(k) for k in
              ("player_name", "market", "line", "team_abbr", "opp_abbr")}}
             for e in d.get("entries", []) if e.get("result") is None for i, l in enumerate(e.get("legs", []))]

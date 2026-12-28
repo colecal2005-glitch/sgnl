@@ -803,7 +803,7 @@
   }
   function friendEntry(who, e) {
     var k = who + "|" + e.sport + "|" + e.id, today = e.slate_date === todayISO();
-    var res = e.result === "hit" ? h("span", { class: "bd-res hit" }, "✓ Hit") : e.result === "miss" ? h("span", { class: "bd-res miss" }, "✗ Miss")
+    var res = e.result === "cashout" ? h("span", { class: "bd-res hit" }, "$ Cashed out") : e.result === "hit" ? h("span", { class: "bd-res hit" }, "✓ Hit") : e.result === "miss" ? h("span", { class: "bd-res miss" }, "✗ Miss")
       : e.result === "void" ? h("span", { class: "bd-res void" }, "Void") : h("span", { class: "bd-res wait" }, "Open");
     return h("div", { class: "bd-entry fr-entry" },
       h("div", { class: "bd-head" },
@@ -1411,7 +1411,7 @@
   // graded with the same box scores and scored the same way as the auto picks.
   // live alerts switch (the bell on the live feed)
   var notif = { on: (function () { try { return localStorage.getItem("live-notify") === "1"; } catch (e) { return false; } })(), stack: null };
-  var board = { period: "today", date: null, data: null, key: null, loading: false, error: null,
+  var board = { period: "today", date: null, days: (function () { try { var n = Number(localStorage.getItem("sgnl-board-days")); return n >= 1 ? n : 7; } catch (e) { return 7; } })(), data: null, key: null, loading: false, error: null,
     today: null, todayKey: null, busy: {}, live: null, liveAt: null, liveTimer: null };
 
   // Live: while My Board is on screen, pull in-game numbers every 30s. Finals get graded server-side.
@@ -1833,6 +1833,7 @@
   function entryUnits(e) {
     if (e.american_odds == null) return null;
     var win = dec(e.american_odds) - 1;
+    if (e.result === "cashout" && e.cashout != null) { var cu = e.cashout - 1; return { cls: cu >= 0 ? "pos" : "neg", big: fmtU(cu), sub: "cashed out" }; }
     if (e.result === "hit") return { cls: "pos", big: "+" + win.toFixed(2) + "u", sub: "won" };
     if (e.result === "miss") return { cls: "neg", big: "−1.00u", sub: "lost" };
     if (e.result === "void") return { cls: "", big: "0.00u", sub: "void" };
@@ -1878,6 +1879,7 @@
   function entryEV(e, gid) {
     if (e.american_odds == null) return null;
     var d = dec(e.american_odds);
+    if (e.result === "cashout" && e.cashout != null) return e.cashout - 1;   // sold: fixed at the sale, whatever the legs do
     if (gid == null && e.result) return e.result === "hit" ? d - 1 : e.result === "miss" ? -1 : 0;
     var p = 1, ok = true;
     e.legs.forEach(function (l) {
@@ -2021,7 +2023,8 @@
       var now = entryEV(e), pre = entryEV(e, "*");
       if (now != null) tot.now += now;
       if (pre != null) tot.pre += pre;
-      if (e.result === "hit" || e.result === "miss") { tot.won += e.result === "hit" ? dec(e.american_odds) - 1 : -1; tot.settled++; }
+      if (e.result === "cashout" && e.cashout != null) { tot.won += e.cashout - 1; tot.settled++; }
+      else if (e.result === "hit" || e.result === "miss") { tot.won += e.result === "hit" ? dec(e.american_odds) - 1 : -1; tot.settled++; }
       else if (e.result == null) tot.open++;
     });
     var nLive = G.games.filter(function (g) { return g.live && g.live.status === 2; }).length;
@@ -2311,8 +2314,7 @@
   function loadHoldings() {
     if (board.holdBusy) return;
     board.holdBusy = true;
-    var q = "period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "");
-    api("/api/kalshi/holdings?" + q).then(function (r) { board.hold = r; board.holdErr = null; },
+    api("/api/kalshi/holdings?" + boardQuery()).then(function (r) { board.hold = r; board.holdErr = null; },
       function (e) { board.holdErr = e.message; })
       .then(function () { board.holdBusy = false; if ((state.step === ST.pos || state.step === ST.live) && !document.hidden) { safeRender(); focusEntry(); } });
   }
@@ -2340,11 +2342,15 @@
         : h("span", { class: "kh-pl " + cls }, pnl != null ? (pnl > 0 ? "+" : "") + money(pnl) + (pct != null ? " (" + (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(Math.round(pct * 100)) + "%)" : "") : "—"));
   }
 
+  function boardQuery() {
+    return "period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "") +
+      (board.period === "last" ? "&days=" + board.days : "");
+  }
   function loadBoard(force) {
-    var key = board.period + "|" + (board.date || "");
+    var key = boardQuery();
     if (!force && (board.key === key || board.loading)) return;
     board.loading = true; board.error = null; board.key = key;
-    api("/api/board?period=" + board.period + (board.period === "day" && board.date ? "&date=" + board.date : "")).then(function (d) {
+    api("/api/board?" + boardQuery()).then(function (d) {
       board.data = d;
       loadHoldings();
     }, function (e) { board.error = e.message; })
@@ -2399,6 +2405,7 @@
   }
 
   function entryStatus(e) {
+    if (e.result === "cashout") return h("span", { class: "bd-res hit" }, "$ Cashed out");
     if (e.result === "hit") return h("span", { class: "bd-res hit" }, "✓ Hit");
     if (e.result === "miss") return h("span", { class: "bd-res miss" }, "✗ Miss");
     if (e.result === "void") return h("span", { class: "bd-res void" }, "Void");
@@ -3002,6 +3009,20 @@
     var picked = board.period === "day" && board.date && board.date !== yest ? board.date : null;
     var dates = (d && d.dates) || board.dates || [];
     if (d && d.dates) board.dates = d.dates;
+    // How many days back the slider can reach: to your first position (at least two weeks)
+    var first = dates.length ? dates[dates.length - 1] : null, today0 = d && d.today;
+    var span = first && today0 && !NFL ? Math.round((new Date(today0 + "T12:00:00") - new Date(first + "T12:00:00")) / 864e5) + 1 : 0;
+    var maxDays = Math.min(3650, Math.max(14, span)), nDays = Math.min(board.days, maxDays);
+    function daysText(n) { return n <= 1 ? "Today" : "Last " + n + " days"; }
+    var slider = NFL ? null : h("div", { class: "rs-days" + (board.period === "last" ? " on" : "") },
+      h("span", { class: "rs-days-l" }, daysText(nDays)),
+      h("input", { type: "range", min: "1", max: String(maxDays), step: "1", value: String(nDays), "aria-label": "Days of history to include",
+        oninput: function (e) { e.target.previousSibling.textContent = daysText(Number(e.target.value)); },
+        onchange: function (e) {
+          board.days = Number(e.target.value);
+          try { localStorage.setItem("sgnl-board-days", String(board.days)); } catch (x) { /* private mode */ }
+          setPeriod("last");
+        } }));
     return h("div", { class: "rs-bar" },
       h("div", { class: "seg" }, (NFL ? [["today", "This week"], ["month", "This month"], ["all", "All time"]]
         : [["today", "Today"], ["day", "Yesterday"], ["week", "This week"], ["month", "This month"], ["all", "All time"]]).map(function (o) {
@@ -3013,6 +3034,7 @@
         [h("option", { value: "" }, NFL ? "Pick a week…" : "Pick a day…")].concat(dates.map(function (x) {
           return h("option", { value: x, selected: picked === x }, fmtGameDate(x));
         }))) : null,
+      slider,
       h("button", { type: "button", class: "btn btn-primary rs-refresh", disabled: results.refreshing, onclick: refreshScores },
         results.refreshing ? "Pulling scores…" : "Refresh scores"));
   }
@@ -3085,7 +3107,12 @@
           e.kind === "parlay" && e.result == null && !NFL ? h("button", { type: "button", class: "kx-btn kx-btn-parlay", title: "Get Kalshi quotes on this parlay and buy it",
             onclick: function (ev) { ev.stopPropagation(); openKalshiParlay(e); } }, "Kalshi parlay") : null,
           !e.locked && e.result == null ? h("button", { type: "button", class: "link-btn danger", disabled: !!board.busy["rm" + e.id],
-            onclick: function () { removeFromBoard(e.id); } }, "Remove") : null),
+            onclick: function () { removeFromBoard(e.id); } }, "Remove") : null,
+          isLocalPage() && e.result == null && !(board.co && board.co[e.id]) ? h("button", { type: "button", class: "link-btn",
+            title: "You sold this early: log what it cost and what you got back", onclick: function (ev) { ev.stopPropagation(); openCashOut(e); } }, "Cash out") : null,
+          isLocalPage() && e.result === "cashout" ? h("button", { type: "button", class: "link-btn",
+            title: "Remove the cash out and grade this on its legs again", onclick: function (ev) { ev.stopPropagation(); undoCashOut(e); } }, "undo cash out") : null),
+        cashOutForm(e),
         h("div", { class: "bd-legs" }, e.legs.map(function (l, i) {
           return h("div", { class: "bd-leg clickable" + (l.result === "void" ? " void" : ""),
               onclick: function (ev) { if (!ev.target.closest("button, a")) { ev.stopPropagation(); openPosition(e, l); } } },
@@ -3119,6 +3146,48 @@
           holdingStrip(o));
       })));
     return wrap;
+  }
+
+  // ---- cash out: you sold a position early. Log what it cost and what came back (dollars, after fees); it's scored
+  // at that from then on. Only on the computer running SGNL.
+  function cashOutHold(e) { return e.kind === "parlay" ? parlayHold(e) : holdFor(e, e.legs[0], 0); }
+  function openCashOut(e) {
+    var hd = cashOutHold(e);
+    board.co = board.co || {};
+    board.co[e.id] = { staked: hd && hd.cost > 0 ? (hd.cost + (hd.fees || 0)).toFixed(2) : "", returned: "", msg: null };
+    renderStep();
+  }
+  function saveCashOut(e) {
+    var f = board.co[e.id], st = parseFloat(f.staked), rt = parseFloat(f.returned);
+    if (!(st > 0) || !(rt >= 0)) { f.msg = "Enter what it cost and what you got back, in dollars."; renderStep(); return; }
+    f.busy = true; f.msg = null; renderStep();
+    api("/api/board/" + e.id + "/cashout", { method: "POST", headers: { "X-Signals-Trade": "1" }, body: { staked: st, returned: rt } })
+      .then(function (r) { if (r.ok) { delete board.co[e.id]; boardChanged(); } else { f.busy = false; f.msg = r.message; renderStep(); } },
+        function (err) { f.busy = false; f.msg = err.message; renderStep(); });
+  }
+  function undoCashOut(e) {
+    api("/api/board/" + e.id + "/cashout", { method: "DELETE", headers: { "X-Signals-Trade": "1" } })
+      .then(function () { boardChanged(); }, function (err) { alert(err.message); });
+  }
+  function cashOutForm(e) {
+    var f = board.co && board.co[e.id];
+    if (!f) return null;
+    var st = parseFloat(f.staked), rt = parseFloat(f.returned), u = st > 0 && rt >= 0 ? rt / st - 1 : null;
+    function field(k, label) {
+      return h("label", { class: "co-f" }, h("span", null, label), h("span", { class: "co-in" }, "$",
+        h("input", { type: "number", min: "0", step: "0.01", inputmode: "decimal", value: f[k], placeholder: "0.00",
+          oninput: function (ev) { f[k] = ev.target.value; var p = ev.target.closest(".co-form"); var o = p && p.querySelector(".co-u");
+            var s2 = parseFloat(f.staked), r2 = parseFloat(f.returned);
+            if (o) { var v = s2 > 0 && r2 >= 0 ? r2 / s2 - 1 : null; o.textContent = v == null ? "" : "= " + fmtU(v); o.className = "co-u " + (v == null ? "" : uCls(v)); } } })));
+    }
+    return h("div", { class: "co-form", onclick: function (ev) { ev.stopPropagation(); } },
+      h("b", null, "Cash out"),
+      field("staked", "It cost"), field("returned", "Got back"),
+      h("span", { class: "co-u " + (u == null ? "" : uCls(u)) }, u == null ? "" : "= " + fmtU(u)),
+      h("button", { type: "button", class: "btn btn-sm", disabled: !!f.busy, onclick: function () { saveCashOut(e); } }, f.busy ? "Saving…" : "Save"),
+      h("button", { type: "button", class: "link-btn", onclick: function () { delete board.co[e.id]; renderStep(); } }, "cancel"),
+      h("span", { class: "muted small co-hint" }, "After fees. Kalshi shows both in your fills."),
+      f.msg ? h("span", { class: "co-msg" }, f.msg) : null);
   }
 
   function importKalshi(ticker) {
@@ -3620,7 +3689,8 @@
   // ------------------------------------------------------------------ step 3: browse
   var BROWSE_TABS = [
     { key: "singles", name: "Singles" },
-    { key: "parlays", name: "Parlays" }
+    { key: "parlays", name: "Parlays" },
+    { key: "maker", name: "Parlay maker" }
   ];
   var GOALS = [
     { key: "recommended", name: "Best", help: "Solid-or-better edges at everyday prices (−400 to +150) that keep clearing tonight's line." },
@@ -3696,7 +3766,7 @@
     }
     var body = h("div", { class: "browse-body" + (state.building ? " updating" : "") });
     wrap.appendChild(body);
-    body.appendChild(state.browseTab === "parlays" ? parlaysTab(r) : singlesTab(r));
+    body.appendChild(state.browseTab === "parlays" ? parlaysTab(r) : state.browseTab === "maker" ? makerTab(r) : singlesTab(r));
     return wrap;
   }
 
@@ -3953,6 +4023,152 @@
       h("div", { class: "c c-act", onclick: stopEv }, boardButton(leg), addButton(leg)));
     makeDraggable(row, leg);
     return row;
+  }
+
+  // ------------------------------------------------------------------ parlay maker
+  // A balanced set of 1u parlays over the picks you check: every pick in exactly the same number of parlays,
+  // so every pick has the same units at risk, as if you bet them all as singles at one size. The engine is
+  // web/maker.js; this is the screen around it.
+  var mk = (function () {
+    var d = { r: 4, kmin: 2, kmax: 4, target: 0.5 };
+    try { Object.assign(d, JSON.parse(localStorage.getItem("sgnl-maker") || "{}")); } catch (e) { /* private mode */ }
+    return { r: d.r, kmin: d.kmin, kmax: d.kmax, target: d.target, pick: {}, seed: 1, res: null, key: null, adding: false };
+  })();
+  function mkSave() {
+    try { localStorage.setItem("sgnl-maker", JSON.stringify({ r: mk.r, kmin: mk.kmin, kmax: mk.kmax, target: mk.target })); } catch (e) { /* private mode */ }
+  }
+  function mkLegKey(l) { return l.player_id + "|" + l.market + "|" + l.line + "|" + (isUnder(l) ? "u" : "o"); }
+  function mkPool(r) {
+    var out = [], seen = {};
+    (board.today || []).forEach(function (e) {
+      var l = e.legs && e.legs[0];
+      if (e.kind !== "single" || !l || e.result != null || e.american_odds == null || e.our_chance == null || e.book_fair == null) return;
+      var k = mkLegKey(l);
+      if (seen[k]) return; seen[k] = 1;
+      out.push({ key: k, src: "pos", l: l, gameLabel: l.team_abbr + " v " + l.opp_abbr, p: e.our_chance, q: e.book_fair, d: dec(e.american_odds), odds: e.american_odds, game: l.game_id,
+        leg: { player_id: l.player_id, player_name: l.player_name, game_id: l.game_id, team_abbr: l.team_abbr, opp_abbr: l.opp_abbr,
+          market: l.market, line: l.line, over_odds: l.over_odds, est_odds: l.est_odds, is_alt: !!l.is_alt, our_chance: l.our_chance,
+          edge_tier: l.edge_tier, mismatch: l.mismatch, side: l.side || "over" } });
+    });
+    var sheet = [];
+    singlesData(r).all.forEach(function (base) {
+      var l = effLeg(base), e = l.edge || {}, q = e.book_chance != null ? e.book_chance : e.est_book_chance;
+      if (l.over_odds == null || e.our_chance == null || q == null) return;
+      var k = mkLegKey(l);
+      if (seen[k]) return; seen[k] = 1;
+      sheet.push({ key: k, src: "sheet", l: l, gameLabel: l.team_abbr + " v " + l.opp_abbr, p: e.our_chance, q: q, d: dec(l.over_odds), odds: l.over_odds, game: l.game_id, leg: boardLeg(l) });
+    });
+    sheet.sort(function (a, b) { return (b.p - b.q) - (a.p - a.q); });
+    return out.concat(sheet.slice(0, 40));
+  }
+  function mkOn(x) { return mk.pick[x.key] != null ? mk.pick[x.key] : x.src === "pos"; }
+  function mkPickChip(x) {
+    var on = mkOn(x), edge = x.p - x.q;
+    return h("button", { type: "button", class: "pl-pick" + (on ? " on" : ""), "aria-pressed": String(on),
+      title: "Model " + fmtPct(x.p) + ", market " + fmtPct(x.q) + " · " + x.l.team_abbr + " v " + x.l.opp_abbr,
+      onclick: function () { mk.pick[x.key] = !on; render(); } },
+      h("b", null, lastName(x.l.player_name)), " " + bet(x.l, "o", marketShort),
+      h("span", { class: "muted" }, " " + fmtOdds(x.odds) + " · " + (edge >= 0 ? "+" : "") + (edge * 100).toFixed(1)));
+  }
+  function mkPctS(x) { return (x >= 0 ? "+" : "−") + Math.abs(Math.round(x * 100)) + "%"; }
+  function mkChance(x) { return x < .005 && x > 0 ? "<1%" : Math.round(x * 100) + "%"; }
+  function mkU(x) { return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + "u"; }
+
+  function makerTab(r) {
+    loadBoardToday(false);
+    if (!window.SGNLMaker) return h("div", { class: "empty" }, "The parlay maker didn't load. Reload the page.");
+    var box = h("div", { class: "maker" });
+    box.appendChild(h("p", { class: "muted small goal-help" },
+      "Check the picks you like. Every pick goes into the same number of 1u parlays, so each one has the same units at risk, " +
+      "just like betting them all as singles at one size, and the set averages the return you aim for. No two legs from one game."));
+    var pool = mkPool(r), pos = pool.filter(function (x) { return x.src === "pos"; }), sheet = pool.filter(function (x) { return x.src === "sheet"; });
+    if (pos.length) box.appendChild(h("div", { class: "mk-group" }, h("div", { class: "mk-gl" }, "Your positions today"),
+      h("div", { class: "pl-picks" }, pos.map(mkPickChip))));
+    if (sheet.length) box.appendChild(h("div", { class: "mk-group" }, h("div", { class: "mk-gl" }, "Signals on the sheet ",
+      h("small", { class: "muted" }, "· best edges first (the number is model minus market, in points)")),
+      h("div", { class: "pl-picks" }, sheet.map(mkPickChip))));
+    var chosen = pool.filter(mkOn);
+
+    function set(k, v) { mk[k] = v; mkSave(); render(); }
+    var rch = window.SGNLMaker.reach(chosen, mk.kmin, mk.kmax);
+    box.appendChild(h("div", { class: "stepper-grid" },
+      stepper("Each pick in", [String(mk.r), h("small", null, mk.r === 1 ? " parlay" : " parlays")],
+        function () { set("r", Math.max(1, mk.r - 1)); }, function () { set("r", Math.min(20, mk.r + 1)); }, mk.r > 1, mk.r < 20, "parlays per pick"),
+      stepper("Fewest legs", String(mk.kmin), function () { set("kmin", Math.max(2, mk.kmin - 1)); },
+        function () { set("kmin", Math.min(mk.kmax, mk.kmin + 1)); }, mk.kmin > 2, mk.kmin < mk.kmax, "fewest legs"),
+      stepper("Most legs", String(mk.kmax), function () { set("kmax", Math.max(mk.kmin, mk.kmax - 1)); },
+        function () { set("kmax", Math.min(6, mk.kmax + 1)); }, mk.kmax > mk.kmin, mk.kmax < 6, "most legs"),
+      stepper("Average return", mkPctS(mk.target), function () { set("target", Math.max(0, Math.round((mk.target - 0.1) * 10) / 10)); },
+        function () { set("target", Math.min(5, Math.round((mk.target + 0.1) * 10) / 10)); }, mk.target > 0, mk.target < 5, "target average return")));
+    if (rch) box.appendChild(h("p", { class: "muted small" }, "With " + mk.kmin + (mk.kmin === mk.kmax ? "" : " to " + mk.kmax) +
+      "-leg parlays from these picks, the average return can land around " + mkPctS(rch.lo) + (mk.kmin === mk.kmax ? "" : " to " + mkPctS(rch.hi)) +
+      " (model). Expected return = what $1 brings back on average if our chances are right, minus the $1."));
+
+    if (chosen.length < 2) { box.appendChild(h("div", { class: "empty" }, "Check at least 2 picks.")); return box; }
+    var key = JSON.stringify([chosen.map(function (x) { return x.key + x.odds; }), mk.r, mk.kmin, mk.kmax, mk.target, mk.seed]);
+    if (mk.key !== key) { mk.key = key; mk.res = window.SGNLMaker.build(chosen, { r: mk.r, kmin: mk.kmin, kmax: mk.kmax, target: mk.target, seed: mk.seed }); }
+    var res = mk.res;
+    if (res.error) { box.appendChild(h("div", { class: "empty" }, h("strong", null, "Can't build this set"), res.error)); return box; }
+    var st = res.stats;
+
+    if (!res.reached) box.appendChild(h("p", { class: "small tgt-note" }, "A " + mkPctS(mk.target) + " average isn't reachable with " +
+      mk.kmin + (mk.kmin === mk.kmax ? "" : "–" + mk.kmax) + "-leg parlays from these picks; this is the closest. " +
+      (mk.target > st.avgEV ? "Allow more legs for more." : "Allow fewer legs for less.")));
+    function tile(label, big, sub) { return h("div", { class: "mk-tile" }, h("div", { class: "mk-tl" }, label), h("div", { class: "mk-tb" }, big), sub ? h("div", { class: "muted small" }, sub) : null); }
+    box.appendChild(h("div", { class: "mk-tiles" },
+      tile("Parlays", String(st.parlays), st.stake + "u staked at 1u each · " + st.avgLegs.toFixed(1) + " legs on average"),
+      tile("At risk per pick", mk.r + "u", st.even ? "Every pick in exactly " + mk.r + " parlay" + (mk.r > 1 ? "s" : "") + ", the same as " + mk.r + "u singles" : "Not even, rebuild"),
+      tile("Average return", mkPctS(st.avgEV), "model · " + mkPctS(st.avgEVHalf) + " at half the edge · average odds " + fmtOdds(decToAmerican(st.avgDec))),
+      tile("Set finishes up", mkChance(st.model.profit), mkChance(st.half.profit) + " at half the edge · loses half or more " + mkChance(st.half.loseHalf)),
+      tile("Expected profit", mkU(st.expProfit), mkU(st.expProfitHalf) + " at half the edge. As " + mk.r + "u singles (" + st.singles.stake + "u staked): " +
+        mkU(st.singles.exp) + " / " + mkU(st.singles.expHalf))));
+    box.appendChild(h("p", { class: "muted small" }, "No two picks share more than " + st.maxPair + " parlay" + (st.maxPair === 1 ? "" : "s") +
+      ". Half the edge = halfway between our chance and the market's, a safer guess at the real odds. ",
+      h("button", { type: "button", class: "link-btn", onclick: function () { mk.seed++; render(); } }, "Shuffle the arrangement")));
+
+    // Exposure check: what each pick carries
+    box.appendChild(h("div", { class: "pl-table-wrap" }, h("table", { class: "data mk-exp" },
+      h("thead", null, h("tr", null, ["Pick", "Odds", "Model", "Market", "In parlays", "At risk"].map(function (t) { return h("th", null, t); }))),
+      h("tbody", null, chosen.map(function (x, i) {
+        return h("tr", null, h("td", null, h("b", null, x.l.player_name), " " + bet(x.l, "o", marketShort), h("span", { class: "muted small" }, " · " + x.l.team_abbr + " v " + x.l.opp_abbr)),
+          h("td", { class: "num" }, fmtOdds(x.odds)), h("td", { class: "num" }, fmtPct(x.p)), h("td", { class: "num muted" }, fmtPct(x.q)),
+          h("td", { class: "num" }, String(st.uses[i])), h("td", { class: "num" }, st.uses[i] + "u"));
+      })))));
+
+    // The parlays
+    var have = {};
+    (board.today || []).forEach(function (e) { if (e.kind === "parlay") have[e.legs.map(mkLegKey).sort().join("~")] = 1; });
+    var missing = res.parlays.filter(function (pl) { return !have[pl.legs.map(function (i) { return chosen[i].key; }).sort().join("~")]; });
+    box.appendChild(h("h3", { class: "section-title tgt-sec" }, st.parlays + " parlays",
+      h("small", { class: "muted" }, " · 1u each")));
+    box.appendChild(h("div", { class: "pl-tix-list mk-list" }, res.parlays.map(function (pl, n) {
+      return h("div", { class: "pl-tix-row" },
+        h("span", { class: "muted" }, String(n + 1) + "."),
+        h("span", { class: "pl-tix-legs" }, pl.legs.map(function (i) { var l = chosen[i].l; return lastName(l.player_name) + " " + bet(l, "o", marketShort); }).join("  +  ")),
+        h("span", { class: "num" }, fmtOdds(decToAmerican(pl.dec))),
+        h("span", { class: "muted small" }, "hits " + mkChance(pl.p) + " · " + mkPctS(pl.ev) + " (" + mkPctS(pl.evHalf) + " half)"));
+    })));
+    box.appendChild(h("div", { class: "pl-actions" },
+      missing.length ? h("button", { type: "button", class: "btn btn-primary btn-sm", disabled: mk.adding, onclick: function () { mkAdd(missing, chosen); } },
+        mk.adding ? "Adding…" : "Add " + missing.length + " parlay" + (missing.length > 1 ? "s" : "") + " to Positions")
+        : h("span", { class: "muted small" }, "These parlays are already in your positions."),
+      h("span", { class: "muted small" }, " Payouts multiply each leg's price; Kalshi and DK price combos their own way, so the real payout can differ.")));
+    return box;
+  }
+  function mkAdd(list, chosen) {
+    mk.adding = true; render();
+    var i = 0, ok = 0, fail = null;
+    (function next() {
+      if (i >= list.length) {
+        mk.adding = false;
+        showNotice(fail ? "Added " + ok + " of " + list.length + " parlays. " + fail : "Added " + ok + " parlay" + (ok > 1 ? "s" : "") + " to Positions.", !!fail);
+        boardChanged(); render();
+        return;
+      }
+      var legs = list[i++].legs.map(function (k) { return chosen[k].leg; });
+      api("/api/board", { method: "POST", body: { kind: "parlay", date: slateParam() || null, legs: legs } })
+        .then(function (r) { if (r.ok) ok++; else fail = r.message; }, function (e) { fail = e.message; }).then(next);
+    })();
   }
 
   // In "Hit my targets" the controls edit a draft; nothing rebuilds until you press Build.

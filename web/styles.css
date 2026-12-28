@@ -1578,3 +1578,36 @@ button.lv-link.on { cursor: pointer; }
 .lv-ext ol { margin: 8px 0; padding-left: 20px; line-height: 1.8; }
 .lv-ext code { font-size: 12px; padding: 1px 5px; border-radius: 4px; background: rgba(127,127,127,.15); word-break: break-all; }
 .lv-ext .lv-link { color: inherit; border-color: var(--rule); }
+
+/* cash out form on a position */
+.co-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0 4px; padding: 10px 12px;
+  border: 1px dashed var(--rule); border-radius: var(--r-lg); background: var(--hover); font-size: 13px; }
+.co-f { display: inline-flex; align-items: center; gap: 6px; }
+.co-f > span:first-child { color: var(--muted); }
+.co-in { display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.co-in input { width: 76px; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; }
+.co-u { font-weight: 700; min-width: 60px; }
+.co-u.up, .co-u.pos { color: var(--up); } .co-u.dn, .co-u.neg { color: var(--dn); }
+.co-hint { flex-basis: 100%; }
+.co-msg { flex-basis: 100%; color: var(--dn); }
+
+/* Track record / Positions: slide for how many days back to include */
+.rs-days { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); }
+.rs-days.on { border-color: var(--accent); }
+.rs-days-l { font-size: 12.5px; min-width: 84px; white-space: nowrap; }
+.rs-days.on .rs-days-l { color: var(--accent); }
+.rs-days input[type=range] { width: 150px; accent-color: var(--accent); cursor: pointer; }
+
+/* Parlay maker (Signal sheet → Parlay maker) */
+.maker .mk-group { margin-top: 10px; }
+.maker .mk-gl { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
+.maker .pl-picks { margin: 6px 0 4px; }
+.mk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 12px 0 6px; }
+.mk-tile { border: 1px solid var(--rule); border-radius: var(--r); background: var(--surface); padding: 10px 12px; }
+.mk-tl { font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.mk-tb { font-size: 22px; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.mk-exp { margin: 8px 0; }
+.mk-exp td.num, .mk-exp th { white-space: nowrap; }
+.mk-list { max-height: 420px; }
+.mk-list .pl-tix-row { display: grid; grid-template-columns: 28px 1fr auto minmax(150px, auto); align-items: baseline; }
+.mk-list .num { font-variant-numeric: tabular-nums; font-weight: 600; }

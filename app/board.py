@@ -35,6 +35,10 @@ def init() -> None:
     store.init_db()
     with store.db() as con:
         con.executescript(SCHEMA)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(board_entry)")}
+        if "cashout" not in cols:                   # what came back per 1u staked when you sold early
+            con.execute("ALTER TABLE board_entry ADD COLUMN cashout REAL")
+            con.execute("ALTER TABLE board_entry ADD COLUMN cashout_at TEXT")
     store.init_db()                                 # adds `side` to a board made before Unders existed
 
 
@@ -157,8 +161,47 @@ def remove(entry_id: int) -> dict:
     return {"ok": True, "message": "Removed."}
 
 
+def cash_out(entry_id: int, staked: float, returned: float) -> dict:
+    """You sold the position before it settled: staked = what it cost you, returned = what the sale brought back
+    (both in dollars, after fees). Scored at that, returned / staked per 1u; its legs keep grading as usual."""
+    init()
+    e = store.query("SELECT id, name FROM board_entry WHERE id=?", (entry_id,))
+    if not e:
+        return {"ok": False, "message": "Not on your board."}
+    if not (staked and staked > 0) or returned is None or returned < 0:
+        return {"ok": False, "message": "Need what it cost and what you got back."}
+    mult = round(returned / staked, 4)
+    with store.db() as con:
+        con.execute("UPDATE board_entry SET result='cashout', hit=NULL, cashout=?, cashout_at=? WHERE id=?",
+                    (mult, store.now_iso(), entry_id))
+    return {"ok": True, "cashout": mult, "units": round(mult - 1, 2),
+            "message": f"{e[0]['name']}: cashed out at {mult - 1:+.2f}u."}
+
+
+def undo_cash_out(entry_id: int) -> dict:
+    init()
+    with store.db() as con:
+        con.execute("UPDATE board_entry SET result=NULL, hit=NULL, cashout=NULL, cashout_at=NULL WHERE id=?", (entry_id,))
+        _settle(con, entry_id)
+    return {"ok": True, "message": "Cash out removed."}
+
+
+def entry_units(e: dict) -> float | None:
+    """Profit at 1u: a hit pays its odds, a miss loses 1u, a cash out is what came back minus the 1u."""
+    if e.get("result") == "cashout" and e.get("cashout") is not None:
+        return e["cashout"] - 1
+    if e.get("result") == "hit":
+        return to_dec(e.get("american_odds", e.get("over_odds"))) - 1
+    if e.get("result") == "miss":
+        return -1.0
+    return None
+
+
 # ------------------------------------------------------------------ grade
 def _settle(con, entry_id: int) -> None:
+    row = con.execute("SELECT result FROM board_entry WHERE id=?", (entry_id,)).fetchone()
+    if row is not None and row["result"] == "cashout":
+        return                                      # sold early: the legs still grade, the entry stays at its sale
     legs = [dict(r) for r in con.execute("SELECT * FROM board_leg WHERE entry_id=? ORDER BY idx", (entry_id,))]
     live = [l for l in legs if l["result"] != "void"]
     c = _combine(live) if live else {"american_odds": None, "our_chance": None, "book_fair": None}
@@ -238,9 +281,10 @@ def _summary(rows: list[dict]) -> dict:
     s.update(logged=len(rows), voids=sum(1 for r in rows if r["result"] == "void"),
              ungraded=sum(1 for r in rows if r["result"] is None),
              our_expected=sum(r["our_chance"] for r in graded), book_expected=sum(r["book_fair"] for r in graded))
-    if graded:      # actual profit on $1 per entry at the logged price
-        s["units"] = round(sum((to_dec(r.get("american_odds", r.get("over_odds"))) - 1) if r["hit"] else -1.0
-                               for r in graded), 2)
+    cashed = [r for r in rows if r.get("result") == "cashout" and r.get("cashout") is not None]
+    s["cashouts"] = len(cashed)
+    if graded or cashed:      # actual profit on $1 per entry at the logged price; cash outs at what they sold for
+        s["units"] = round(sum(entry_units(r) for r in graded + cashed), 2)
     return s
 
 
@@ -273,7 +317,7 @@ def unique_days(limit: int = 30) -> list[dict]:
     return out
 
 
-def results(period: str = "all", date: str | None = None) -> dict:
+def results(period: str = "all", date: str | None = None, days: int = 7) -> dict:
     from app.data import nba
     from app.tracker import period_range
     init()
@@ -284,6 +328,11 @@ def results(period: str = "all", date: str | None = None) -> dict:
             from app.nfl.data import slate_key
             today = slate_key()
         start = end = label = today
+    elif period == "last":   # the last N days, today included
+        import datetime as dt
+        s0 = dt.date.fromisoformat(today) - dt.timedelta(days=max(1, days) - 1)
+        start, end = s0.isoformat(), today
+        label = "Today" if days <= 1 else f"Last {days} days ({s0:%b} {s0.day} - today)"
     else:
         start, end, label = period_range(period, date, today)
     entries = store.query("SELECT * FROM board_entry WHERE slate_date BETWEEN ? AND ? ORDER BY slate_date DESC, id DESC",
@@ -312,7 +361,7 @@ def results(period: str = "all", date: str | None = None) -> dict:
     uniq = _summary(list(seen.values()))
     uniq["copies"] = sum(v["_copies"] for v in seen.values())
     dates = [r["slate_date"] for r in store.query("SELECT DISTINCT slate_date FROM board_entry ORDER BY slate_date DESC")]
-    return {"period": period, "label": label, "start": start, "end": end, "today": today,
+    return {"period": period, "label": label, "start": start, "end": end, "today": today, "days": days if period == "last" else None,
             "all": _summary(entries), "singles": _summary(singles), "parlays": _summary(parlays),
             "legs": _summary(legs),          # every leg on the board, singles and parlay legs alike
             "unique": uniq, "dates": dates,
